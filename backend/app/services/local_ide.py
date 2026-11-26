@@ -15,6 +15,7 @@ from uuid import NAMESPACE_URL, uuid5
 from xml.sax.saxutils import escape
 
 from app.core.config import Settings
+from app.services.deepseek import CodeOutputTruncated, check_code_output
 from app.services.c_sandbox import c_literal_input
 from app.services.python_sandbox import PythonCheck, PythonTest, python_literal_input
 from app.services.file_row_check import FileRowCheck, requests_row_check
@@ -305,6 +306,10 @@ def open_generated_source(settings: Settings, turn: dict,
                           output_name: str | None = None, row_check: FileRowCheck | None = None,
                           require_row_acceptance: bool = False) -> dict | None:
     reply = turn["assistant_message"]["content"]
+    try:
+        check_code_output(reply, truncated=turn.get("truncated", False))
+    except CodeOutputTruncated as exc:
+        return {"status": "error", "detail": str(exc)}
     if needs_task_clarification(reply):
         return None
     caption = (turn.get("user_message") or {}).get("content", "")

@@ -5,6 +5,8 @@ import re
 from uuid import uuid4
 
 from pydantic import ValidationError
+from app.services.deepseek import CodeOutputTruncated
+from app.services.source_files import TRUNCATED_CODE_MESSAGE
 
 
 class ResultFormatError(ValueError):
@@ -44,7 +46,7 @@ def decode_video_result(answer: str) -> dict:
 OBSERVATION_FIELDS = {"frame_index", "keywords", "description", "uncertain"}
 
 
-def sanitize_video_result(payload: dict) -> dict:
+def sanitize_video_result(payload: dict, *, preserve_reply: bool = False) -> dict:
     """修掉可无损恢复的类型与长度问题，其余仍交给严格校验。
 
     只做「字符串写成单值关键词」「说明条数超限」「概述或回复超长」这三类兜底；
@@ -62,6 +64,8 @@ def sanitize_video_result(payload: dict) -> dict:
     if isinstance(data.get("evidence_notes"), list):
         data["evidence_notes"] = [str(note)[:120] for note in data["evidence_notes"]][:8]
     for field, limit in (("summary", 240), ("reply", 6000)):
+        if field == "reply" and preserve_reply:
+            continue
         value = data.get(field)
         if isinstance(value, str) and len(value) > limit:
             data[field] = value[:limit]
@@ -93,7 +97,7 @@ def result_failure(exc, reply, directory: Path, stage: str):
     identifier = uuid4().hex[:12]
     reason = "schema"
     fields = []
-    if reply.truncated:
+    if reply.truncated or isinstance(exc, CodeOutputTruncated):
         reason = "truncated"
     elif isinstance(exc, ResultFormatError):
         reason = exc.reason
@@ -117,7 +121,8 @@ def result_failure(exc, reply, directory: Path, stage: str):
     except OSError:
         pass  # 保存失败不能覆盖真正的解析错误，更不能触发第二次付费请求。
     messages = {
-        "truncated": "模型回复达到输出上限，本轮结果未完整返回。请缩小为一个问题，或减少一次要求生成的代码长度。",
+        "truncated": (TRUNCATED_CODE_MESSAGE if isinstance(exc, CodeOutputTruncated) else
+                      "模型回复达到输出上限，本轮结果未完整返回。请缩小为一个问题，或减少一次要求生成的代码长度。"),
         "invalid_json": "模型返回的JSON格式无法读取，本轮结果未保存。",
         "invalid_root": "模型未返回要求的JSON对象，本轮结果未保存。",
         "schema": "模型返回的字段格式不符合要求，本轮结果未保存。",

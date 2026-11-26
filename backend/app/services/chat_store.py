@@ -63,7 +63,7 @@ class ChatStore:
             """)
             # 兼容已有 SQLite；不重建或清空原表。写锁保护并发首次迁移。
             conn.execute("BEGIN IMMEDIATE")
-            for table, columns in {"conversations": ["video_id", "video_context", "image_ids"],
+            for table, columns in {"conversations": ["video_id", "video_context", "image_ids", "task_anchor"],
                                    "messages": ["video_id", "image_ids"]}.items():
                 present = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
                 for column in columns:
@@ -141,24 +141,27 @@ class ChatStore:
     def finish_turn(self, *, conversation: dict | None, conversation_id: str, image_id: str | None,
                     message: str, model_reply: dict, request_id: str, fingerprint: str,
                     persona_id: str, video_id: str | None = None, video_context: dict | None = None, space: str = "companion",
-                    image_ids: list[str] | None = None) -> dict:
+                    image_ids: list[str] | None = None, task_anchor: dict[str, str] | None = None) -> dict:
         timestamp = now_iso()
         encoded_context = json.dumps(video_context, ensure_ascii=False) if video_context else None
         new_attachment = image_id if image_id and not (conversation or {}).get("image_id") else None
         turn_images = image_ids or ([new_attachment] if new_attachment else [])
         primary_images = turn_images if new_attachment else (conversation or {}).get("image_ids") or []
         encoded_images = json.dumps(primary_images) if primary_images else None
+        encoded_anchor = json.dumps(task_anchor, ensure_ascii=False) if task_anchor else None
         with self.connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
             if conversation is None:
                 conn.execute(
-                    "INSERT INTO conversations(id,title,image_id,created_at,updated_at,revision,video_id,video_context,space,image_ids) VALUES(?,?,?,?,?,1,?,?,?,?)",
-                    (conversation_id, message[:24], image_id, timestamp, timestamp, video_id, encoded_context, space, encoded_images),
+                    "INSERT INTO conversations(id,title,image_id,created_at,updated_at,revision,video_id,video_context,space,image_ids,task_anchor) VALUES(?,?,?,?,?,1,?,?,?,?,?)",
+                    (conversation_id, message[:24], image_id, timestamp, timestamp, video_id, encoded_context, space, encoded_images, encoded_anchor),
                 )
             else:
                 changed = conn.execute(
-                    "UPDATE conversations SET image_id=?,updated_at=?,video_id=?,video_context=?,image_ids=?,revision=revision+1 WHERE id=? AND revision=?",
-                    (image_id, timestamp, video_id, encoded_context, encoded_images, conversation_id, conversation["revision"]),
+                    "UPDATE conversations SET image_id=?,updated_at=?,video_id=?,video_context=?,image_ids=?,"
+                    "task_anchor=COALESCE(task_anchor, ?),revision=revision+1 WHERE id=? AND revision=?",
+                    (image_id, timestamp, video_id, encoded_context, encoded_images, encoded_anchor,
+                     conversation_id, conversation["revision"]),
                 ).rowcount
                 if not changed:
                     raise ChatConflict("对话已发生变化，请刷新后重试。")

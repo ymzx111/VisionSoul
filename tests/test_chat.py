@@ -23,6 +23,8 @@ from app.services.chat import ChatService, context_messages
 from app.services.code_reruns import remember_source
 from app.services.deepseek import DeepSeekClient, DeepSeekError, ModelReply
 from app.services.images import save_image
+from app.services.source_files import TRUNCATED_CODE_MESSAGE
+from test_code_delivery import checklist
 
 
 class ChatTests(unittest.TestCase):
@@ -47,6 +49,84 @@ class ChatTests(unittest.TestCase):
         buffer = BytesIO()
         Image.new("RGB", (24, 16), color).save(buffer, "PNG")
         return save_image(buffer.getvalue(), self.settings).image_id
+
+    def test_code_truncation_and_missing_checklist_are_blocked_before_desktop_delivery(self):
+        self.settings.local_source_workspace = Path(self.temp.name) / "workspace"
+        app.dependency_overrides[get_chat_service] = lambda: self.service
+        self.addCleanup(app.dependency_overrides.clear)
+        fence = chr(96) * 3
+        source = f"[文件名: main.py]\n{fence}python\nprint(42)\n{fence}"
+        complete = checklist() + source
+        cases = (
+            ("length", "", TRUNCATED_CODE_MESSAGE),
+            ("length", complete, TRUNCATED_CODE_MESSAGE),
+            ("stop", complete[:-3], TRUNCATED_CODE_MESSAGE),
+            ("stop", complete + f"\n{fence}visionsoul-cases\n[]", TRUNCATED_CODE_MESSAGE),
+            ("stop", source, "模型未返回完整的题意核对清单"),
+        )
+        base = "http://127.0.0.1:8765"
+        with (TestClient(app, base_url=base) as client, patch("app.api.routes.chat.is_local_browser", return_value=True),
+              patch("app.api.routes.chat.open_generated_source") as deliver):
+            for index, (reason, answer, error) in enumerate(cases, 1):
+                with self.subTest(reason=reason, index=index):
+                    def handler(request):
+                        self.payloads.append(json.loads(request.content))
+                        return httpx.Response(200, json={"model": "test", "choices": [
+                            {"finish_reason": reason, "message": {"content": answer}}]})
+                    self.service.client = DeepSeekClient(self.settings, httpx.MockTransport(handler))
+                    response = client.post("/api/chat/messages", json={
+                        "message": "编写 Python 程序", "request_id": str(index) * 32, "space": "work", "open_in_ide": True,
+                    })
+                    self.assertEqual(response.status_code, 502, response.text)
+                    self.assertIn(error, response.json()["detail"])
+            deliver.assert_not_called()
+        self.assertEqual(len(self.payloads), len(cases))
+        self.assertTrue(all(call["max_tokens"] == self.settings.code_max_tokens for call in self.payloads))
+        self.assertFalse(self.settings.local_source_workspace.exists())
+        self.assertEqual(self.service.store.recent(space="work"), [])
+
+    def test_first_checklist_and_latest_full_source_survive_history_limit_and_restart(self):
+        self.settings.chat_context_turns = 1
+        self.settings.chat_context_chars = 2000
+        fence = chr(96) * 3
+        original = checklist(inputs="授权成绩文件 grades.txt，学号(text)、分数(int)",
+                             edge="非法或越界成绩报警继续", output="grades_report.txt，末行换行")
+        edited = checklist(inputs="标准输入占位", output="控制台输出")
+        code = "print('最新源码结尾')\n"
+
+        def answer(header, source):
+            return header + f"[文件名: main.py]\n{fence}python\n{source}{fence}"
+
+        payloads = []
+        replies = iter((
+            answer(original, "print('初版')\n"),
+            answer(edited, "# 长源文件\n" * 400 + code),
+            "这里可以继续核对。",
+            "确认沿用原始要求。",
+            "这是一个新话题。",
+        ))
+        def complete(messages, **options):
+            payloads.append((messages, options))
+            return ModelReply(answer=next(replies), model="test")
+        self.service.client.complete = complete
+        service = self.service
+        topic = None
+        for number, text in enumerate(("编写成绩统计程序", "只修改标题", "请解释排序", "只调整小数位"), 1):
+            result = service.send(conversation_id=topic, request_id=str(number) * 32, message=text, image_id=None, space="work")
+            topic = result["conversation_id"]
+            service = ChatService(self.settings, self.service.client)
+        messages, options = payloads[-1]
+        prompt = messages[0]["content"]
+        self.assertTrue(prompt.startswith("【本话题首次核对的原题约束】"))
+        for expected in ("grades.txt", "非法或越界成绩报警继续", "grades_report.txt", "完整单文件源码", "沙箱授权"):
+            self.assertIn(expected, prompt)
+        self.assertNotIn("标准输入占位", prompt)
+        self.assertEqual(options["max_tokens"], self.settings.code_max_tokens)
+        self.assertTrue(any(item["content"].endswith(code) and item["content"].count("# 长源文件") == 400
+                            for item in messages if item["role"] == "assistant"))
+        self.assertEqual(json.loads(service.store.get(topic)["task_anchor"])["输出格式要求"], "grades_report.txt，末行换行")
+        service.send(conversation_id=None, request_id="5" * 32, message="新问题", image_id=None, space="work")
+        self.assertNotIn("grades.txt", payloads[-1][0][0]["content"])
 
     def test_work_photo_group_preserves_order_and_restores_without_resending(self):
         images = [self.image(color) for color in ("red", "green", "blue", "white", "black")]
@@ -83,7 +163,8 @@ class ChatTests(unittest.TestCase):
         picture = self.image()
         code = 'print(int(input()) * 2)\n'
         fence = chr(96) * 3
-        source_reply = f"[语言: Python]\n[文件名: main.py]\n{fence}python\n{code}{fence}"
+        source_reply = checklist(inputs="标准输入，整数", calculation="乘二") + (
+            f"[语言: Python]\n[文件名: main.py]\n{fence}python\n{code}{fence}")
 
         def handler(request):
             payload = json.loads(request.content)
@@ -151,7 +232,8 @@ if os.path.isfile('sample.txt'):
     with open('sample.txt') as sample:
         print(sample.read())
 """
-        reply = f"[文件名: main.py]\n{fence}python\n{code}{fence}"
+        reply = checklist(inputs="标准输入，整数；可选授权文件", calculation="乘二") + (
+            f"[文件名: main.py]\n{fence}python\n{code}{fence}")
         self.service.client.complete = lambda *args, **kwargs: ModelReply(answer=reply, model="test")
 
         async def local_app(scope, receive, send):
@@ -222,7 +304,8 @@ if os.path.isfile('sample.txt'):
         fence = chr(96) * 3
         sample = {"sample_file": {"filename": "inventory.txt", "content": "样品 1\n"},
                   "expected": "需要补货的物资列表：\n样品 1\n低库存： 1\n"}
-        reply = (f"[需要数据文件]\n[文件名: main.py]\n{fence}python\n{source}{fence}\n"
+        reply = (checklist(inputs="授权 inventory.txt，库存名与数量", output="控制台及 restock_order.txt") +
+                 f"[需要数据文件]\n[文件名: main.py]\n{fence}python\n{source}{fence}\n"
                  f"{fence}visionsoul-cases\n{json.dumps(sample)}\n{fence}")
         self.service.client.complete = lambda *args, **kwargs: ModelReply(answer=reply, model="test")
 
@@ -357,7 +440,8 @@ int main(void) {
                 (source.replace("continue;", "break;"), sample, "mismatch"),
                 (source, sample, "awaiting_file"),
             ), 1):
-                reply = (f"[需要数据文件]\n[逐行验收]\n[文件名: main.c]\n{fence}c\n{code}{fence}\n"
+                reply = (checklist(inputs="授权 CSV 数据文件", edge="坏行报警后继续") +
+                         f"[需要数据文件]\n[逐行验收]\n[文件名: main.c]\n{fence}c\n{code}{fence}\n"
                          f"{fence}visionsoul-cases\n{json.dumps(case, ensure_ascii=False)}\n{fence}")
                 with patch.object(self.service.client, "complete", return_value=ModelReply(answer=reply, model="test")):
                     response = client.post("/api/chat/messages", json={**body, "request_id": str(index) * 32})
@@ -425,7 +509,8 @@ int main() // 定义主函数
         expected = "\n".join(sorted(words)) + "\n"
         fence = chr(96) * 3
         def answer(code):
-            return f"[文件名: main.c]\n{fence}c\n{code}{fence}\n"
+            return checklist(inputs="标准输入，八行字符串", calculation="按字符串升序") + (
+                f"[文件名: main.c]\n{fence}c\n{code}{fence}\n")
         cases = json.dumps([{"name": "八行输入含空格", "stdin": stdin, "expected": expected}])
         responses = [
             ModelReply(answer=answer(legacy), model="test"),
@@ -490,7 +575,8 @@ int main() // 定义主函数
               patch("app.services.local_ide.show_sandbox_result", return_value=True) as viewer,
               patch("app.api.routes.chat.show_sandbox_result", return_value=True) as rerun_viewer):
             filename = "main.c"
-            reply = f"[文件名: {filename}]\n{fence}c\n{code}{fence}"
+            reply = checklist(inputs="标准输入，整数", calculation="乘二") + (
+                f"[文件名: {filename}]\n{fence}c\n{code}{fence}")
             with patch.object(self.service.client, "complete", return_value=ModelReply(answer=reply, model="test")):
                 response = client.post("/api/chat/messages", headers=origin, json={
                     "request_id": "1" * 32, "space": "work", "image_id": picture,

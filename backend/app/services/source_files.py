@@ -1,6 +1,7 @@
 """命令行和本机编程入口共用的源码提取与写入。"""
 from datetime import date
 from itertools import count
+import json
 from pathlib import Path
 import re
 
@@ -31,6 +32,10 @@ FENCE_BLOCK = re.compile(
     r"^[ \t]*(?P<fence>`{3,})[ \t]*(?P<language>[\w+#-]*)[ \t]*\n(?P<code>[\s\S]*?)^[ \t]*(?P=fence)[ \t]*(?:\n|\Z)",
     re.MULTILINE,
 )
+FENCE_LINE = re.compile(r"^[ \t]*(`{3,})([^`\n]*)$", re.MULTILINE)
+TRUNCATED_CODE_MESSAGE = "因代码过长触发输出截断，已拦截残缺文件，建议精简题干或分步实现。"
+TASK_CHECKLIST_FIELDS = ("输入来源与字段", "异常与边界规则", "计算与统计口径", "输出格式要求")
+TASK_CHECKLIST_LINE = re.compile(r"^[ \t]*\[题意核对\][ \t]*(\{[^\n]*\})[ \t]*$", re.MULTILINE)
 INFER_FILENAMES = {"python": "main.py", "py": "main.py", "c": "main.c"}
 # 用户是否明确要代码；只在这类请求没有拿到源码时才提示，不打扰普通提问。
 CODE_REQUEST = re.compile(r"代码|源码|程序|写出|编写|补全|填空|实现|(?:Python|C\+\+|C语言)\s*(?:编程)?题", re.IGNORECASE)
@@ -40,9 +45,43 @@ class UnsupportedDeliveryLanguage(ValueError):
     """C++ 源码暂不进入本机交付。"""
 
 
+def has_unclosed_code_fence(text: str) -> bool:
+    opened = 0
+    for fence in FENCE_LINE.finditer(text.replace("\r\n", "\n")):
+        width, suffix = len(fence[1]), fence[2].strip()
+        if not opened:
+            opened = width
+        elif width == opened and not suffix:
+            opened = 0
+    return bool(opened)
+
+
+def parse_task_checklist(text: str) -> dict[str, str] | None:
+    """Read one compact checklist before the source fence, never from source or tests."""
+    normalized = text.replace("\r\n", "\n")
+    fence = FENCE_LINE.search(normalized)
+    if not fence:
+        return None
+    lines = TASK_CHECKLIST_LINE.findall(normalized[:fence.start()])
+    if len(lines) != 1:
+        return None
+    try:
+        values = json.loads(lines[0])
+    except ValueError:
+        return None
+    if not isinstance(values, dict) or values.keys() != set(TASK_CHECKLIST_FIELDS):
+        return None
+    if any(not isinstance(value, str) or not 1 <= len(value.strip()) <= 360 or
+           "\n" in value or "\r" in value for value in values.values()):
+        return None
+    return {field: values[field].strip() for field in TASK_CHECKLIST_FIELDS}
+
+
 def parse_generated_code(text: str) -> tuple[str, str]:
     # 每次处理一份源码。保留原始缩进和空行，便于保存 Python 等语言的代码。
     text = text.replace("\r\n", "\n")
+    if has_unclosed_code_fence(text):
+        raise ValueError(TRUNCATED_CODE_MESSAGE)
     blocks = list(CODE_BLOCK.finditer(text))
     if len(blocks) != 1:
         raise ValueError("请输入一份带 [文件名: main.c] 和完整代码块的回复。")
@@ -75,6 +114,8 @@ def parse_generated_code_or_infer(text: str) -> tuple[str, str]:
 
     只在"整段回复里恰好一个带语言标签的代码块"时兜底，避免猜错多份源码。
     """
+    if has_unclosed_code_fence(text):
+        raise ValueError(TRUNCATED_CODE_MESSAGE)
     try:
         return parse_generated_code(text)
     except ValueError as strict_error:

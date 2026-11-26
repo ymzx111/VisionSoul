@@ -60,6 +60,7 @@ class Settings(BaseSettings):
     deepseek_model: Literal["deepseek-flash"] = "deepseek-flash"
     deepseek_image_detail: Literal["low", "high"] = "low"
     deepseek_max_tokens: int = Field(default=512, ge=32, le=2048)
+    code_max_tokens: int = Field(default=4096, ge=512, le=8192)
     deepseek_timeout_seconds: float = Field(default=45.0, ge=5.0, le=120.0)
 
     # 对话记录仅保存到本机；偏好提取和长期记忆在后续模块实现。

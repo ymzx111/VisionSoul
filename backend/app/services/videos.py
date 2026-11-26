@@ -19,7 +19,10 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from app.core.config import Settings
 from app.core.video_policy import MAX_DETAIL_FRAMES, MAX_EVIDENCE_FRAMES, MAX_SAMPLES, PIPELINE_VERSION, LEGACY_PIPELINE, LEGACY_HALF_PIPELINE, SHORT_VIDEO_SECONDS
 from app.core.persona import PERSONA_CORE, load_persona
-from app.services.deepseek import DeepSeekClient, DeepSeekError, ModelReply, TokenUsage, add_usage, has_api_key
+from app.services.deepseek import (
+    CodeOutputTruncated, DeepSeekClient, DeepSeekError, ModelReply, TokenUsage, add_usage, check_code_output, has_api_key,
+)
+from app.services.source_files import parse_task_checklist
 from app.services.video_comparison import Comparison, DETAIL_VERSION, compact_times
 from app.services.video_selection import select_from_directory
 from app.services.video_details import detail_path, adjustment_path, adjusted_path
@@ -49,6 +52,7 @@ COMPARISON_TASK = (Path(__file__).resolve().parents[1] / "prompts" / "video_comp
 AUDIO_TASK = (Path(__file__).resolve().parents[1] / "prompts" / "audio.md").read_text(encoding="utf-8").strip()
 UPLOAD_LOCK = threading.Lock()
 ANALYSIS_LOCK = threading.Lock()
+MAX_CODE_REPLY_CHARS = 32_000
 
 
 @contextmanager
@@ -104,11 +108,11 @@ class VideoEvidence(BaseModel):
 
 
 class VideoContent(VideoEvidence):
-    reply: str = Field(min_length=1, max_length=6000, title="分析回复，允许必要说明和代码")
+    reply: str = Field(min_length=1, max_length=MAX_CODE_REPLY_CHARS, title="分析回复，允许必要说明和代码")
 
 
 class VideoAnswer(VideoContent):
-    reply: str = Field(min_length=1, max_length=6400, title="模型回应及服务端按需附加的原始时间依据")
+    reply: str = Field(min_length=1, max_length=MAX_CODE_REPLY_CHARS + 400, title="模型回应及服务端按需附加的原始时间依据")
     video_id: str = Field(title="视频编号")
     model: str = Field(title="使用模型")
     usage: TokenUsage | None = Field(default=None, title="原分析用量")
@@ -378,16 +382,33 @@ class VideoService:
         messages = [{"role": "system", "content": prompt},
             *([{"role":"user","content":memory_text}] if memory_text else []), *(history or []),
             {"role": "user", "content": parts}]
-        reply = self.client.complete(messages, json_mode=True, max_tokens=self.settings.video_max_tokens)
+        max_tokens = self.settings.code_max_tokens if delivery else self.settings.video_max_tokens
+        reply = self.client.complete(messages, json_mode=True, max_tokens=max_tokens)
         stage = "json"
         retried = False
+
+        def log_failure(error, model_reply):
+            report, message = result_failure(error, model_reply, self.settings.video_storage_dir.parent, stage)
+            logger.warning("视频分析校验失败 id=%s stage=%s reason=%s fields=%s chars=%s",
+                           report["id"], report["stage"], report["reason"], report["fields"], report["output_chars"])
+            return message.replace("不会自动重试。", "本轮已重试一次。") if retried else message
 
         def decode_content(model_reply):
             nonlocal stage
             stage = "json"
-            if model_reply.truncated:
-                raise ValueError("truncated")
-            raw = sanitize_video_result(decode_video_result(model_reply.answer))
+            try:
+                if model_reply.truncated:
+                    if delivery:
+                        raise CodeOutputTruncated()
+                    raise ValueError("truncated")
+                raw = decode_video_result(model_reply.answer)
+                if delivery and isinstance(raw.get("reply"), str):
+                    if len(raw["reply"]) > MAX_CODE_REPLY_CHARS:
+                        raise CodeOutputTruncated()
+                    check_code_output(raw["reply"])
+            except CodeOutputTruncated as exc:
+                raise CodeOutputTruncated(log_failure(exc, model_reply)) from exc
+            raw = sanitize_video_result(raw, preserve_reply=delivery)
             stage = "schema"
             return VideoContent.model_validate(raw)
 
@@ -398,7 +419,7 @@ class VideoService:
             try:
                 reply = self.client.complete(
                     [{**messages[0], "content": prompt + "\n" + reminder}, *messages[1:]],
-                    json_mode=True, max_tokens=self.settings.video_max_tokens)
+                    json_mode=True, max_tokens=max_tokens)
             except DeepSeekError as retry_error:
                 logger.warning("视频交付重试失败 first_usage=%s status=%s", first_usage, retry_error.status_code)
                 raise DeepSeekError(f"{retry_error} 本轮已重试一次，首次分析可能已有用量。", retry_error.status_code) from retry_error
@@ -429,16 +450,21 @@ class VideoService:
                             "题面足够时，在 reply 中写入文件名声明和一份完整可运行的源码。"
                             "缺少会改变结果的关键条件时，只问具体缺项。"
                             "若程序需要输入，附带至少一组非空的 visionsoul-cases 自测样例。")
+                    except CodeOutputTruncated:
+                        raise
                     except (DeepSeekError, ValueError):
                         content = first_content
                 elif not reread and self.auto_sample_retry and missing_input_sample(content.reply, question):
                     first_content = content
                     try:
                         content = retry_reply(INPUT_SAMPLE_RETRY)
+                    except CodeOutputTruncated:
+                        raise
                     except (DeepSeekError, ValueError):
                         content = first_content
                     else:
-                        if not has_source_and_sample(content.reply, question) and not visual_review_request(content.reply, question)[0]:
+                        if not ((parse_task_checklist(content.reply) and has_source_and_sample(content.reply, question))
+                                or visual_review_request(content.reply, question)[0]):
                             content = first_content
                 if retried:
                     review_pending, proposed_range = visual_review_request(content.reply, question)
@@ -453,6 +479,8 @@ class VideoService:
                                                  reread_text=reading or wants_text_detail(content.summary + content.reply),
                                                  focus_override=focus, supplemental=supplemental,
                                                  allow_delivery_retry=allow_delivery_retry and not retried)
+                    except CodeOutputTruncated:
+                        raise
                     except (DeepSeekError, VideoError, OSError) as exc:
                         logger.warning("视频自动高清复核未完成 error=%s", type(exc).__name__)
                     else:
@@ -494,12 +522,7 @@ class VideoService:
                 merged.append(observation)
             content.observations = merged
         except ValueError as exc:
-            report, message = result_failure(exc, reply, self.settings.video_storage_dir.parent, stage)
-            logger.warning("视频分析校验失败 id=%s stage=%s reason=%s fields=%s chars=%s",
-                           report["id"], report["stage"], report["reason"], report["fields"], report["output_chars"])
-            if retried:
-                message = message.replace("不会自动重试。", "本轮已重试一次。")
-            raise DeepSeekError(message, 502) from exc
+            raise DeepSeekError(log_failure(exc, reply), 502) from exc
         payload = content.model_dump()
         payload["detail_selection"] = selection.model_dump()
         debug_answer = debug_reply(content.code_debug, frames) if debug_code and content.code_debug and not review_pending else content.reply

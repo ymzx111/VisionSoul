@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.config import Settings
 from app.services.images import find_image
+from app.services.source_files import TRUNCATED_CODE_MESSAGE, has_unclosed_code_fence
 
 API_URL = "https://api.deepseek.com/chat/completions"
 
@@ -14,6 +15,16 @@ class DeepSeekError(Exception):
     def __init__(self, message: str, status_code: int) -> None:
         super().__init__(message)
         self.status_code = status_code
+
+
+class CodeOutputTruncated(DeepSeekError):
+    def __init__(self, detail: str = TRUNCATED_CODE_MESSAGE) -> None:
+        super().__init__(detail, 502)
+
+
+def check_code_output(answer: str, *, truncated: bool = False) -> None:
+    if truncated or has_unclosed_code_fence(answer):
+        raise CodeOutputTruncated()
 
 
 class TokenUsage(BaseModel):
@@ -116,7 +127,8 @@ class DeepSeekClient:
             raise DeepSeekError("DeepSeek 返回了无法解析的结果，请稍后再试。", 502) from exc
         choice = completion.choices[0]
         answer = (choice.message.content or "").strip()
-        if not answer:
+        truncated = choice.finish_reason == "length"
+        if not answer and not truncated:
             raise DeepSeekError("DeepSeek 没有返回有效回复，请换一个问题重试。", 502)
         return ModelReply(answer=answer, model=completion.model, usage=completion.usage,
-                          truncated=choice.finish_reason == "length")
+                          truncated=truncated)

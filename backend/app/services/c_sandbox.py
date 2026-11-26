@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 from threading import Lock
 
 from app.core.config import Settings
-from app.services.deepseek import DeepSeekClient, DeepSeekError, add_usage
+from app.services.deepseek import CodeOutputTruncated, DeepSeekClient, DeepSeekError, add_usage, check_code_output
 from app.services.python_sandbox import (
     MAX_REPAIR_ATTEMPTS, PythonCheck, PythonTest, check_data_file, denied_output_detail, run_case_matrix,
 )
@@ -70,7 +70,8 @@ def _repair_system(language: str) -> str:
     return (f"修复给出的单文件 {label} 程序（{label} 标准库，目标 wasm32-wasi），保留题意与输入输出。"
             f"只返回 [文件名: {suffix}] 后接一个完整代码块。"
             "编译错误与行号只用于定位；题目禁止的库函数或高级写法不得使用，改用 if、循环等基础语句实现。"
-            "不使用网络、文件系统和命令行参数。")
+            "只修复故障，按原题约束保留字段、坏行处理、文件相对路径和授权读法；禁止用样例代替真实输入。"
+            "仅保留题面要求的文件操作，不访问网络，不使用命令行参数。")
 
 
 def _allowed_env() -> dict[str, str]:
@@ -252,14 +253,16 @@ def debug_c(settings: Settings, client: DeepSeekClient, task: str, code: str, la
             reply = client.complete([
                 {"role": "system", "content": _repair_system(language)},
                 {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
-            ], max_tokens=settings.video_max_tokens)
+            ], max_tokens=settings.code_max_tokens)
         except DeepSeekError:
             return check.model_copy(update={"attempts": repairs + 1, "repair_usage": usage,
                                             "detail": f"{check.detail} 修复请求失败，已保留当前结果。"})
         usage = add_usage(usage, reply.usage)
-        if reply.truncated:
+        try:
+            check_code_output(reply.answer, truncated=reply.truncated)
+        except CodeOutputTruncated as exc:
             return check.model_copy(update={"attempts": repairs + 1, "repair_usage": usage,
-                                            "detail": "修复回复不完整，已保留当前结果。"})
+                                            "detail": f"{exc} 已保留当前结果。"})
         try:
             name, replacement = parse_generated_code(reply.answer)
             if Path(name).suffix.lower() not in spec["suffixes"] or replacement == current:

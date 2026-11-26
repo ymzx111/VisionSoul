@@ -21,7 +21,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.config import Settings
-from app.services.deepseek import DeepSeekClient, DeepSeekError, TokenUsage, add_usage
+from app.services.deepseek import CodeOutputTruncated, DeepSeekClient, DeepSeekError, TokenUsage, add_usage, check_code_output
 from app.services.sandbox_output import matches_screen_output
 from app.services.source_files import (
     SAFE_FILENAME, WINDOWS_DEVICE, ensure_workspace_path, parse_generated_code, source_directory,
@@ -40,6 +40,7 @@ REPAIRABLE_ERROR = re.compile(
 ERROR_LINE = re.compile(r'File "[^"]*", line (\d+)')
 REPAIR_SYSTEM = (
     "修复给出的单文件 Python 程序，保留题意与输入输出。"
+    "只修复故障，按原题约束保留字段、坏行处理、文件相对路径和授权读法；禁止用样例代替真实输入。"
     "只返回 [文件名: main.py] 后接一个完整 python Markdown 代码块。"
     "错误类别与行号只用于定位；题目禁止的内置函数或高级写法不得使用，改用 if、循环等基础语句实现。"
     "生成普通标准库控制台程序。"
@@ -340,14 +341,16 @@ def debug_python(settings: Settings, client: DeepSeekClient, task: str, code: st
             reply = client.complete([
                 {"role": "system", "content": REPAIR_SYSTEM},
                 {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
-            ], max_tokens=settings.video_max_tokens)
+            ], max_tokens=settings.code_max_tokens)
         except DeepSeekError:
             return check.model_copy(update={"attempts": repairs + 1, "repair_usage": usage,
                                             "detail": f"{check.detail} 修复请求失败，已保留当前结果。"})
         usage = add_usage(usage, reply.usage)
-        if reply.truncated:
+        try:
+            check_code_output(reply.answer, truncated=reply.truncated)
+        except CodeOutputTruncated as exc:
             return check.model_copy(update={"attempts": repairs + 1, "repair_usage": usage,
-                                            "detail": "修复回复不完整，已保留当前结果。"})
+                                            "detail": f"{exc} 已保留当前结果。"})
         try:
             name, replacement = parse_generated_code(reply.answer)
             if Path(name).suffix != ".py" or replacement == current:

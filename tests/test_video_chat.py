@@ -22,6 +22,7 @@ from app.services.chat import ChatService
 from app.services.chat_store import ChatStore
 from app.services.deepseek import DeepSeekClient, DeepSeekError, ModelReply
 from app.services.images import save_image
+from test_code_delivery import checklist
 from app.services.videos import VideoService
 from test_video import make_video, result_payload
 
@@ -192,7 +193,8 @@ class VideoChatTests(unittest.TestCase):
             "with open('restock_order.txt', 'w') as output:\n"
             "    output.write(str(records))\n"
         )
-        self.payload["reply"] = f"[文件名: main.py]\n{fence}python\n{code}{fence}"
+        self.payload["reply"] = checklist(inputs="授权 inventory.txt，空格分隔", output="restock_order.txt") + (
+            f"[文件名: main.py]\n{fence}python\n{code}{fence}")
         def send(request, video_id=None, space="work"):
             return self.chat.send(conversation_id=None, request_id=request * 32, message="",
                                   image_id=None, video_id=video_id or self.video.video_id, space=space)
@@ -238,7 +240,8 @@ class VideoChatTests(unittest.TestCase):
             launch.assert_not_called()
             self.assertIn("正确理解题目优先", self.calls[0]["messages"][0]["content"])
             samples = [{"name": "区分片段和关键词", "stdin": "豆浆好喝，豆浆很香", "expected": "2"}]
-            answer = (f"[文件名: main.py]\n{fence}python\n{source}{fence}\n"
+            answer = (checklist(inputs="标准输入，一个句子", calculation="统计豆浆出现次数") +
+                      f"[文件名: main.py]\n{fence}python\n{source}{fence}\n"
                       f"{fence}visionsoul-cases\n{json.dumps(samples)}\n{fence}")
             with patch.object(self.client, "complete", return_value=ModelReply(answer=answer, model="test")) as complete:
                 response = client.post("/api/chat/messages", json={
@@ -311,7 +314,7 @@ class VideoChatTests(unittest.TestCase):
         self.settings.local_source_workspace = root / "workspace"
         fence = chr(96) * 3
         code = 'print("VisionSoul")\n'
-        complete_reply = f"[语言: Python]\n[文件名: main.py]\n[需要数据文件]\n\n{fence}python\n{code}{fence}"
+        complete_reply = checklist() + f"[语言: Python]\n[文件名: main.py]\n[需要数据文件]\n\n{fence}python\n{code}{fence}"
         self.payload["reply"] = "题目要求编写一个 Python 程序。以下是完整源码。"
         complete_request = self.client.complete
 
@@ -376,7 +379,8 @@ class VideoChatTests(unittest.TestCase):
             '    printf("%d %d\\n", x, x ? a / x * b : 0);\n    return 0;\n}\n'
         )
         cases = json.dumps([{"name": "两个整数", "stdin": "12 18", "expected": "6 36"}])
-        source = f"[文件名: main.c]\n{fence}c\n{solved}{fence}\n{fence}visionsoul-cases\n{cases}\n{fence}"
+        source = (checklist(inputs="标准输入，两个整数", calculation="最大公约数及最小公倍数") +
+                  f"[文件名: main.c]\n{fence}c\n{solved}{fence}\n{fence}visionsoul-cases\n{cases}\n{fence}")
         summary = "画面是C语言编程题，读入两个整数并输出最大公约数和最小公倍数。"
         waiting = ("能确认任务是完成画面中的C语言题：读入两个整数，用循环（while/for）求最大公约数，"
                    "再用两数乘积除以最大公约数得到最小公倍数，按输出示例输出。"
@@ -430,7 +434,8 @@ class VideoChatTests(unittest.TestCase):
         self.settings.local_source_workspace = Path(self.temp.name) / "workspace"
         fence = chr(96) * 3
         code = 'print(int(input()) * 7)\n'
-        source_reply = (f"[文件名: main.py]\n{fence}python\n{code}{fence}\n"
+        source_reply = (checklist(inputs="标准输入，整数", calculation="乘七") +
+                        f"[文件名: main.py]\n{fence}python\n{code}{fence}\n"
                         f'{fence}visionsoul-cases\n[{{"name":"结果","stdin":"6","expected":"42"}}]\n{fence}')
         blurred_reply = "[需看清画面: 0.5–2.5 秒]\n第6项里会影响结果的统计范围看不清。"
         app.dependency_overrides[get_chat_service] = lambda: self.chat
@@ -576,7 +581,7 @@ class VideoChatTests(unittest.TestCase):
                                image_id=None, video_id=self.video.video_id, space="work")
         topic = first["conversation_id"]
         caption = "补图是第八秒的统计规则，保留并列结果。"
-        self.text_answer = '[文件名: main.c]\n```c\nint main(void) { return 17; }\n```'
+        self.text_answer = checklist() + '[文件名: main.c]\n```c\nint main(void) { return 17; }\n```'
         self.chat.send(conversation_id=topic, request_id="b" * 32, message=caption,
                        image_id=None, image_ids=[photo], space="work")
         self.text_answer = "这次仍按真实文件计算。"
@@ -606,7 +611,8 @@ class VideoChatTests(unittest.TestCase):
         self.addCleanup(app.dependency_overrides.clear)
         fence = chr(96) * 3
         program = "print(input().count('明天'))\n"
-        reply = f"[文件名: main.py]\n{fence}python\n{program}{fence}\n"
+        reply = checklist(inputs="标准输入，一个句子", calculation="统计明天出现次数") + (
+            f"[文件名: main.py]\n{fence}python\n{program}{fence}\n")
         self.payload["reply"] = reply
         original_complete = self.client.complete
 
@@ -650,7 +656,7 @@ class VideoChatTests(unittest.TestCase):
         self.settings.local_source_workspace = root / "workspace"
         fence = chr(96) * 3
         original, revised = "print(unknown)\n", "print(42)\n"
-        self.payload["reply"] = f"[文件名: main.py]\n{fence}python\n{original}{fence}"
+        self.payload["reply"] = checklist() + f"[文件名: main.py]\n{fence}python\n{original}{fence}"
         app.dependency_overrides[get_chat_service] = lambda: self.chat
         self.addCleanup(app.dependency_overrides.clear)
 

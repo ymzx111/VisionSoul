@@ -119,7 +119,7 @@ class VideoResultTests(unittest.TestCase):
         with self.assertLogs("app.services.videos", level="WARNING") as logs:
             with self.assertRaises(DeepSeekError) as error:
                 self.send()
-        self.assertIn("达到输出上限", str(error.exception))
+        self.assertIn("因代码过长触发输出截断", str(error.exception))
         self.assertIn("错误编号", str(error.exception))
         self.assertEqual(self.chat.store.recent(), [])
         self.assertEqual(len(self.calls), 1)

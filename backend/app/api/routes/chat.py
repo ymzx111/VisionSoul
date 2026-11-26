@@ -269,6 +269,9 @@ def send_message(body: SendMessage, request: Request, service: Annotated[ChatSer
             and not turn["replayed"] and not turn["truncated"]):
         manual_test = body.python_test or PythonTest()
         reply = turn["assistant_message"]["content"]
+        repair_task = turn["user_message"]["content"]
+        if turn.get("_task_anchor"):
+            repair_task = f"原题约束：{turn['_task_anchor']}\n本轮要求：{repair_task}"
         _, model_test = split_model_cases(reply)
         output_name = declared_text_output(reply)
         workspace = service.settings.local_source_workspace
@@ -352,7 +355,7 @@ def send_message(body: SendMessage, request: Request, service: Annotated[ChatSer
                 if mode in {"file", "both"}:
                     check = diagnose_run(check_python_before_data(code), code, "python")
                 else:
-                    check = diagnose_run(debug_python(service.settings, service.client, turn["user_message"]["content"],
+                    check = diagnose_run(debug_python(service.settings, service.client, repair_task,
                                                       code, formal_test), code, "python")
             return check.model_copy(update={"input_mode": mode})
 
@@ -383,7 +386,7 @@ def send_message(body: SendMessage, request: Request, service: Annotated[ChatSer
                 if mode in {"file", "both"}:
                     check = run(PythonTest(), compile_only=True)
                 else:
-                    check = debug_c(service.settings, service.client, turn["user_message"]["content"], code,
+                    check = debug_c(service.settings, service.client, repair_task, code,
                                     language, formal_test, initial_check=run(formal_test))
                 check = diagnose_run(check, repaired_source or code, language, runtime_code)
             if repaired_source:

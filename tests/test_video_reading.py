@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from test_code_delivery import checklist
 from unittest.mock import patch
 
 import av
@@ -16,8 +17,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 from app.core.config import Settings
 from app.core.chat_space import WORK_PROMPT
 from app.services.chat import ChatService
-from app.services.deepseek import DeepSeekClient, DeepSeekError
+from app.services.deepseek import DeepSeekClient, DeepSeekError, ModelReply
 from app.services.frame_quality import measure_frame, text_distance, visual_distance
+from app.services.source_files import TRUNCATED_CODE_MESSAGE
 from app.services.video_reading import wants_text_detail, DetailSelection
 from app.services.video_selection import select_detail_frames
 from app.services.videos import VideoService, SampleFrame
@@ -141,8 +143,8 @@ class ReadingChatTests(unittest.TestCase):
                 if self.overview_observations:
                     value["observations"] = self.overview_observations
             elif self.long_reply:
-                code = "int main(void) {\n" + "    /* 保留完整题解。 */\n" * 16 + "    return 0;\n}\n"
-                value["reply"] = f"[文件名: main.c]\n```c\n{code}```"
+                code = "int main(void) {\n" + "    /* 保留完整题解。 */\n" * 370 + "    return 0;\n}\n"
+                value["reply"] = checklist() + f"[文件名: main.c]\n```c\n{code}```"
             else:
                 value["reply"] = "请核对题意，关键条件不清时补清楚画面。"
             if self.forge_selection:
@@ -175,12 +177,27 @@ class ReadingChatTests(unittest.TestCase):
         selected = result["video_context"]["detail_selection"]
         self.assertEqual(selected["profile"], "text")
         self.assertEqual(selected["frame_indices"], [])
-        self.assertGreater(len(result["assistant_message"]["content"]), 240)
+        answer = result["assistant_message"]["content"]
+        self.assertGreater(len(answer), 6000)
+        self.assertTrue(answer.endswith("    return 0;\n}\n```"))
+        self.assertEqual(self.calls[0]["max_tokens"], self.settings.code_max_tokens)
         self.assertIn("不受通用80字限制", self.calls[0]["messages"][0]["content"])
         self.assertNotIn("supporting_features", self.calls[0]["messages"][0]["content"])
         replay = self.send("请识别题目，编写C程序", request="a"*32)
         self.assertTrue(replay["replayed"])
         self.assertEqual(len(self.calls), 1)
+
+    def test_truncated_video_delivery_stops_before_retry_or_saving(self):
+        for answer, truncated in (('{"reply":', True),
+                                  (json.dumps({"reply": checklist() + "```c\nint main() {"}), False)):
+            with self.subTest(truncated=truncated), patch.object(self.client, "complete",
+                    return_value=ModelReply(answer=answer, model="test", truncated=truncated)) as complete:
+                with self.assertRaises(DeepSeekError) as caught:
+                    self.send("编写C程序")
+                self.assertIn(TRUNCATED_CODE_MESSAGE, str(caught.exception))
+                self.assertIn("错误编号", str(caught.exception))
+                complete.assert_called_once()
+        self.assertEqual(self.chat.store.recent(space="work"), [])
 
     def test_old_low_report_reads_new_requirements_then_explicitly_rereads_high(self):
         first = self.send("请概括视频")
