@@ -152,7 +152,7 @@ def _run_once(settings: Settings, code: str, language: str, stdin: str, expected
                     approved_file.content, encoding="utf-8", newline="\n")
             executed = subprocess.run(
                 [sys.executable, "-I", "-B", str(WORKER), str(module), str(job),
-                 *([guest_filename] if guest_filename else [])],
+                 guest_filename or "", "1" if expected is not None else "0"],
                 cwd=job, env=_allowed_env(), stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),

@@ -81,6 +81,16 @@ class CSandboxTests(unittest.TestCase):
                               PythonTest(cases=[CaseSpec(name="故意错", stdin="a", expected="a")]))
         self.assertEqual(wrong.status, "mismatch")
 
+    def test_t06_mismatch_survives_a_later_waiting_case(self):
+        self.require_compiler()
+        result = run_c_sandbox(self.settings, C_CODE, "c", PythonTest(cases=[
+            CaseSpec(name="错误参考输出", stdin="a", expected="a"),
+            CaseSpec(name="需要补充输入", expected=None),
+            CaseSpec(name="合法空输入且期望空输出", expected=""),
+        ]))
+        self.assertEqual(result.status, "mismatch", result.detail)
+        self.assertEqual([row.status for row in result.case_results], ["mismatch", "awaiting_input", "passed"])
+
     def test_file_task_compiles_without_running_before_permission(self):
         self.require_compiler()
         source = '#include <stdio.h>\nint main(void) { puts("must not run"); return 0; }'

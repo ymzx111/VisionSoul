@@ -44,6 +44,10 @@ function SandboxRun({ initial, runId, disabled }) {
   const needsFile = mode ? ['file', 'both'].includes(mode)
     : waitingForFile || initial.status === 'awaiting_file' || Boolean(result.data_file);
   const showFailure = ['failed', 'mismatch', 'limit'].includes(result.status);
+  const labels = {
+    awaiting_input: '等待输入', failed: '运行错误', limit: '运行错误',
+    mismatch: '运行完成（与预期不符）', passed: '运行完成（通过）', ran: '运行完成（未核对预期）',
+  };
 
   function clearFile() {
     if (filePicker.current) filePicker.current.value = '';
@@ -89,7 +93,7 @@ function SandboxRun({ initial, runId, disabled }) {
   }
 
   return <div className="python-check python-run">
-    <p role="status">{running ? '正在本机沙箱试跑…' : result.detail}</p>
+    <p role="status">{running ? '正在本机沙箱试跑…' : [labels[result.status], result.detail].filter(Boolean).join(' · ')}</p>
     {result.output_path && <p>结果文件已保存 <code>{result.output_path}</code></p>}
     {!waitingForFile && <details open={showFailure || undefined}>
       <summary>{showFailure ? '查看失败详情' : '查看运行输出'}</summary>
@@ -98,7 +102,7 @@ function SandboxRun({ initial, runId, disabled }) {
       </div>}
       {result.sample_file && <pre>AI 自测文件 · {result.sample_file.filename}{'\n'}{result.sample_file.content}</pre>}
       {!!result.case_results?.length ? result.case_results.map((row, index) =>
-        <div key={index}><strong>{row.name}</strong>
+        <div key={index}><strong>{[row.name, labels[row.status]].filter(Boolean).join(' · ')}</strong>
           {row.phase !== 'compile' && <pre>标准输入：{row.stdin || '（空输入）'}</pre>}
           {row.expected != null && <pre>预期输出：{'\n'}{row.expected || '（空输出）'}</pre>}
           <pre>实际输出：{'\n'}{row.stdout || '（无输出）'}</pre>

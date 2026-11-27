@@ -120,7 +120,7 @@ class PythonTest(BaseModel):
 
 class CaseResult(BaseModel):
     name: str
-    status: Literal["passed", "mismatch", "failed", "limit", "ran"]
+    status: Literal["passed", "mismatch", "failed", "limit", "ran", "awaiting_input"]
     stdin: str = ""
     expected: str | None = None
     stdout: str = ""
@@ -279,7 +279,7 @@ def run_case_matrix(run_once, test: PythonTest) -> PythonCheck:
     for index, case in enumerate(test.cases, 1):
         name = case.name.strip() or f"用例{index}"
         one = run_once(case.stdin, case.expected)
-        if one.status in {"unavailable", "busy", "awaiting_input", "awaiting_file", "file_unused"}:
+        if one.status in {"unavailable", "busy", "awaiting_file", "file_unused"}:
             return one.model_copy(update={"case_results": results})
         results.append(CaseResult(name=name, status=one.status, stdin=case.stdin,
                                   expected=case.expected, stdout=one.stdout, stderr=one.stderr,
@@ -299,6 +299,10 @@ def run_case_matrix(run_once, test: PythonTest) -> PythonCheck:
     if wrong:
         return PythonCheck(status="mismatch", detail=f"{len(wrong)}/{total} 组输出与预期不一致（首个：{wrong[0].name}）。",
                            case_results=results, **data)
+    waiting = [row for row in results if row.status == "awaiting_input"]
+    if waiting:
+        return PythonCheck(status="awaiting_input", detail=f"{len(waiting)}/{total} 组需要补充标准输入（首个：{waiting[0].name}）。",
+                           case_results=results)
     verified = sum(row.status == "passed" for row in results)
     if verified < total:
         return PythonCheck(status="ran", detail=f"{verified}/{total} 组有预期输出并通过，其他用例仅试跑。",

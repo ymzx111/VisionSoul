@@ -16,7 +16,7 @@ OUTPUT_LIMIT = 16 * 1024
 MAX_MODULE = 8 * 1024 * 1024
 
 
-def execute(module_path: Path, job: Path, filename: str | None = None) -> dict:
+def execute(module_path: Path, job: Path, filename: str | None = None, explicit_input: str = "0") -> dict:
     from wasmtime import Config, Engine, ExitTrap, Linker, Module, Store, Trap, TrapCode, WasiConfig, WasmtimeError
 
     if module_path.is_symlink():
@@ -70,7 +70,7 @@ def execute(module_path: Path, job: Path, filename: str | None = None) -> dict:
     linker.define_wasi()
 
     access = FileAccess(store, linker, filename, guest_fd=3,
-                        stop_at_stdin=(job / "stdin.txt").stat().st_size == 0)
+                        stop_at_stdin=explicit_input != "1" and (job / "stdin.txt").stat().st_size == 0)
 
     limit, code = None, 0
     timer = Timer(4, engine.increment_epoch)

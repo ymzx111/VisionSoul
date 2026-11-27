@@ -62,7 +62,7 @@ class ChatTests(unittest.TestCase):
             ("length", complete, TRUNCATED_CODE_MESSAGE),
             ("stop", complete[:-3], TRUNCATED_CODE_MESSAGE),
             ("stop", complete + f"\n{fence}visionsoul-cases\n[]", TRUNCATED_CODE_MESSAGE),
-            ("stop", source, "模型未返回完整的题意核对清单"),
+            ("stop", source, "源码前须有且仅有一条 [题意核对]"),
         )
         base = "http://127.0.0.1:8765"
         with (TestClient(app, base_url=base) as client, patch("app.api.routes.chat.is_local_browser", return_value=True),
@@ -76,6 +76,7 @@ class ChatTests(unittest.TestCase):
                     self.service.client = DeepSeekClient(self.settings, httpx.MockTransport(handler))
                     response = client.post("/api/chat/messages", json={
                         "message": "编写 Python 程序", "request_id": str(index) * 32, "space": "work", "open_in_ide": True,
+                        "python_test": {"expected": ""},
                     })
                     self.assertEqual(response.status_code, 502, response.text)
                     self.assertIn(error, response.json()["detail"])
@@ -84,6 +85,74 @@ class ChatTests(unittest.TestCase):
         self.assertTrue(all(call["max_tokens"] == self.settings.code_max_tokens for call in self.payloads))
         self.assertFalse(self.settings.local_source_workspace.exists())
         self.assertEqual(self.service.store.recent(space="work"), [])
+
+    def test_t03_delimiter_question_and_explicit_correction_update_anchor(self):
+        fence = chr(96) * 3
+        prompt = "编写 Python 程序。从标准输入读取三列 user,kind,value。输出值用空格分隔。"
+        replies = iter([
+            checklist(inputs="标准输入，user、kind、value", delimiter="空白", calculation="余额及排序"),
+            checklist(inputs="标准输入，user、kind、value", delimiter="逗号", calculation="不应覆盖的模型改动"),
+            checklist(inputs="标准输入，user、kind、value", delimiter="逗号", calculation="余额及排序"),
+        ])
+
+        def complete(messages, **_):
+            source = f"[文件名: main.py]\n{fence}python\nprint(1)\n{fence}"
+            return ModelReply(answer=next(replies) + source, model="test")
+
+        with patch.object(self.service.client, "complete", side_effect=complete) as model:
+            first = self.service.send(conversation_id=None, request_id="1"*32, message=prompt, image_id=None, space="work")
+            self.assertIn("这些输入字段用什么分隔", first["assistant_message"]["content"])
+            model.assert_not_called()
+            topic = first["conversation_id"]
+            for request, message in (("2", "空白"), ("3", "更正：输入分隔符改为英文逗号。"), ("4", "把报告标题改成明细")):
+                self.service.send(conversation_id=topic, request_id=request*32, message=message, image_id=None, space="work")
+        anchor = json.loads(self.service.store.get(topic)["task_anchor"])
+        self.assertEqual(anchor["字段分隔符"], "逗号")
+        self.assertEqual(anchor["计算与统计口径"], "余额及排序")
+        self.assertIn('字段分隔符": "逗号"', model.call_args.args[0][0]["content"])
+
+    def test_t07_file_gate_survives_followup_and_allows_header_only(self):
+        self.settings.local_source_workspace = Path(self.temp.name) / "workspace"
+        app.dependency_overrides[get_chat_service] = lambda: self.service
+        app.dependency_overrides[get_settings] = lambda: self.settings
+        self.addCleanup(app.dependency_overrides.clear)
+        fence = chr(96) * 3
+        header = checklist(inputs="授权文件 teams.csv，班级和分数", edge="坏行继续",
+                           delimiter="逗号")
+        source = ("import os\n"
+                  "with open(os.getenv('VISIONSOUL_DATA_FILE', 'teams.csv')) as file:\n"
+                  "    next(file)\n"
+                  "    rows = [line.strip().split(',') for line in file if line.strip()]\n"
+                  "bad = sum(len(row) != 2 for row in rows)\n"
+                  "print(f'BAD {bad}')\n"
+                  "print(f'COUNT {len(rows)-bad}')\n")
+        answer = f"{header}[需要数据文件]\n[文件名: main.py]\n{fence}python\n{source}{fence}"
+        first = "[逐行验收]\n" + answer
+        sample = {"sample_file": {"filename": "teams.csv", "content": "team,score\nA,70\nbad\nB,60\n"},
+                  "expected": "BAD 1\nCOUNT 2\n",
+                  "row_check": {"delimiter": ",", "field_count": 2, "header": "columns", "bad_row": 2,
+                                "warning": "BAD 1", "after_bad": "COUNT 2"}}
+        with_sample = f"{answer}\n{fence}visionsoul-cases\n{json.dumps(sample)}\n{fence}"
+        replies = [ModelReply(answer=text, model="test") for text in (first, first, answer, answer, with_sample)]
+        base = "http://127.0.0.1:8765"
+        with (TestClient(app, base_url=base) as client, patch("app.api.routes.chat.is_local_browser", return_value=True),
+              patch("app.services.local_ide.launch_ide"), patch("app.services.local_ide.show_sandbox_result", return_value=False),
+              patch.object(self.service.client, "complete", side_effect=replies)):
+            payload = {"space": "work", "open_in_ide": True,
+                       "message": "编写 Python 程序，从 teams.csv 读取。表头 team,score，非法行计 BAD 后继续。"}
+            first_turn = client.post("/api/chat/messages", json={**payload, "request_id": "1"*32}).json()
+            self.assertEqual(first_turn["local_source"]["status"], "error")
+            payload.update(conversation_id=first_turn["conversation_id"], message="保持读取逻辑，只调整显示。")
+            second = client.post("/api/chat/messages", json={**payload, "request_id": "2"*32}).json()
+            self.assertIn("缺少逐行验收样例", second["local_source"]["detail"])
+            third = client.post("/api/chat/messages", json={**payload, "request_id": "3"*32}).json()
+            run_id = third["local_source"]["sandbox_run_id"]
+            result = client.post("/api/chat/sandbox-runs", json={
+                "run_id": run_id, "expected": "BAD 0\nCOUNT 0\n", "open_result_window": False,
+                "approved_file": {"filename": "real.csv", "content": "team,score\n"},
+            }).json()
+            self.assertEqual((result["status"], result["stdout"], result["data_file"]),
+                             ("passed", "BAD 0\nCOUNT 0\n", "real.csv"))
 
     def test_first_checklist_and_latest_full_source_survive_history_limit_and_restart(self):
         self.settings.chat_context_turns = 1
@@ -440,7 +509,7 @@ int main(void) {
                 (source.replace("continue;", "break;"), sample, "mismatch"),
                 (source, sample, "awaiting_file"),
             ), 1):
-                reply = (checklist(inputs="授权 CSV 数据文件", edge="坏行报警后继续") +
+                reply = (checklist(inputs="授权 CSV 数据文件", edge="坏行报警后继续", delimiter="逗号") +
                          f"[需要数据文件]\n[逐行验收]\n[文件名: main.c]\n{fence}c\n{code}{fence}\n"
                          f"{fence}visionsoul-cases\n{json.dumps(case, ensure_ascii=False)}\n{fence}")
                 with patch.object(self.service.client, "complete", return_value=ModelReply(answer=reply, model="test")):
@@ -576,7 +645,7 @@ int main() // 定义主函数
               patch("app.api.routes.chat.show_sandbox_result", return_value=True) as rerun_viewer):
             filename = "main.c"
             reply = checklist(inputs="标准输入，整数", calculation="乘二") + (
-                f"[文件名: {filename}]\n{fence}c\n{code}{fence}")
+                f"[逐行验收]\n[文件名: {filename}]\n{fence}c\n{code}{fence}")
             with patch.object(self.service.client, "complete", return_value=ModelReply(answer=reply, model="test")):
                 response = client.post("/api/chat/messages", headers=origin, json={
                     "request_id": "1" * 32, "space": "work", "image_id": picture,

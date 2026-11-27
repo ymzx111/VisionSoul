@@ -8,7 +8,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.services.source_files import FENCE_BLOCK
 
 ROW_CHECK_MARKER = re.compile(r"^[ \t]*\[逐行验收\][ \t]*$", re.MULTILINE)
-BAD_ROW_TASK = re.compile(r"跳过.{0,10}(?:坏行|脏数据|坏数据|坏记录|非法|无效|错误行)|(?:坏行|脏数据|坏数据|坏记录|非法记录|无效记录).{0,16}(?:跳过|继续|警告)")
+BAD_ROW_TASK = re.compile(r"跳过.{0,10}(?:坏行|脏数据|坏数据|坏记录|非法|无效|错误行)|(?:坏行|脏数据|坏数据|坏记录|非法行|非法记录|无效记录).{0,16}(?:跳过|继续|警告)")
+DELIMITER_SYMBOLS = {"逗号": ",", "空白": "space", "制表符": "\t", "分号": ";", "竖线": "|"}
 STOP_ON_BAD_ROW = re.compile(r"(?:禁止|不得|不能|不要|不允许)\s*跳过")
 
 
@@ -68,7 +69,7 @@ class FileRowCheck(BaseModel):
         rows = self.record_lines(content)
         if rows is None:
             return "所选文件的表头与本题的输入格式不一致。"
-        if not any(self.valid_row(row) for row in rows):
+        if any(row.strip() for row in rows) and not any(self.valid_row(row) for row in rows):
             delimiter = {"space": "空白", "\t": "制表符"}.get(self.delimiter, repr(self.delimiter))
             return f"所选文件没有符合本题输入约定的数据行。当前程序预期以{delimiter}分隔的 {self.field_count} 列；请核对原题或数据文件。"
         return None

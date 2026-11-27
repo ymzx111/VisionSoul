@@ -29,7 +29,7 @@ from app.services.sandbox_output import (
 )
 from app.services.source_files import CODE_REQUEST, DELIVERY_LANGUAGE_MESSAGE
 from app.services.sandbox_diagnostics import diagnose_run
-from app.services.file_row_check import requests_row_check
+from app.services.file_row_check import DELIMITER_SYMBOLS, requests_row_check
 
 router = APIRouter(prefix="/api/chat", tags=["伙伴对话"])
 Identifier = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
@@ -277,12 +277,19 @@ def send_message(body: SendMessage, request: Request, service: Annotated[ChatSer
         workspace = service.settings.local_source_workspace
         file_in_request = re.search(
             r"(?:[a-zA-Z]:[\\/]|\\\\)[^\n]*?\.(?:txt|csv|json)\b", body.message, re.IGNORECASE)
-        requires_file = bool(model_test.approved_file or file_in_request or REQUIRES_DATA_FILE.search(reply))
+        stdin_only = turn.get("_source_input_mode") == "stdin"
+        if stdin_only:
+            model_test = model_test.model_copy(update={"approved_file": None})
+        requires_file = not stdin_only and bool(model_test.approved_file or file_in_request or REQUIRES_DATA_FILE.search(reply))
         video_context = turn.get("video_context") or {}
         task = "\n".join([body.message, video_context.get("summary", ""),
                           *(row.get("description", "") for row in video_context.get("observations", []))])
-        row_required = requests_row_check(reply) or (requires_file and requests_row_check("", task))
-        row_check, row_problem = row_acceptance(reply, model_test, required=row_required)
+        row_required = bool(turn.get("_row_check_required")
+                            or (requires_file and (requests_row_check(reply) or requests_row_check("", task))))
+        row_check, row_problem = row_acceptance(reply, model_test, required=row_required) if not stdin_only or row_required else (None, None)
+        delimiter = json.loads(turn["_task_anchor"]).get("字段分隔符") if turn.get("_task_anchor") else None
+        if row_check and row_check.delimiter != DELIMITER_SYMBOLS.get(delimiter, row_check.delimiter):
+            row_check, row_problem = None, f"逐行样例的分隔符与题意清单不一致，应使用「{delimiter}」。"
         require_row_acceptance = row_required or row_check is not None or row_problem is not None
         requires_file |= require_row_acceptance
         sample_has_stdin = any(case.stdin.strip() for case in model_test.cases)

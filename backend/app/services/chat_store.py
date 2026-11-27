@@ -72,6 +72,8 @@ class ChatStore:
             present = {row["name"] for row in conn.execute("PRAGMA table_info(conversations)")}
             if "space" not in present:
                 conn.execute("ALTER TABLE conversations ADD COLUMN space TEXT NOT NULL DEFAULT 'legacy'")
+            if "row_check_required" not in present:
+                conn.execute("ALTER TABLE conversations ADD COLUMN row_check_required INTEGER NOT NULL DEFAULT 0")
 
     def companion_ids(self) -> set[str]:
         with self.connection() as conn:
@@ -141,7 +143,8 @@ class ChatStore:
     def finish_turn(self, *, conversation: dict | None, conversation_id: str, image_id: str | None,
                     message: str, model_reply: dict, request_id: str, fingerprint: str,
                     persona_id: str, video_id: str | None = None, video_context: dict | None = None, space: str = "companion",
-                    image_ids: list[str] | None = None, task_anchor: dict[str, str] | None = None) -> dict:
+                    image_ids: list[str] | None = None, task_anchor: dict[str, str] | None = None,
+                    row_check_required: bool = False) -> dict:
         timestamp = now_iso()
         encoded_context = json.dumps(video_context, ensure_ascii=False) if video_context else None
         new_attachment = image_id if image_id and not (conversation or {}).get("image_id") else None
@@ -153,14 +156,16 @@ class ChatStore:
             conn.execute("BEGIN IMMEDIATE")
             if conversation is None:
                 conn.execute(
-                    "INSERT INTO conversations(id,title,image_id,created_at,updated_at,revision,video_id,video_context,space,image_ids,task_anchor) VALUES(?,?,?,?,?,1,?,?,?,?,?)",
-                    (conversation_id, message[:24], image_id, timestamp, timestamp, video_id, encoded_context, space, encoded_images, encoded_anchor),
+                    "INSERT INTO conversations(id,title,image_id,created_at,updated_at,revision,video_id,video_context,space,image_ids,task_anchor,row_check_required) VALUES(?,?,?,?,?,1,?,?,?,?,?,?)",
+                    (conversation_id, message[:24], image_id, timestamp, timestamp, video_id, encoded_context, space,
+                     encoded_images, encoded_anchor, row_check_required),
                 )
             else:
                 changed = conn.execute(
                     "UPDATE conversations SET image_id=?,updated_at=?,video_id=?,video_context=?,image_ids=?,"
-                    "task_anchor=COALESCE(task_anchor, ?),revision=revision+1 WHERE id=? AND revision=?",
-                    (image_id, timestamp, video_id, encoded_context, encoded_images, encoded_anchor,
+                    "task_anchor=COALESCE(?, task_anchor),row_check_required=MAX(row_check_required, ?),"
+                    "revision=revision+1 WHERE id=? AND revision=?",
+                    (image_id, timestamp, video_id, encoded_context, encoded_images, encoded_anchor, row_check_required,
                      conversation_id, conversation["revision"]),
                 ).rowcount
                 if not changed:

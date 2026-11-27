@@ -34,8 +34,10 @@ FENCE_BLOCK = re.compile(
 )
 FENCE_LINE = re.compile(r"^[ \t]*(`{3,})([^`\n]*)$", re.MULTILINE)
 TRUNCATED_CODE_MESSAGE = "因代码过长触发输出截断，已拦截残缺文件，建议精简题干或分步实现。"
-TASK_CHECKLIST_FIELDS = ("输入来源与字段", "异常与边界规则", "计算与统计口径", "输出格式要求")
-TASK_CHECKLIST_LINE = re.compile(r"^[ \t]*\[题意核对\][ \t]*(\{[^\n]*\})[ \t]*$", re.MULTILINE)
+TASK_CHECKLIST_FIELDS = ("输入来源与字段", "字段分隔符", "输入样例结构", "异常与边界规则", "计算与统计口径", "输出格式要求")
+TASK_CHECKLIST_LINE = re.compile(r"^[ \t]*\[题意核对\][ \t]*", re.MULTILINE)
+INPUT_DELIMITERS = {"逗号", "空白", "换行", "制表符", "分号", "竖线", "混合", "固定宽度", "无"}
+SAMPLE_EVIDENCE = re.compile(r"^(题干|原题样例|用户确认)[：:]\s*\S")
 INFER_FILENAMES = {"python": "main.py", "py": "main.py", "c": "main.c"}
 # 用户是否明确要代码；只在这类请求没有拿到源码时才提示，不打扰普通提问。
 CODE_REQUEST = re.compile(r"代码|源码|程序|写出|编写|补全|填空|实现|(?:Python|C\+\+|C语言)\s*(?:编程)?题", re.IGNORECASE)
@@ -56,25 +58,45 @@ def has_unclosed_code_fence(text: str) -> bool:
     return bool(opened)
 
 
-def parse_task_checklist(text: str) -> dict[str, str] | None:
-    """Read one compact checklist before the source fence, never from source or tests."""
+def validate_task_checklist(text: str) -> dict[str, str]:
+    """Read only the checklist before the first source fence and name invalid fields."""
     normalized = text.replace("\r\n", "\n")
     fence = FENCE_LINE.search(normalized)
-    if not fence:
-        return None
-    lines = TASK_CHECKLIST_LINE.findall(normalized[:fence.start()])
-    if len(lines) != 1:
-        return None
+    preamble = normalized[:fence.start()] if fence else normalized
+    markers = list(TASK_CHECKLIST_LINE.finditer(preamble))
+    if len(markers) != 1:
+        raise ValueError("源码前须有且仅有一条 [题意核对] 清单。")
     try:
-        values = json.loads(lines[0])
+        values, _ = json.JSONDecoder().raw_decode(preamble[markers[0].end():].lstrip())
+    except ValueError as exc:
+        raise ValueError("题意清单的 JSON 格式无效。") from exc
+    if not isinstance(values, dict):
+        raise ValueError("题意清单必须是 JSON 对象。")
+    missing = [field for field in TASK_CHECKLIST_FIELDS if field not in values]
+    if missing:
+        raise ValueError("缺少 " + "、".join(missing) + "。")
+    extra = sorted(values.keys() - set(TASK_CHECKLIST_FIELDS))
+    if extra:
+        raise ValueError("清单有未约定的字段 " + "、".join(key[:32] for key in extra[:4]) + "。")
+    invalid = [field for field in TASK_CHECKLIST_FIELDS if not isinstance(values[field], str)
+               or not 1 <= len(values[field].strip()) <= 360
+               or "\n" in values[field] or "\r" in values[field]]
+    if invalid:
+        raise ValueError("以下清单项需要简短的非空文字 " + "、".join(invalid) + "。")
+    delimiter = values["字段分隔符"].strip()
+    if delimiter not in INPUT_DELIMITERS and not re.fullmatch(r"其他[：:]\s*\S.{0,28}", delimiter):
+        raise ValueError("字段分隔符需写明实际格式，例如逗号、空白、换行或无。")
+    evidence = values["输入样例结构"].strip()
+    if not SAMPLE_EVIDENCE.match(evidence) and not (evidence == "不适用" and delimiter == "无"):
+        raise ValueError("输入样例结构需写明依据（题干、原题样例或用户确认）及具体结构。")
+    return {field: values[field].strip() for field in TASK_CHECKLIST_FIELDS}
+
+
+def parse_task_checklist(text: str) -> dict[str, str] | None:
+    try:
+        return validate_task_checklist(text)
     except ValueError:
         return None
-    if not isinstance(values, dict) or values.keys() != set(TASK_CHECKLIST_FIELDS):
-        return None
-    if any(not isinstance(value, str) or not 1 <= len(value.strip()) <= 360 or
-           "\n" in value or "\r" in value for value in values.values()):
-        return None
-    return {field: values[field].strip() for field in TASK_CHECKLIST_FIELDS}
 
 
 def parse_generated_code(text: str) -> tuple[str, str]:

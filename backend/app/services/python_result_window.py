@@ -120,6 +120,16 @@ def output_panel(parent, mono):
     return text
 
 
+STATUS_LABELS = {"awaiting_input": "等待输入", "failed": "运行错误", "limit": "运行错误",
+                 "mismatch": "运行完成（与预期不符）", "passed": "运行完成（通过）",
+                 "ran": "运行完成（未核对预期）"}
+
+
+def status_text(result):
+    label = STATUS_LABELS.get(result["status"])
+    return f"{label} · {result['detail']}" if label else result["detail"]
+
+
 def show_result(text, result):
     text.configure(state="normal")
     text.delete("1.0", "end")
@@ -135,11 +145,9 @@ def show_result(text, result):
         return
     cases = result["case_results"] or []
     rows = cases or [result]
-    if cases and result["status"] == "awaiting_input":
-        rows = [*cases, result]
     for index, row in enumerate(rows):
         if row is not result:
-            state = {"passed": "通过", "ran": "已试跑"}.get(row["status"], "未通过")
+            state = STATUS_LABELS.get(row["status"], row["status"])
             text.insert("end", f"{row['name']} · {state}\n", "label")
         stdin = row.get("stdin")
         if row["status"] == "awaiting_input":
@@ -250,7 +258,7 @@ def add_manual_run(root, tabs, initial, mono):
         else:
             needs_file = needs_file or bool(filename) or result["status"] in {"awaiting_file", "file_unused"}
         button.configure(text="授权并试跑" if needs_file else "运行")
-        status.set(f"实际读取：{filename} · {result['detail']}" if filename else result["detail"])
+        status.set(f"实际读取：{filename} · {status_text(result)}" if filename else status_text(result))
         show_result(output, result)
 
     def run():
@@ -312,7 +320,7 @@ def main():
     tabs.add(automatic, text="AI 自测" if result.get("case_source") == "model" else "我的数据" if result.get("data_file") else "首次运行")
     if result.get("data_file"):
         ttk.Label(automatic, text=f"实际读取：{result['data_file']}", padding=(8, 6)).pack(anchor="w")
-    ttk.Label(automatic, text=result["detail"], padding=(8, 6), wraplength=475).pack(anchor="w")
+    ttk.Label(automatic, text=status_text(result), padding=(8, 6), wraplength=475).pack(anchor="w")
     show_result(output_panel(automatic, mono), result)
     if result.get("origin") and result.get("run_id"):
         add_manual_run(root, tabs, result, mono)

@@ -259,7 +259,7 @@ def has_legacy_c_input(reply: str) -> bool:
         C_LEGACY_LINE_INPUT.search(C_LEXICAL_NOISE.sub(" ", code)))
 
 
-def missing_input_sample(reply: str, task: str = "") -> bool:
+def missing_input_sample(reply: str, task: str = "", *, row_required: bool = False) -> bool:
     if needs_task_clarification(reply):
         return False
     source_reply, test = split_model_cases(reply)
@@ -267,8 +267,9 @@ def missing_input_sample(reply: str, task: str = "") -> bool:
         filename, code = parse_generated_code_or_infer(source_reply)
     except ValueError:
         return False
-    if REQUIRES_DATA_FILE.search(source_reply) or "VISIONSOUL_DATA_FILE" in code or requests_row_check(source_reply):
-        _, problem = row_acceptance(reply, test, required=requests_row_check(source_reply, task))
+    mode = sandbox_input_mode(code, "c" if filename.endswith(".c") else "python")
+    if row_required or mode in {"file", "both"} or (mode != "stdin" and REQUIRES_DATA_FILE.search(source_reply)):
+        _, problem = row_acceptance(reply, test, required=row_required or requests_row_check(source_reply, task))
         return not test.approved_file or problem is not None
     return reads_standard_input(code, Path(filename).suffix) and not any(case.stdin.strip() for case in test.cases)
 
@@ -278,7 +279,8 @@ INPUT_SAMPLE_RETRY = (
     "visionsoul-cases。标准输入题在 JSON 数组中至少给一组能走到主要计算分支的非空 stdin，"
     "文件题给合规的 sample_file。题目要求跳过坏行时，用[逐行验收]和 row_check，样例按题面真实的分隔符与字段数，"
     "中间放一条缺列坏行，并在 expected 中同时验证对应警告和后续合法记录产生的结果。"
-    "自行按题目规则推导 expected，不使用真实用户数据，不向用户索要样例。"
+    "先独立逐步推演 expected，逐项应用主排序和每级并列规则，同优先级与同时间戳也要核对，"
+    "再复算时刻、汇总和输出顺序。不使用真实用户数据，不向用户索要样例。"
 )
 
 LEGACY_C_INPUT_RETRY = (
@@ -288,9 +290,9 @@ LEGACY_C_INPUT_RETRY = (
 )
 
 
-def has_source_and_sample(reply: str, task: str = "") -> bool:
+def has_source_and_sample(reply: str, task: str = "", *, row_required: bool = False) -> bool:
     source_reply, test = split_model_cases(reply)
-    if needs_task_clarification(reply) or not (test.approved_file or test.cases) or missing_input_sample(reply, task):
+    if needs_task_clarification(reply) or not (test.approved_file or test.cases) or missing_input_sample(reply, task, row_required=row_required):
         return False
     try:
         parse_generated_code_or_infer(source_reply)
