@@ -142,6 +142,7 @@ class PythonCheck(BaseModel):
     repair_usage: TokenUsage | None = None
     case_results: list[CaseResult] | None = None
     case_source: Literal["model"] | None = None
+    expectation_pending: bool = False
     data_file: str | None = None
     input_mode: Literal["stdin", "file", "both", "stdin_optional_file", "none"] | None = None
     stdin_file: str | None = None

@@ -29,8 +29,7 @@ from app.services.sandbox_output import (
 )
 from app.services.source_files import CODE_REQUEST, DELIVERY_LANGUAGE_MESSAGE
 from app.services.sandbox_diagnostics import diagnose_run
-from app.services.sample_review import independent_expectations
-from app.services.file_row_check import DELIMITER_SYMBOLS, requests_row_check
+from app.services.file_row_check import requests_row_check
 
 router = APIRouter(prefix="/api/chat", tags=["伙伴对话"])
 Identifier = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
@@ -289,11 +288,11 @@ def send_message(body: SendMessage, request: Request, service: Annotated[ChatSer
         row_required = bool(turn.get("_row_check_required")
                             or (requires_file and (requests_row_check(reply) or requests_row_check("", task))))
         row_check, row_problem = row_acceptance(reply, model_test, required=row_required or turn.get("_source_input_mode") in {"file", "both"}) if not stdin_only or row_required else (None, None)
-        delimiter = json.loads(turn["_task_anchor"]).get("字段分隔符") if turn.get("_task_anchor") else None
+        active_anchor = json.loads(turn["_task_anchor"]) if turn.get("_task_anchor") else {}
         if row_required and row_check and row_check.bad_row is None:
             row_problem = "逐行自测缺少坏行位置、警告与后续合法结果。"
-        if row_check and row_check.delimiter != DELIMITER_SYMBOLS.get(delimiter, row_check.delimiter):
-            row_check, row_problem = None, f"逐行样例的分隔符与题意清单不一致，应使用「{delimiter}」。"
+        if row_check and not row_problem:
+            row_problem = row_check.contract_problem(active_anchor)
         require_row_acceptance = row_required or row_check is not None or row_problem is not None
         requires_file |= require_row_acceptance
         sample_has_stdin = any(case.stdin.strip() for case in model_test.cases)
@@ -315,20 +314,17 @@ def send_message(body: SendMessage, request: Request, service: Annotated[ChatSer
             sample_available = bool(model_test.approved_file) if needs_file else bool(model_test.cases)
             if sample_available:
                 sample = save_sandbox_output(workspace, result_name, run(model_test), persist=False)
-                reviewed = False
-                review_usage = None
-                if (sample.status == "mismatch" and not manual_test.has_local_data
-                        and (model_test.cases or model_test.approved_file)
-                        and not re.search(r"参考输出|样例输出|预期输出为|独立核算", original_task + "\n" + repair_task)):
-                    # Only model-authored examples enter this blind review.
-                    candidate, review_usage = independent_expectations(service.client, original_task + "\n" + repair_task, model_test)
-                    if (candidate and (not row_check or row_check.sample_problem(
-                            candidate.approved_file.content, candidate.expected) is None)):
-                        repeat = save_sandbox_output(workspace, result_name, run(candidate), persist=False)
-                        if repeat.status == "passed":
-                            sample, reviewed = repeat, True
                 sample = diagnose_run(sample, code, language, runtime_code)
-                sample = sample.model_copy(update={"repair_usage": review_usage})
+                reused = turn.get("_reused_expectation") and sample.status in {"ran", "passed", "mismatch"}
+                has_reference = re.search(r"参考输出|样例输出|预期输出为|独立核算", original_task + "\n" + repair_task)
+                if (reused or sample.status == "mismatch") and not (manual_test.has_local_data or has_reference):
+                    reason = ("本轮题意已更新，模型仍沿用旧输入和预期。" if reused
+                              else "模型样例的实际输出与其预期不同。")
+                    return sample.model_copy(update={
+                        "case_source": "model", "data_file": None, "sample_file": model_test.approved_file,
+                        "expectation_pending": True,
+                        "detail": f"{reason}源码已保留，可用独立参考输出在本机核对。",
+                    })
                 if sample.status not in {"ran", "passed"} or (row_check and sample.status != "passed"):
                     return sample.model_copy(update={
                         "case_source": "model", "data_file": None, "sample_file": model_test.approved_file,
@@ -336,16 +332,14 @@ def send_message(body: SendMessage, request: Request, service: Annotated[ChatSer
                     })
                 summary = ("沙箱样例试跑成功，已对照样例预期。" if sample.status == "passed"
                            else "沙箱样例试跑成功，部分或全部样例未核对预期。")
-                if reviewed:
-                    summary += " 已对同一输入独立复核模型预期并重新试跑。"
                 if row_check and row_check.bad_row is not None:
                     summary += " 已核对坏行警告和后续合法记录。"
                 if needs_file and not approved:
-                    return PythonCheck(status="awaiting_file", case_source="model", repair_usage=review_usage,
+                    return PythonCheck(status="awaiting_file", case_source="model",
                                        detail=f"{summary} 请选择真实数据文件，再点击「授权并试跑」。")
                 if not needs_file and sample_has_stdin and not formal_test.cases and not formal_test.stdin and not approved:
                     return PythonCheck(status="awaiting_input", case_source="model",
-                                       case_results=sample.case_results, repair_usage=review_usage,
+                                       case_results=sample.case_results,
                                        detail=f"{summary} 请填写真实输入后再试跑。")
                 if mode == "none" and result_name is None and not formal_test.has_local_data:
                     return sample

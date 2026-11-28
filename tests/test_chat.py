@@ -520,10 +520,19 @@ int main(void) {
                 self.assertIsNotNone(delivery, response.text)
                 self.assertIsNotNone(delivery["python_check"], delivery)
                 self.assertEqual(delivery["python_check"]["status"], expected_status, delivery)
-                if expected_status != "awaiting_file":
+                if expected_status == "failed":
                     self.assertEqual(delivery["status"], "error")
                     self.assertIsNone(delivery["path"])
                     self.assertFalse(list(workspace.glob("C/*.c")))
+                if expected_status == "mismatch":
+                    self.assertTrue(delivery["python_check"]["expectation_pending"])
+                    self.assertTrue(Path(delivery["path"]).is_file())
+                    rerun = client.post("/api/chat/sandbox-runs", json={
+                        "run_id": delivery["sandbox_run_id"], "open_result_window": False,
+                        "approved_file": sample["sample_file"], "expected": sample["expected"],
+                    }).json()
+                    self.assertEqual(rerun["status"], "mismatch")
+                    self.assertFalse(rerun["expectation_pending"])
 
             self.assertIn("后续合法记录", delivery["python_check"]["detail"])
             self.assertTrue(Path(delivery["path"]).is_file())

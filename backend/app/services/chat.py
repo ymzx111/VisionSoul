@@ -16,13 +16,13 @@ from app.services.file_row_check import requests_row_check
 from app.services.sandbox_output import declared_text_output, python_text_output, c_text_output
 from app.services.task_requirements import mixed_delimiters
 from app.services.videos import VideoError, VideoService
-from app.services.sample_review import file_example_needed, repair_file_example, reuse_file_example
+from app.services.sample_review import file_example_needed, repair_file_example
 from app.services.role_store import RoleStore
 from app.services.audio_evidence import AudioTranscript, AudioLink, add_time_citations, current_context, model_context
 from app.services.video_reading import needs_text_refresh, parse_focus_range, points_to_visible_task
 from app.services.local_ide import (
     CODE_DELIVERY_TASK, INPUT_SAMPLE_RETRY, LEGACY_C_INPUT_RETRY, REQUIRES_DATA_FILE, has_legacy_c_input,
-    missing_input_sample, model_case_block, needs_task_clarification, sandbox_input_mode, split_model_cases,
+    missing_input_sample, model_case_block, reuses_model_expectations, needs_task_clarification, sandbox_input_mode, split_model_cases,
 )
 from app.services.source_files import CODE_REQUEST, parse_generated_code_or_infer, parse_task_checklist, validate_task_checklist
 from app.services.task_requirements import explicit_anchor_edits, input_delimiter, needs_delimiter_confirmation, revised_anchor
@@ -292,9 +292,9 @@ class ChatService:
                         persona_prompt = anchor_prompt + "\n" + persona_prompt
                     if source_delivery and saved_anchor and edits:
                         persona_prompt += "\n本轮重写这些字段：" + "、".join(sorted(edits)) + "。同步删除其他字段内重复的旧规则，分别保留各级并列排序。"
-                    reset_samples = bool(saved_anchor and edits.intersection({"输入来源与字段", "字段分隔符", "输入样例结构"}))
+                    reset_samples = bool(source_delivery and saved_anchor and edits)
                     if reset_samples:
-                        persona_prompt += "\n输入结构已变，上一版样例失效。严格用本轮约定重建 sample_file、row_check、expected。"
+                        persona_prompt += "\n题意已有修改，上一版自测全部失效。先写本轮最终清单，再按该清单逐步重算 checks 与 expected。用能区分新旧阈值、排序、补零、输入结构或输出位置的最小样例，逐项核对。"
                     if source_delivery and confirmed_delimiter:
                         persona_prompt += f"\n已从原题或用户确认输入字段分隔符为「{confirmed_delimiter}」。清单、源码和自测使用此值。"
                     if source_delivery and file_task and (inherited_row_check or row_task):
@@ -466,13 +466,6 @@ class ChatService:
                                 if to_stdin and source_input_mode != "stdin":
                                     raise DeepSeekError("源码未按本轮要求切换为标准输入，已拦截旧输入版本。", 502)
                                 row_required |= source_input_mode in {"file", "both"} and (row_task or requests_row_check(result.answer))
-                                reuse_sample = (not reset_samples and previous_source[0] and source_input_mode in {"file", "both"}
-                                                and re.search(r"(?:原|旧|上一版)[^。\n]{0,15}样例(?:仍有效|继续有效|不变)", message))
-                                if reuse_sample:
-                                    reused_answer = reuse_file_example(result.answer, previous_source[0], task_checklist,
-                                                                       bad_required=row_required)
-                                    if reused_answer:
-                                        result = result.model_copy(update={"answer": reused_answer})
                                 if (auto_sample_retry and source_input_mode in {"file", "both"}
                                         and missing_input_sample(result.answer, sample_task, row_required=row_required)):
                                     visual_task = (video_context or {}).get("summary", "")
@@ -485,7 +478,9 @@ class ChatService:
                         space=effective_space, image_ids=attachments, task_anchor=task_checklist,
                         row_check_required=row_required, reset_row_check=bool(to_stdin and source_input_mode == "stdin"),
                     )
-                    return {**turn, "_original_task": opening, "_source_delivery": source_delivery, "_row_check_required": row_required,
+                    reused_expectation = bool(anchor and task_checklist and task_checklist != anchor
+                                              and reuses_model_expectations(previous_source[0], result.answer))
+                    return {**turn, "_reused_expectation": reused_expectation, "_original_task": opening, "_source_delivery": source_delivery, "_row_check_required": row_required,
                             "_source_input_mode": source_input_mode,
                             "_task_anchor": json.dumps(task_checklist, ensure_ascii=False) if task_checklist else saved_anchor}
         except ChatConflict as exc:

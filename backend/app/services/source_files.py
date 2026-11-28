@@ -107,6 +107,16 @@ def parse_generated_code(text: str) -> tuple[str, str]:
     if has_unclosed_code_fence(text):
         raise ValueError(TRUNCATED_CODE_MESSAGE)
     blocks = list(CODE_BLOCK.finditer(text))
+    if not blocks:
+        # Repair only the spacing between a single declaration and a complete source block.
+        fences = list(FENCE_BLOCK.finditer(text))
+        names = list(re.finditer(r"^[ \t]*\[文件名[ \t]*[:：][^\]\n]+\][ \t]*$", text, re.M))
+        if len(fences) == len(names) == 1 and names[0].end() < fences[0].start():
+            declared = list(re.finditer(r"^[ \t]*\[语言[ \t]*[:：][^\]\n]+\][ \t]*$", text[:fences[0].start()], re.M))
+            if len(declared) <= 1:
+                prefix = declared[0].group() + "\n" if declared else ""
+                text = prefix + names[0].group() + "\n" + fences[0].group()
+                blocks = list(CODE_BLOCK.finditer(text))
     if len(blocks) != 1:
         raise ValueError("请输入一份带 [文件名: main.c] 和完整代码块的回复。")
 

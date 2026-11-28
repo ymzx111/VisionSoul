@@ -114,7 +114,7 @@ def show_sandbox_result(source: Path, check: PythonCheck, *, run_id: str | None 
     if os.name != "nt" or not launcher.is_file() or not find_spec("tkinter"):
         return False
     fields = {"detail", "status", "stdin", "stdout", "stderr", "phase", "case_source", "data_file", "output_path",
-              "expected", "error_line", "source_line", "sample_file", "input_mode", "stdin_file"}
+              "expected", "error_line", "source_line", "sample_file", "input_mode", "stdin_file", "expectation_pending"}
     result = check.model_dump(include=fields)
     result["case_results"] = [row.model_dump(include={"name", "status", "stdin", "stdout", "stderr", "phase", "expected"})
                               for row in check.case_results or []]
@@ -181,6 +181,18 @@ def split_model_cases(reply: str) -> tuple[str, PythonTest]:
     if len(unique) != len(test.cases):
         return source_reply, PythonTest()
     return source_reply, test
+
+
+def reuses_model_expectations(previous_reply: str, reply: str) -> bool:
+    """Recognize reused input/output pairs even when the case name or trace changes."""
+    _, old = split_model_cases(previous_reply)
+    _, new = split_model_cases(reply)
+    if old.approved_file and new.approved_file:
+        return (old.approved_file.content, old.stdin, old.expected) == (
+            new.approved_file.content, new.stdin, new.expected)
+    old_cases = {(case.stdin, case.expected) for case in old.cases}
+    new_cases = {(case.stdin, case.expected) for case in new.cases}
+    return bool(new_cases and new_cases <= old_cases)
 
 
 def row_acceptance(reply: str, test: PythonTest, *, required: bool = False) -> tuple[FileRowCheck | None, str | None]:
@@ -366,7 +378,7 @@ def open_generated_source(settings: Settings, turn: dict,
         check = verify() if preflight else None
         if check and check.phase == "compile" and check.status == "failed":
             return {"status": "error", "detail": check.detail, "python_check": check}
-        if require_row_acceptance and (check is None or (check.case_source == "model" and check.status != "awaiting_file")):
+        if require_row_acceptance and (check is None or (check.case_source == "model" and check.status != "awaiting_file" and not check.expectation_pending)):
             detail = check.detail if check is not None else "相应语言的本机沙箱未启用，逐行验收无法运行。"
             return {"status": "error", "detail": detail, "python_check": check}
         root = settings.local_source_workspace

@@ -1,15 +1,13 @@
 """交付提示词必须写明填空类题目的复现要求。"""
 import json
 from pathlib import Path
-from unittest.mock import Mock
 import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
-from app.services.deepseek import ModelReply
 from app.services.file_row_check import FileRowCheck
-from app.services.local_ide import CODE_DELIVERY_TASK, row_acceptance, split_model_cases
-from app.services.sample_review import independent_expectations, reuse_file_example
+from app.services.local_ide import CODE_DELIVERY_TASK, reuses_model_expectations, row_acceptance, split_model_cases
+from app.services.sample_review import with_file_example
 from app.services.source_files import parse_generated_code_or_infer
 from app.services.source_files import parse_task_checklist, validate_task_checklist
 from app.services.task_requirements import explicit_anchor_edits, input_delimiter, needs_delimiter_confirmation, revised_anchor
@@ -64,7 +62,7 @@ class DeliveryPromptTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "截断"):
             parse_generated_code_or_infer(answer.rsplit("\n", 1)[0])
 
-    def test_file_example_reuse_requires_new_input_shape(self):
+    def test_file_example_validation_requires_current_input_shape(self):
         fence = chr(96) * 3
         answer = (checklist(inputs="授权文件", delimiter="逗号") + f"[文件名: main.py]\n{fence}python\nprint(1)\n{fence}")
         example = {
@@ -73,15 +71,14 @@ class DeliveryPromptTests(unittest.TestCase):
             "row_check": {"delimiter": ",", "field_count": 2, "header": "none", "bad_row": 2,
                           "warning": "BAD 1", "after_bad": "COUNT 2"},
         }
-        previous = f"{answer}\n{fence}visionsoul-cases\n{json.dumps(example)}\n{fence}"
         anchor = {"字段分隔符": "逗号", "输入样例结构": "题干：每行两列，无表头"}
-        accepted = reuse_file_example(answer, previous, anchor, bad_required=True)
+        accepted = with_file_example(answer, example, anchor, bad_required=True)
         self.assertIsNotNone(accepted)
         _, test = split_model_cases(accepted)
         self.assertIsNone(row_acceptance(accepted, test, required=True)[1])
-        self.assertIsNone(reuse_file_example(answer, previous, {**anchor, "输入样例结构": "题干：每行三列"},
+        self.assertIsNone(with_file_example(answer, example, {**anchor, "输入样例结构": "题干：每行三列"},
                                             bad_required=True))
-        self.assertIsNone(reuse_file_example(answer, previous, {**anchor, "输入样例结构": "题干：表头 route,distance"},
+        self.assertIsNone(with_file_example(answer, example, {**anchor, "输入样例结构": "题干：表头 route,distance"},
                                             bad_required=True))
         self.assertNotIn("输入来源与字段", explicit_anchor_edits("只更正异常规则，第三列为空时默认为0。"))
         schema = FileRowCheck.model_validate(example["row_check"])
@@ -94,15 +91,23 @@ class DeliveryPromptTests(unittest.TestCase):
         self.assertEqual(revised_anchor(saved, model, explicit_anchor_edits(edit), edit),
                          {"计算与统计口径": "按和升序，极差降序", "输出格式要求": "写入 report.txt，按和升序"})
 
-    def test_blind_expectation_review_uses_same_sample_without_prior_expected(self):
-        from app.services.python_sandbox import PythonTest
-        client = Mock()
-        client.complete.return_value = ModelReply(
-            answer=json.dumps({"checks": ["0.0025 保留两位"], "expected": ["0.00\n"]}), model="test")
-        old = PythonTest(cases=[{"stdin": "0.0025\n", "expected": "0.01\n"}])
-        new, _ = independent_expectations(client, "按半入规则保留两位", old)
-        self.assertEqual((new.cases[0].stdin, new.cases[0].expected), ("0.0025\n", "0.00\n"))
-        self.assertNotIn("0.01", client.complete.call_args.args[0][1]["content"])
+    def test_old_sample_pairs_are_detected_after_edit_even_with_a_new_name(self):
+        fence = chr(96) * 3
+        source = f"[文件名: main.py]\n{fence}python\nprint(input())\n{fence}\n"
+        def reply(case):
+            return source + f"{fence}visionsoul-cases\n{json.dumps([case])}\n{fence}"
+        old = {"stdin": "2", "expected": "2", "name": "old"}
+        self.assertTrue(reuses_model_expectations(reply(old), reply({**old, "name": "new"})))
+        self.assertFalse(reuses_model_expectations(reply(old), reply({**old, "expected": "4"})))
+
+    def test_one_source_accepts_a_note_after_the_filename(self):
+        fence = chr(96) * 3
+        header = "[语言: C语言]\n[文件名: main.c]\n"
+        source = f"{fence}c\nint main(void) {{ return 0; }}\n{fence}"
+        text = header + "按下列源码运行。\n" + source
+        self.assertEqual(parse_generated_code_or_infer(text), ("main.c", "int main(void) { return 0; }\n"))
+        with self.assertRaises(ValueError):
+            parse_generated_code_or_infer(text + "\n" + source)
 
 
 if __name__ == "__main__":

@@ -126,7 +126,7 @@ STATUS_LABELS = {"awaiting_input": "等待输入", "failed": "运行错误", "li
 
 
 def status_text(result):
-    label = STATUS_LABELS.get(result["status"])
+    label = "自测预期待核对" if result.get("expectation_pending") else STATUS_LABELS.get(result["status"])
     return f"{label} · {result['detail']}" if label else result["detail"]
 
 

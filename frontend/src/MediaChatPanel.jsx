@@ -43,7 +43,7 @@ function SandboxRun({ initial, runId, disabled }) {
   const mode = result.input_mode || initial.input_mode;
   const needsFile = mode ? ['file', 'both'].includes(mode)
     : waitingForFile || initial.status === 'awaiting_file' || Boolean(result.data_file);
-  const showFailure = ['failed', 'mismatch', 'limit'].includes(result.status);
+  const showFailure = !result.expectation_pending && ['failed', 'mismatch', 'limit'].includes(result.status);
   const labels = {
     awaiting_input: '等待输入', failed: '运行错误', limit: '运行错误',
     mismatch: '运行完成（与预期不符）', passed: '运行完成（通过）', ran: '运行完成（未核对预期）',
@@ -93,9 +93,9 @@ function SandboxRun({ initial, runId, disabled }) {
   }
 
   return <div className="python-check python-run">
-    <p role="status">{running ? '正在本机沙箱试跑…' : [labels[result.status], result.detail].filter(Boolean).join(' · ')}</p>
+    <p role="status">{running ? '正在本机沙箱试跑…' : [result.expectation_pending ? '自测预期待核对' : labels[result.status], result.detail].filter(Boolean).join(' · ')}</p>
     {result.output_path && <p>结果文件已保存 <code>{result.output_path}</code></p>}
-    {!waitingForFile && <details open={showFailure || undefined}>
+    {!waitingForFile && <details open={showFailure || result.expectation_pending || undefined}>
       <summary>{showFailure ? '查看失败详情' : '查看运行输出'}</summary>
       {result.error_line && <div className="notice notice-error">
         <strong>源码第 {result.error_line} 行</strong><pre>{result.source_line}</pre>
