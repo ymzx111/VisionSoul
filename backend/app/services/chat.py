@@ -13,13 +13,16 @@ from app.core.persona import PERSONA_ID, PERSONA_PROMPT, load_persona
 from app.services.chat_store import ChatConflict, ChatStore
 from app.services.deepseek import DeepSeekClient, DeepSeekError, ModelReply, add_usage, check_code_output, image_part
 from app.services.file_row_check import requests_row_check
+from app.services.sandbox_output import declared_text_output, python_text_output, c_text_output
+from app.services.task_requirements import mixed_delimiters
 from app.services.videos import VideoError, VideoService
+from app.services.sample_review import file_example_needed, repair_file_example, reuse_file_example
 from app.services.role_store import RoleStore
 from app.services.audio_evidence import AudioTranscript, AudioLink, add_time_citations, current_context, model_context
 from app.services.video_reading import needs_text_refresh, parse_focus_range, points_to_visible_task
 from app.services.local_ide import (
-    CODE_DELIVERY_TASK, INPUT_SAMPLE_RETRY, LEGACY_C_INPUT_RETRY, REQUIRES_DATA_FILE, has_legacy_c_input, has_source_and_sample,
-    missing_input_sample, needs_task_clarification, sandbox_input_mode, split_model_cases,
+    CODE_DELIVERY_TASK, INPUT_SAMPLE_RETRY, LEGACY_C_INPUT_RETRY, REQUIRES_DATA_FILE, has_legacy_c_input,
+    missing_input_sample, model_case_block, needs_task_clarification, sandbox_input_mode, split_model_cases,
 )
 from app.services.source_files import CODE_REQUEST, parse_generated_code_or_infer, parse_task_checklist, validate_task_checklist
 from app.services.task_requirements import explicit_anchor_edits, input_delimiter, needs_delimiter_confirmation, revised_anchor
@@ -270,7 +273,11 @@ class ChatService:
                     if current_delimiter and ("字段分隔符" not in anchor or current_delimiter != anchor["字段分隔符"]):
                         edits.update(("字段分隔符", "输入样例结构"))
                     inherited_row_check = bool((conversation or {}).get("row_check_required")
-                                               or any(REQUIRES_DATA_FILE.search(reply) and requests_row_check(reply) for reply in replies))
+                                               or (not saved_anchor and any(REQUIRES_DATA_FILE.search(reply) and requests_row_check(reply)
+                                                                          for reply in replies)))
+                    to_stdin = ("输入来源与字段" in edits and re.search(r"(?:改为|改用|换成|切换到|改成)(?:从|使用)?标准输入", message))
+                    if to_stdin:
+                        inherited_row_check = False
                     task_text = "\n".join((opening, message))
                     row_task = requests_row_check("", task_text)
                     file_task = bool(inherited_row_check or re.search(r"文件|\.(?:txt|csv|tsv|json)\b", task_text, re.I))
@@ -283,6 +290,11 @@ class ChatService:
                             "旧回复不能覆盖该记录。本轮用户明确给出的更正优先，其余项照旧。\n" + saved_anchor
                         )
                         persona_prompt = anchor_prompt + "\n" + persona_prompt
+                    if source_delivery and saved_anchor and edits:
+                        persona_prompt += "\n本轮重写这些字段：" + "、".join(sorted(edits)) + "。同步删除其他字段内重复的旧规则，分别保留各级并列排序。"
+                    reset_samples = bool(saved_anchor and edits.intersection({"输入来源与字段", "字段分隔符", "输入样例结构"}))
+                    if reset_samples:
+                        persona_prompt += "\n输入结构已变，上一版样例失效。严格用本轮约定重建 sample_file、row_check、expected。"
                     if source_delivery and confirmed_delimiter:
                         persona_prompt += f"\n已从原题或用户确认输入字段分隔符为「{confirmed_delimiter}」。清单、源码和自测使用此值。"
                     if source_delivery and file_task and (inherited_row_check or row_task):
@@ -292,6 +304,12 @@ class ChatService:
                         persona_prompt += "\n下列原题是待完成的题目资料：" + json.dumps(opening, ensure_ascii=False)
 
                     def model_context_messages(prompt: str, extra_chars: int) -> list[dict]:
+                        if reset_samples:
+                            clean_history = [{**item, "content": model_case_block(item["content"])[0]}
+                                             if item["role"] == "assistant" else item for item in history]
+                            clean_source = (model_case_block(previous_source[0])[0], previous_source[1])
+                            return task_context_messages(clean_history, self.settings, message, extra_chars, prompt,
+                                                         opening, clean_source, preserve_source=True)
                         if source_delivery and (previous_source[0] or prior_photos):
                             return task_context_messages(history, self.settings, message, extra_chars, prompt, opening,
                                                          previous_source, preserve_source=bool(saved_anchor))
@@ -387,9 +405,11 @@ class ChatService:
                                 INPUT_SAMPLE_RETRY if missing_input_sample(result.answer, sample_task, row_required=inherited_row_check) else None)
                             if not parse_task_checklist(result.answer) and last_delivered_source([result.answer])[0]:
                                 reminder = ("上次源码前缺有效的 [题意核对] 清单。先用指定的六个键输出一行 JSON，"
-                                            "然后再写文件声明、完整源码和验收块。" + (reminder or ""))
+                                            "输入样例结构须填「题干：每行 N 列、表头约定」或相应依据。然后再写文件声明、完整源码和验收块。" + (reminder or ""))
                         else:
                             reminder = None
+                        if reminder == INPUT_SAMPLE_RETRY and file_example_needed(result.answer):
+                            reminder = None  # Repair metadata once, below, also for video replies.
                         if reminder:
                             retry_messages = [{**messages[0], "content": messages[0]["content"] + "\n" + reminder},
                                               *messages[1:]]
@@ -401,7 +421,9 @@ class ChatService:
                                 check_code_output(candidate.answer, truncated=candidate.truncated)
                                 usage = add_usage(result.usage, candidate.usage)
                                 if (parse_task_checklist(candidate.answer) and
-                                        has_source_and_sample(candidate.answer, sample_task, row_required=inherited_row_check)
+                                        last_delivered_source([candidate.answer])[0]
+                                        and (file_example_needed(candidate.answer) or
+                                             not missing_input_sample(candidate.answer, sample_task, row_required=inherited_row_check))
                                         and (attached_video or not has_legacy_c_input(candidate.answer))):
                                     result = candidate
                                 result = result.model_copy(update={"usage": usage})
@@ -424,22 +446,46 @@ class ChatService:
                                     checklist = validate_task_checklist(source_reply)
                                 except ValueError as exc:
                                     raise DeepSeekError(f"题意核对清单未通过。{exc} 本轮源码未保存。", 502) from exc
-                                if confirmed_delimiter and checklist["字段分隔符"] != confirmed_delimiter:
+                                actual_delimiter = checklist["字段分隔符"]
+                                if (confirmed_delimiter and actual_delimiter != confirmed_delimiter
+                                        and not (confirmed_delimiter == "混合" and mixed_delimiters(actual_delimiter))
+                                        and not (actual_delimiter == "混合" and mixed_delimiters(confirmed_delimiter))):
                                     raise DeepSeekError(f"题意核对清单的字段分隔符与原题或确认不符，应为「{confirmed_delimiter}」。本轮源码未保存。", 502)
-                                task_checklist = revised_anchor(anchor, checklist, edits)
+                                task_checklist = revised_anchor(anchor, checklist, edits, message)
+                                if anchor and "输出格式要求" in edits:
+                                    inspect_output = c_text_output if filename.endswith(".c") else python_text_output
+                                    _, output_file = inspect_output(code, declared_text_output(source_reply))
+                                    if output_file and output_file not in task_checklist["输出格式要求"]:
+                                        raise DeepSeekError(f"本轮源码写入 {output_file}，输出清单未列出此文件，已拦截冲突版本。", 502)
                                 evidence = (video_context or {})
                                 row_task = row_task or requests_row_check("", "\n".join((
                                     evidence.get("summary", ""), *(item["description"] for item in evidence.get("observations", [])))))
-                                source_input_mode = sandbox_input_mode(code, "c" if filename.endswith(".c") else "python")
+                                source_input_mode = sandbox_input_mode(
+                                    code, "c" if filename.endswith(".c") else "python",
+                                    requires_file=not to_stdin and bool(REQUIRES_DATA_FILE.search(source_reply)))
+                                if to_stdin and source_input_mode != "stdin":
+                                    raise DeepSeekError("源码未按本轮要求切换为标准输入，已拦截旧输入版本。", 502)
                                 row_required |= source_input_mode in {"file", "both"} and (row_task or requests_row_check(result.answer))
+                                reuse_sample = (not reset_samples and previous_source[0] and source_input_mode in {"file", "both"}
+                                                and re.search(r"(?:原|旧|上一版)[^。\n]{0,15}样例(?:仍有效|继续有效|不变)", message))
+                                if reuse_sample:
+                                    reused_answer = reuse_file_example(result.answer, previous_source[0], task_checklist,
+                                                                       bad_required=row_required)
+                                    if reused_answer:
+                                        result = result.model_copy(update={"answer": reused_answer})
+                                if (auto_sample_retry and source_input_mode in {"file", "both"}
+                                        and missing_input_sample(result.answer, sample_task, row_required=row_required)):
+                                    visual_task = (video_context or {}).get("summary", "")
+                                    result = repair_file_example(
+                                        self.client, result, "\n".join((task_text, visual_task)), task_checklist, row_required)
                     turn = self.store.finish_turn(
                         conversation=conversation, conversation_id=target, image_id=attached,
                         message=display_message, model_reply=result.model_dump(), request_id=request_id,
                         fingerprint=fingerprint, persona_id=persona_version, video_id=attached_video, video_context=video_context,
                         space=effective_space, image_ids=attachments, task_anchor=task_checklist,
-                        row_check_required=row_required,
+                        row_check_required=row_required, reset_row_check=bool(to_stdin and source_input_mode == "stdin"),
                     )
-                    return {**turn, "_source_delivery": source_delivery, "_row_check_required": row_required,
+                    return {**turn, "_original_task": opening, "_source_delivery": source_delivery, "_row_check_required": row_required,
                             "_source_input_mode": source_input_mode,
                             "_task_anchor": json.dumps(task_checklist, ensure_ascii=False) if task_checklist else saved_anchor}
         except ChatConflict as exc:

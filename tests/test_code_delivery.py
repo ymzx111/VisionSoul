@@ -1,13 +1,18 @@
 """交付提示词必须写明填空类题目的复现要求。"""
 import json
 from pathlib import Path
+from unittest.mock import Mock
 import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
-from app.services.local_ide import CODE_DELIVERY_TASK
+from app.services.deepseek import ModelReply
+from app.services.file_row_check import FileRowCheck
+from app.services.local_ide import CODE_DELIVERY_TASK, row_acceptance, split_model_cases
+from app.services.sample_review import independent_expectations, reuse_file_example
+from app.services.source_files import parse_generated_code_or_infer
 from app.services.source_files import parse_task_checklist, validate_task_checklist
-from app.services.task_requirements import input_delimiter, needs_delimiter_confirmation
+from app.services.task_requirements import explicit_anchor_edits, input_delimiter, needs_delimiter_confirmation, revised_anchor
 
 
 def checklist(*, inputs="无输入", edge="无", calculation="按题面计算",
@@ -48,6 +53,56 @@ class DeliveryPromptTests(unittest.TestCase):
         self.assertEqual(input_delimiter("四列 id,ready,duration,priority。\n样例输入：A,0,1,3\n"), "逗号")
         self.assertEqual(input_delimiter("输入字段分隔符改为英文逗号。"), "逗号")
         self.assertTrue(needs_delimiter_confirmation("输入用英文逗号分隔。\n样例输入：A 0 1 3\n"))
+
+
+    def test_mixed_delimiter_and_complete_wider_fence(self):
+        fence = chr(96) * 3
+        answer = (checklist(inputs="标准输入", delimiter="外层：竖线，内层：英文逗号")
+                  + f"[文件名: main.py]\n[逐行验收]\n{fence}\nprint(1)\n{fence}" + chr(96))
+        self.assertEqual(validate_task_checklist(answer)["字段分隔符"], "外层：竖线，内层：英文逗号")
+        self.assertEqual(parse_generated_code_or_infer(answer), ("main.py", "print(1)\n"))
+        with self.assertRaisesRegex(ValueError, "截断"):
+            parse_generated_code_or_infer(answer.rsplit("\n", 1)[0])
+
+    def test_file_example_reuse_requires_new_input_shape(self):
+        fence = chr(96) * 3
+        answer = (checklist(inputs="授权文件", delimiter="逗号") + f"[文件名: main.py]\n{fence}python\nprint(1)\n{fence}")
+        example = {
+            "sample_file": {"filename": "routes.csv", "content": "a,1\nBAD\nb,2\n"},
+            "expected": "BAD 1\nCOUNT 2\n", "checks": ["第2行缺列，另两行有效"],
+            "row_check": {"delimiter": ",", "field_count": 2, "header": "none", "bad_row": 2,
+                          "warning": "BAD 1", "after_bad": "COUNT 2"},
+        }
+        previous = f"{answer}\n{fence}visionsoul-cases\n{json.dumps(example)}\n{fence}"
+        anchor = {"字段分隔符": "逗号", "输入样例结构": "题干：每行两列，无表头"}
+        accepted = reuse_file_example(answer, previous, anchor, bad_required=True)
+        self.assertIsNotNone(accepted)
+        _, test = split_model_cases(accepted)
+        self.assertIsNone(row_acceptance(accepted, test, required=True)[1])
+        self.assertIsNone(reuse_file_example(answer, previous, {**anchor, "输入样例结构": "题干：每行三列"},
+                                            bad_required=True))
+        self.assertIsNone(reuse_file_example(answer, previous, {**anchor, "输入样例结构": "题干：表头 route,distance"},
+                                            bad_required=True))
+        self.assertNotIn("输入来源与字段", explicit_anchor_edits("只更正异常规则，第三列为空时默认为0。"))
+        schema = FileRowCheck.model_validate(example["row_check"])
+        self.assertIsNotNone(schema.sample_problem(test.approved_file.content, "BAD 10\nCOUNT 2\n"))
+
+    def test_anchor_removes_old_order_and_keeps_unmentioned_output_file(self):
+        saved = {"计算与统计口径": "按和降序，极差降序", "输出格式要求": "写入 report.txt，按和降序"}
+        model = {"计算与统计口径": "按和升序，极差降序", "输出格式要求": "控制台"}
+        edit = "只反转求和的主排序，改为 sum 升序。极差仍降序。"
+        self.assertEqual(revised_anchor(saved, model, explicit_anchor_edits(edit), edit),
+                         {"计算与统计口径": "按和升序，极差降序", "输出格式要求": "写入 report.txt，按和升序"})
+
+    def test_blind_expectation_review_uses_same_sample_without_prior_expected(self):
+        from app.services.python_sandbox import PythonTest
+        client = Mock()
+        client.complete.return_value = ModelReply(
+            answer=json.dumps({"checks": ["0.0025 保留两位"], "expected": ["0.00\n"]}), model="test")
+        old = PythonTest(cases=[{"stdin": "0.0025\n", "expected": "0.01\n"}])
+        new, _ = independent_expectations(client, "按半入规则保留两位", old)
+        self.assertEqual((new.cases[0].stdin, new.cases[0].expected), ("0.0025\n", "0.00\n"))
+        self.assertNotIn("0.01", client.complete.call_args.args[0][1]["content"])
 
 
 if __name__ == "__main__":

@@ -238,6 +238,27 @@ def _repair_payload(task: str, code: str, check: PythonCheck) -> dict:
     return payload
 
 
+def repair_compile_source(settings, client, task, code, language, check):
+    """One compiler-directed correction. Only source and compile diagnostics leave the sandbox."""
+    payload = _repair_payload(task, code, check)
+    payload["diagnostics"] = [match[3][:180] for match in COMPILE_ERROR.finditer(check.stderr)][:8]
+    try:
+        reply = client.complete([
+            {"role": "system", "content": _repair_system(language)},
+            {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+        ], max_tokens=settings.code_max_tokens)
+    except DeepSeekError:
+        return None, None
+    try:
+        check_code_output(reply.answer, truncated=reply.truncated)
+        name, candidate = parse_generated_code(reply.answer)
+    except (DeepSeekError, ValueError):
+        return None, reply.usage
+    if Path(name).suffix not in LANGUAGES[language]["suffixes"] or candidate == code:
+        return None, reply.usage
+    return candidate, reply.usage
+
+
 def debug_c(settings: Settings, client: DeepSeekClient, task: str, code: str, language: str,
             test: PythonTest, *, initial_check: PythonCheck | None = None) -> PythonCheck:
     """编译或运行失败、输出不符时最多自动修复 3 次，每次都在新沙箱重编重跑。"""

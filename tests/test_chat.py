@@ -372,7 +372,8 @@ if os.path.isfile('sample.txt'):
         )
         fence = chr(96) * 3
         sample = {"sample_file": {"filename": "inventory.txt", "content": "样品 1\n"},
-                  "expected": "需要补货的物资列表：\n样品 1\n低库存： 1\n"}
+                  "expected": "需要补货的物资列表：\n样品 1\n低库存： 1\n",
+                  "row_check": {"delimiter": "space", "field_count": 2, "header": "none"}}
         reply = (checklist(inputs="授权 inventory.txt，库存名与数量", output="控制台及 restock_order.txt") +
                  f"[需要数据文件]\n[文件名: main.py]\n{fence}python\n{source}{fence}\n"
                  f"{fence}visionsoul-cases\n{json.dumps(sample)}\n{fence}")

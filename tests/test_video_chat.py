@@ -314,7 +314,7 @@ class VideoChatTests(unittest.TestCase):
         self.settings.local_source_workspace = root / "workspace"
         fence = chr(96) * 3
         code = 'print("VisionSoul")\n'
-        complete_reply = checklist() + f"[语言: Python]\n[文件名: main.py]\n[需要数据文件]\n\n{fence}python\n{code}{fence}"
+        complete_reply = checklist() + f"[语言: Python]\n[文件名: main.py]\n\n{fence}python\n{code}{fence}"
         self.payload["reply"] = "题目要求编写一个 Python 程序。以下是完整源码。"
         complete_request = self.client.complete
 
@@ -687,13 +687,12 @@ class VideoChatTests(unittest.TestCase):
         target = Path(source["path"])
         self.assertEqual(target.read_text(encoding="utf8"), revised)
         originals = [file for file in target.parent.glob("*.py") if file != target]
-        self.assertEqual([file.read_text(encoding="utf8") for file in originals], [original] * 3)
+        self.assertEqual([file.read_text(encoding="utf8") for file in originals], [original] * 2)
         self.assertEqual(pending.status_code, 200, pending.text)
         check = pending.json()["local_source"]["python_check"]
-        self.assertEqual((check["status"], check["attempts"]), ("awaiting_file", 0))
-        self.assertEqual(check["phase"], "compile")
-        self.assertIn("通过语法检查", check["detail"])
-        self.assertIn("授权并试跑", check["detail"])
+        self.assertEqual((check["status"], check["attempts"]), ("failed", 0))
+        self.assertIn("缺少逐行验收样例", check["detail"])
+        self.assertIsNone(pending.json()["local_source"]["path"])
         run.assert_called_once()
         verify.assert_called_once()
         self.assertEqual(source["python_check"]["attempts"], 2)

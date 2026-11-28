@@ -5,14 +5,16 @@ import json
 from pathlib import Path
 import re
 
+from app.services.task_requirements import mixed_delimiters
+
 
 # 捕获文件名、代码块的语言和代码正文，支持反引号围栏以及中英文冒号。
 CODE_BLOCK = re.compile(
     r"^(?:[ \t]*\[语言[ \t]*[:：][ \t]*(?P<declared>[^\]\n]+)\][ \t]*\n)?"
     r"[ \t]*\[文件名[ \t]*[:：][ \t]*(?P<filename>[^\]\n]+)\][ \t]*\n"
-    r"(?:[ \t]*(?:\[(?:需要数据文件|输出文件[ \t]*[:：][^\]\n]+)\][ \t]*)?\n)*"
-    r"[ \t]*(?P<fence>`{3,})[ \t]*(?P<language>[\w+#-]+)[ \t]*\n"
-    r"(?P<code>[\s\S]*?)^[ \t]*(?P=fence)[ \t]*(?:\n|\Z)",
+    r"(?:[ \t]*(?:\[(?:需要数据文件|逐行验收|输出文件[ \t]*[:：][^\]\n]+)\][ \t]*)?\n)*"
+    r"[ \t]*(?P<fence>`{3,})[ \t]*(?P<language>[\w+#-]*)[ \t]*\n"
+    r"(?P<code>[\s\S]*?)^[ \t]*(?P=fence)`*[ \t]*(?:\n|\Z)",
     re.MULTILINE,
 )
 EXTENSIONS = {
@@ -29,7 +31,7 @@ SAFE_FILENAME = re.compile(r"[\w-][\w .-]{0,119}")
 WINDOWS_DEVICE = re.compile(r"CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]", re.IGNORECASE)
 # 模型漏写文件名时，用唯一代码块的语言推断文件名。
 FENCE_BLOCK = re.compile(
-    r"^[ \t]*(?P<fence>`{3,})[ \t]*(?P<language>[\w+#-]*)[ \t]*\n(?P<code>[\s\S]*?)^[ \t]*(?P=fence)[ \t]*(?:\n|\Z)",
+    r"^[ \t]*(?P<fence>`{3,})[ \t]*(?P<language>[\w+#-]*)[ \t]*\n(?P<code>[\s\S]*?)^[ \t]*(?P=fence)`*[ \t]*(?:\n|\Z)",
     re.MULTILINE,
 )
 FENCE_LINE = re.compile(r"^[ \t]*(`{3,})([^`\n]*)$", re.MULTILINE)
@@ -37,7 +39,7 @@ TRUNCATED_CODE_MESSAGE = "因代码过长触发输出截断，已拦截残缺文
 TASK_CHECKLIST_FIELDS = ("输入来源与字段", "字段分隔符", "输入样例结构", "异常与边界规则", "计算与统计口径", "输出格式要求")
 TASK_CHECKLIST_LINE = re.compile(r"^[ \t]*\[题意核对\][ \t]*", re.MULTILINE)
 INPUT_DELIMITERS = {"逗号", "空白", "换行", "制表符", "分号", "竖线", "混合", "固定宽度", "无"}
-SAMPLE_EVIDENCE = re.compile(r"^(题干|原题样例|用户确认)[：:]\s*\S")
+SAMPLE_EVIDENCE = re.compile(r"^(?:题干|题面|题目|原题(?:样例|要求)?|用户(?:确认|说明|提供))\s*[：:]\s*\S")
 INFER_FILENAMES = {"python": "main.py", "py": "main.py", "c": "main.c"}
 # 用户是否明确要代码；只在这类请求没有拿到源码时才提示，不打扰普通提问。
 CODE_REQUEST = re.compile(r"代码|源码|程序|写出|编写|补全|填空|实现|(?:Python|C\+\+|C语言)\s*(?:编程)?题", re.IGNORECASE)
@@ -53,7 +55,7 @@ def has_unclosed_code_fence(text: str) -> bool:
         width, suffix = len(fence[1]), fence[2].strip()
         if not opened:
             opened = width
-        elif width == opened and not suffix:
+        elif width >= opened and not suffix:
             opened = 0
     return bool(opened)
 
@@ -84,7 +86,7 @@ def validate_task_checklist(text: str) -> dict[str, str]:
     if invalid:
         raise ValueError("以下清单项需要简短的非空文字 " + "、".join(invalid) + "。")
     delimiter = values["字段分隔符"].strip()
-    if delimiter not in INPUT_DELIMITERS and not re.fullmatch(r"其他[：:]\s*\S.{0,28}", delimiter):
+    if delimiter not in INPUT_DELIMITERS and not mixed_delimiters(delimiter) and not re.fullmatch(r"其他[：:]\s*\S.{0,28}", delimiter):
         raise ValueError("字段分隔符需写明实际格式，例如逗号、空白、换行或无。")
     evidence = values["输入样例结构"].strip()
     if not SAMPLE_EVIDENCE.match(evidence) and not (evidence == "不适用" and delimiter == "无"):
@@ -111,7 +113,7 @@ def parse_generated_code(text: str) -> tuple[str, str]:
     block = blocks[0]
     filename = block["filename"].strip()
     code = block["code"]
-    language = block["language"].lower()
+    language = (block["language"] or Path(filename).suffix.lstrip(".")).lower()
     device_name = filename.split(".", 1)[0].rstrip()
     if not SAFE_FILENAME.fullmatch(filename) or WINDOWS_DEVICE.fullmatch(device_name):
         raise ValueError("请使用普通文件名，文件名中不能包含路径或设备名。")

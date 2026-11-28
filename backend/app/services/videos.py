@@ -33,6 +33,7 @@ from app.services.sound_clues import measure_sound, sound_prompt
 from app.services.transcript_quality import transcript_warnings, trusted_transcript
 from app.services.video_debug import CodeDebugReport, debug_reply
 from app.services.video_tasks import AUTO_VIDEO_TASK, task_prompt
+from app.services.sample_review import file_example_needed
 from app.services.local_ide import (
     CODE_DELIVERY_TASK, INPUT_SAMPLE_RETRY, has_source_and_sample, incomplete_code_reply,
     missing_input_sample,
@@ -454,7 +455,8 @@ class VideoService:
                         raise
                     except (DeepSeekError, ValueError):
                         content = first_content
-                elif not reread and self.auto_sample_retry and missing_input_sample(content.reply, question):
+                elif (not reread and self.auto_sample_retry and not file_example_needed(content.reply)
+                      and missing_input_sample(content.reply, question)):
                     first_content = content
                     try:
                         content = retry_reply(INPUT_SAMPLE_RETRY)

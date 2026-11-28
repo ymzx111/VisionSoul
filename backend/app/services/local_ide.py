@@ -21,7 +21,7 @@ from app.services.python_sandbox import PythonCheck, PythonTest, python_literal_
 from app.services.file_row_check import FileRowCheck, requests_row_check
 from app.services.code_reruns import remember_source
 from app.services.source_files import (
-    CODE_REQUEST, FENCE_BLOCK, FILE_DECLARATION, parse_generated_code, parse_generated_code_or_infer,
+    CODE_REQUEST, FENCE_BLOCK, FILE_DECLARATION, parse_generated_code, parse_generated_code_or_infer, parse_task_checklist,
     save_dated_source, source_directory, UnsupportedDeliveryLanguage, write_source,
 )
 
@@ -155,6 +155,10 @@ def split_model_cases(reply: str) -> tuple[str, PythonTest]:
         return source_reply, PythonTest()
     try:
         data = json.loads(block)
+        if isinstance(data, list):
+            data = [{key: value for key, value in item.items() if key != "checks"} if isinstance(item, dict) else item for item in data]
+        if isinstance(data, dict):
+            data.pop("checks", None)
         if isinstance(data, dict) and set(data) <= {"sample_file", "stdin", "expected", "row_check"} and "sample_file" in data:
             sample = PythonTest.model_validate({
                 "approved_file": data["sample_file"], "stdin": data.get("stdin", ""), "expected": data.get("expected"),
@@ -186,8 +190,10 @@ def row_acceptance(reply: str, test: PythonTest, *, required: bool = False) -> t
         data = json.loads(block) if block is not None else None
         if isinstance(data, dict) and "row_check" in data:
             schema = FileRowCheck.model_validate(data["row_check"])
+            if required and requests_row_check(reply) and schema.bad_row is None:
+                return None, "缺少逐行坏记录位置和后续结果。"
             if test.approved_file is not None:
-                problem = schema.sample_problem(test.approved_file.content, test.expected)
+                problem = schema.contract_problem(parse_task_checklist(reply) or {}) or schema.sample_problem(test.approved_file.content, test.expected)
                 return (schema, None) if problem is None else (None, problem)
             return None, "缺少用于核对逐行读取的文件样例。"
     except ValueError:
@@ -267,17 +273,19 @@ def missing_input_sample(reply: str, task: str = "", *, row_required: bool = Fal
         filename, code = parse_generated_code_or_infer(source_reply)
     except ValueError:
         return False
-    mode = sandbox_input_mode(code, "c" if filename.endswith(".c") else "python")
+    mode = sandbox_input_mode(code, "c" if filename.endswith(".c") else "python",
+                              requires_file=bool(REQUIRES_DATA_FILE.search(source_reply)))
     if row_required or mode in {"file", "both"} or (mode != "stdin" and REQUIRES_DATA_FILE.search(source_reply)):
-        _, problem = row_acceptance(reply, test, required=row_required or requests_row_check(source_reply, task))
-        return not test.approved_file or problem is not None
+        schema, problem = row_acceptance(reply, test, required=True)
+        needs_bad = row_required or requests_row_check(source_reply, task)
+        return bool(not test.approved_file or problem or (needs_bad and schema and schema.bad_row is None))
     return reads_standard_input(code, Path(filename).suffix) and not any(case.stdin.strip() for case in test.cases)
 
 
 INPUT_SAMPLE_RETRY = (
     "程序需要输入，但本轮交付缺少有效的非空自测输入。请重新交付同题完整源码，并在源码之后提供 "
     "visionsoul-cases。标准输入题在 JSON 数组中至少给一组能走到主要计算分支的非空 stdin，"
-    "文件题给合规的 sample_file。题目要求跳过坏行时，用[逐行验收]和 row_check，样例按题面真实的分隔符与字段数，"
+    "授权文件题必须用单个 JSON 对象同时交付 sample_file、expected、row_check。只核对本版清单的列数和外层分隔符。题目要求跳过坏行时，用[逐行验收]和 row_check，样例按题面真实的分隔符与字段数，"
     "中间放一条缺列坏行，并在 expected 中同时验证对应警告和后续合法记录产生的结果。"
     "先独立逐步推演 expected，逐项应用主排序和每级并列规则，同优先级与同时间戳也要核对，"
     "再复算时刻、汇总和输出顺序。不使用真实用户数据，不向用户索要样例。"
@@ -354,12 +362,17 @@ def open_generated_source(settings: Settings, turn: dict,
                 return verify_python(code) if verify_python else None
             return verify_c(code, language) if verify_c else None
 
-        check = verify() if require_row_acceptance else None
+        preflight = require_row_acceptance or (language == "c" and verify_c is not None)
+        check = verify() if preflight else None
+        if check and check.phase == "compile" and check.status == "failed":
+            return {"status": "error", "detail": check.detail, "python_check": check}
         if require_row_acceptance and (check is None or (check.case_source == "model" and check.status != "awaiting_file")):
             detail = check.detail if check is not None else "相应语言的本机沙箱未启用，逐行验收无法运行。"
             return {"status": "error", "detail": detail, "python_check": check}
         root = settings.local_source_workspace
         workspace = source_directory(root.parent.resolve(), root.name)
+        if preflight and check and check.repaired_code:
+            code = check.repaired_code
         target = save_dated_source(workspace, filename, code,
                                    encoding="utf-8-sig" if ide == "Visual Studio" else "utf-8")
     except UnsupportedDeliveryLanguage as exc:
@@ -374,9 +387,9 @@ def open_generated_source(settings: Settings, turn: dict,
         logger.warning("本机源码写入失败", exc_info=True)
         return {"status": "error", "detail": "源码写入失败，请检查 workspace 写入权限。"}
 
-    if not require_row_acceptance:
+    if not preflight:
         check = verify()
-    if check and check.repaired_code:
+    if not preflight and check and check.repaired_code:
         try:
             target = save_dated_source(workspace, filename, check.repaired_code,
                                        encoding="utf-8-sig" if ide == "Visual Studio" else "utf-8")

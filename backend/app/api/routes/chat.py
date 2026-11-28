@@ -13,13 +13,13 @@ from app.core.persona import PERSONA_ID, PERSONA_NAME, PERSONA_STYLE, load_perso
 from app.services.role_store import RoleStore
 from app.services.chat import ChatService, LOCKS
 from app.services.chat_store import ChatStore, ChatConflict
-from app.services.deepseek import DeepSeekError, TokenUsage, has_api_key
+from app.services.deepseek import DeepSeekError, TokenUsage, add_usage, has_api_key
 from app.services.videos import VideoService, VideoError
 from app.services.audio_evidence import current_context
 from app.services.local_ide import (
     REQUIRES_DATA_FILE, open_generated_source, row_acceptance, sandbox_input_mode, show_sandbox_result, split_model_cases,
 )
-from app.services.c_sandbox import add_missing_standard_headers, debug_c, run_c_sandbox
+from app.services.c_sandbox import add_missing_standard_headers, repair_compile_source, debug_c, run_c_sandbox
 from app.services.code_reruns import source_snapshot
 from app.services.python_sandbox import (
     ApprovedFile, PythonCheck, PythonTest, check_python_before_data, debug_python, run_python_sandbox,
@@ -29,6 +29,7 @@ from app.services.sandbox_output import (
 )
 from app.services.source_files import CODE_REQUEST, DELIVERY_LANGUAGE_MESSAGE
 from app.services.sandbox_diagnostics import diagnose_run
+from app.services.sample_review import independent_expectations
 from app.services.file_row_check import DELIMITER_SYMBOLS, requests_row_check
 
 router = APIRouter(prefix="/api/chat", tags=["伙伴对话"])
@@ -270,6 +271,7 @@ def send_message(body: SendMessage, request: Request, service: Annotated[ChatSer
         manual_test = body.python_test or PythonTest()
         reply = turn["assistant_message"]["content"]
         repair_task = turn["user_message"]["content"]
+        original_task = turn.get("_original_task") or ""
         if turn.get("_task_anchor"):
             repair_task = f"原题约束：{turn['_task_anchor']}\n本轮要求：{repair_task}"
         _, model_test = split_model_cases(reply)
@@ -286,8 +288,10 @@ def send_message(body: SendMessage, request: Request, service: Annotated[ChatSer
                           *(row.get("description", "") for row in video_context.get("observations", []))])
         row_required = bool(turn.get("_row_check_required")
                             or (requires_file and (requests_row_check(reply) or requests_row_check("", task))))
-        row_check, row_problem = row_acceptance(reply, model_test, required=row_required) if not stdin_only or row_required else (None, None)
+        row_check, row_problem = row_acceptance(reply, model_test, required=row_required or turn.get("_source_input_mode") in {"file", "both"}) if not stdin_only or row_required else (None, None)
         delimiter = json.loads(turn["_task_anchor"]).get("字段分隔符") if turn.get("_task_anchor") else None
+        if row_required and row_check and row_check.bad_row is None:
+            row_problem = "逐行自测缺少坏行位置、警告与后续合法结果。"
         if row_check and row_check.delimiter != DELIMITER_SYMBOLS.get(delimiter, row_check.delimiter):
             row_check, row_problem = None, f"逐行样例的分隔符与题意清单不一致，应使用「{delimiter}」。"
         require_row_acceptance = row_required or row_check is not None or row_problem is not None
@@ -311,7 +315,20 @@ def send_message(body: SendMessage, request: Request, service: Annotated[ChatSer
             sample_available = bool(model_test.approved_file) if needs_file else bool(model_test.cases)
             if sample_available:
                 sample = save_sandbox_output(workspace, result_name, run(model_test), persist=False)
+                reviewed = False
+                review_usage = None
+                if (sample.status == "mismatch" and not manual_test.has_local_data
+                        and (model_test.cases or model_test.approved_file)
+                        and not re.search(r"参考输出|样例输出|预期输出为|独立核算", original_task + "\n" + repair_task)):
+                    # Only model-authored examples enter this blind review.
+                    candidate, review_usage = independent_expectations(service.client, original_task + "\n" + repair_task, model_test)
+                    if (candidate and (not row_check or row_check.sample_problem(
+                            candidate.approved_file.content, candidate.expected) is None)):
+                        repeat = save_sandbox_output(workspace, result_name, run(candidate), persist=False)
+                        if repeat.status == "passed":
+                            sample, reviewed = repeat, True
                 sample = diagnose_run(sample, code, language, runtime_code)
+                sample = sample.model_copy(update={"repair_usage": review_usage})
                 if sample.status not in {"ran", "passed"} or (row_check and sample.status != "passed"):
                     return sample.model_copy(update={
                         "case_source": "model", "data_file": None, "sample_file": model_test.approved_file,
@@ -319,15 +336,19 @@ def send_message(body: SendMessage, request: Request, service: Annotated[ChatSer
                     })
                 summary = ("沙箱样例试跑成功，已对照样例预期。" if sample.status == "passed"
                            else "沙箱样例试跑成功，部分或全部样例未核对预期。")
-                if row_check:
+                if reviewed:
+                    summary += " 已对同一输入独立复核模型预期并重新试跑。"
+                if row_check and row_check.bad_row is not None:
                     summary += " 已核对坏行警告和后续合法记录。"
                 if needs_file and not approved:
-                    return PythonCheck(status="awaiting_file", case_source="model",
+                    return PythonCheck(status="awaiting_file", case_source="model", repair_usage=review_usage,
                                        detail=f"{summary} 请选择真实数据文件，再点击「授权并试跑」。")
                 if not needs_file and sample_has_stdin and not formal_test.cases and not formal_test.stdin and not approved:
                     return PythonCheck(status="awaiting_input", case_source="model",
-                                       case_results=sample.case_results,
+                                       case_results=sample.case_results, repair_usage=review_usage,
                                        detail=f"{summary} 请填写真实输入后再试跑。")
+                if mode == "none" and result_name is None and not formal_test.has_local_data:
+                    return sample
             if needs_file and not approved:
                 return None
             if row_check and approved:
@@ -370,22 +391,34 @@ def send_message(body: SendMessage, request: Request, service: Annotated[ChatSer
             runtime_code, result_name = c_text_output(code, output_name)
             mode, formal_test = input_settings(code, language)
             repaired_source = None
-            header_attempted = False
+            compile_repair_attempted = False
+            repair_usage = None
+            repair_detail = ""
 
             def run(test: PythonTest, *, compile_only: bool = False) -> PythonCheck:
-                nonlocal runtime_code, repaired_source, header_attempted
+                nonlocal runtime_code, repaired_source, compile_repair_attempted, repair_usage, repair_detail
                 check = run_c_sandbox(service.settings, runtime_code, language, test, compile_only=compile_only)
-                if header_attempted:
+                if compile_repair_attempted or check.status != "failed" or check.phase != "compile":
                     return check
+                compile_repair_attempted = True
                 candidate = add_missing_standard_headers(code, check)
+                repair_detail = "已按编译器提示补齐标准头文件。"
                 if candidate == code:
+                    if not service.settings.c_sandbox_auto_repair:
+                        return check
+                    candidate, repair_usage = repair_compile_source(service.settings, service.client, repair_task,
+                                                                    code, language, check)
+                    repair_detail = "已按沙箱编译诊断修正源码并重新验证。"
+                if not candidate:
                     return check
-                header_attempted = True
-                candidate_runtime, _ = c_text_output(candidate, output_name)
+                if sandbox_input_mode(candidate, language, requires_file=requires_file) != mode:
+                    return check
+                candidate_runtime, candidate_output = c_text_output(candidate, output_name)
+                if candidate_output != result_name:
+                    return check
                 verified = run_c_sandbox(service.settings, candidate_runtime, language, test, compile_only=compile_only)
-                if verified.status not in {"passed", "ran", "awaiting_file", "awaiting_input"}:
-                    return check
-                repaired_source, runtime_code = candidate, candidate_runtime
+                if verified.phase == "run" or verified.status in {"passed", "ran", "mismatch", "awaiting_file", "awaiting_input"}:
+                    repaired_source, runtime_code = candidate, candidate_runtime
                 return verified
 
             check = verify_delivery(run, result_name, mode, formal_test, code, runtime_code, language)
@@ -393,13 +426,18 @@ def send_message(body: SendMessage, request: Request, service: Annotated[ChatSer
                 if mode in {"file", "both"}:
                     check = run(PythonTest(), compile_only=True)
                 else:
-                    check = debug_c(service.settings, service.client, repair_task, code,
-                                    language, formal_test, initial_check=run(formal_test))
+                    check = run(formal_test)
+                    if not compile_repair_attempted:
+                        check = debug_c(service.settings, service.client, repair_task, code,
+                                        language, formal_test, initial_check=check)
                 check = diagnose_run(check, repaired_source or code, language, runtime_code)
+            if repair_usage:
+                check = check.model_copy(update={"repair_usage": add_usage(check.repair_usage, repair_usage)})
             if repaired_source:
                 check = check.model_copy(update={
                     "repaired_code": repaired_source,
-                    "detail": f"已按编译器提示补齐标准头文件。{check.detail}",
+                    "attempts": max(check.attempts, 2),
+                    "detail": repair_detail + check.detail,
                 })
             return check.model_copy(update={"input_mode": mode})
 

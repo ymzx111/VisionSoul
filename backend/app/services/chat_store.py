@@ -144,7 +144,7 @@ class ChatStore:
                     message: str, model_reply: dict, request_id: str, fingerprint: str,
                     persona_id: str, video_id: str | None = None, video_context: dict | None = None, space: str = "companion",
                     image_ids: list[str] | None = None, task_anchor: dict[str, str] | None = None,
-                    row_check_required: bool = False) -> dict:
+                    row_check_required: bool = False, reset_row_check: bool = False) -> dict:
         timestamp = now_iso()
         encoded_context = json.dumps(video_context, ensure_ascii=False) if video_context else None
         new_attachment = image_id if image_id and not (conversation or {}).get("image_id") else None
@@ -163,9 +163,9 @@ class ChatStore:
             else:
                 changed = conn.execute(
                     "UPDATE conversations SET image_id=?,updated_at=?,video_id=?,video_context=?,image_ids=?,"
-                    "task_anchor=COALESCE(?, task_anchor),row_check_required=MAX(row_check_required, ?),"
+                    "task_anchor=COALESCE(?, task_anchor),row_check_required=CASE WHEN ? THEN 0 ELSE MAX(row_check_required, ?) END,"
                     "revision=revision+1 WHERE id=? AND revision=?",
-                    (image_id, timestamp, video_id, encoded_context, encoded_images, encoded_anchor, row_check_required,
+                    (image_id, timestamp, video_id, encoded_context, encoded_images, encoded_anchor, reset_row_check, row_check_required,
                      conversation_id, conversation["revision"]),
                 ).rowcount
                 if not changed:
