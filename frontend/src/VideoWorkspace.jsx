@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import VideoChatPanel from './VideoChatPanel.jsx';
 import VideoComparison from './VideoComparison.jsx';
 import AudioEvidence from './AudioEvidence.jsx';
@@ -13,6 +13,7 @@ export function formatTime(seconds) {
 }
 
 export default function VideoWorkspace({ workflow, state, chatWorkflow, chatState, draft, setDraft, uploadControls, chatPanel, onLocalBusyChange }) {
+  const heading = useId();
   const input = useRef(null);
   const player = useRef(null);
   const [position, setPosition] = useState('');
@@ -38,8 +39,8 @@ export default function VideoWorkspace({ workflow, state, chatWorkflow, chatStat
   };
 
   return <div className={`work-grid video-grid ${uploadControls ? 'unified-video-grid' : ''}`}>
-    <section className="panel video-panel" aria-labelledby="video-heading">
-      <div className="panel-heading"><div className="section-heading"><span className="step">01</span><h2 id="video-heading">{uploadControls ? '图片或视频' : '你的视频'}</h2></div>
+    <section className="panel video-panel" aria-labelledby={heading}>
+      <div className="panel-heading"><div className="section-heading"><span className="step">01</span><h2 id={heading}>{uploadControls ? '图片或视频' : '你的视频'}</h2></div>
         {uploadControls && video && <div className="media-picker-actions">
           <button className="text-button" disabled={busy} onClick={uploadControls.chooseImages}>换成图片</button>
           <button className="text-button" disabled={busy} onClick={uploadControls.chooseVideo}>更换视频</button>

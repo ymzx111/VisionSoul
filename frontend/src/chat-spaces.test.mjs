@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createChatWorkflow } from './chat-workflow.mjs';
 
-const workId = 'a'.repeat(32), companionId = 'b'.repeat(32), legacyId = 'c'.repeat(32);
+const workId = 'a'.repeat(32), companionId = 'b'.repeat(32), legacyId = 'c'.repeat(32), explainId = 'd'.repeat(32);
 const response = (data, status = 200) => ({ ok: status < 300, status, json: async () => data });
 const memory = seed => {
   const map = new Map(Object.entries(seed || {}));
@@ -29,7 +29,7 @@ function harness() {
       return row?.space === space ? response(row) : response({ detail: '空间不一致' }, 409);
     }
     if (parsed.pathname === '/api/chat/messages') {
-      const body = JSON.parse(options.body), id = body.space === 'work' ? workId : companionId;
+      const body = JSON.parse(options.body), id = { work: workId, explain: explainId, companion: companionId }[body.space];
       const user = { id: ++sequence, role: 'user', content: body.message }, assistant = { id: ++sequence, role: 'assistant', content: `${body.space}回答` };
       const row = rows.get(id) || { id, space: body.space, title: body.message, messages: [] };
       row.messages.push(user, assistant); rows.set(id, row);
@@ -78,6 +78,21 @@ test('reload restores only selected space and rejects tampered saved cross-space
   assert.equal(await restored.loadConversation(companionId), false);
   assert.equal(restored.getState().conversationId, workId);
   assert.equal(api.calls.filter(call => call.url.endsWith('/messages')).length, 1);
+});
+
+test('explanation has independent history and keeps its sandbox cases in the browser workflow', async () => {
+  const api = harness(), storage = memory({ 'visionsoul.work.current-conversation': workId });
+  const explain = createChatWorkflow({ ...api, storage, mode: 'media', space: 'explain' });
+  await explain.initialize();
+  assert.equal(explain.getState().conversationId, null);
+  assert.equal(api.calls.some(call => call.url.includes('space=legacy')), false);
+  const pythonTest = { cases: [{ name: '含零', stdin: '3 -1 0 2', expected: '1' }] };
+  assert.equal(await explain.send('统计正数', null, { pythonTest }), true);
+  const sent = api.calls.find(call => call.url.endsWith('/messages'));
+  const { request_id, ...body } = JSON.parse(sent.options.body);
+  assert.deepEqual(body, { conversation_id: null, message: '统计正数', image_id: null, space: 'explain', python_test: pythonTest });
+  assert.equal(storage.getItem('visionsoul.work.current-conversation'), workId);
+  assert.equal(storage.getItem('visionsoul.explain.current-conversation'), explainId);
 });
 
 test('old topic is explicitly classified and restored without model call', async () => {

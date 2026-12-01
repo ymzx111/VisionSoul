@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { IMAGE_ACCEPT } from './media-workflow.mjs';
 import { MAX_CHAT_IMAGES } from './workflow.mjs';
 
@@ -27,7 +27,17 @@ function withoutDeliveredSource(content, delivered) {
   return hidden.replace(/^[ \t]*(`{3,})[ \t]*visionsoul-cases[ \t]*\n[\s\S]*?^[ \t]*\1[ \t]*(?:\n|$)/gim, '').trim();
 }
 
-function SandboxRun({ initial, runId, disabled }) {
+function splitExplanation(content) {
+  const text = content.replace(/\r\n/g, '\n');
+  const source = /^[ \t]*(`{3,})[ \t]*(?:c|py(?:thon)?)[ \t]*\n([\s\S]*?)^[ \t]*\1`*[ \t]*(?:\n|$)/im.exec(text);
+  if (!source) return { text: content, code: '' };
+  const prose = (text.slice(0, source.index) + text.slice(source.index + source[0].length))
+    .replace(/^[ \t]*(`{3,})[ \t]*visionsoul-cases[ \t]*\n[\s\S]*?^[ \t]*\1`*[ \t]*(?:\n|$)/gim, '')
+    .replace(/^[ \t]*\[(?:题意核对|语言\s*[:：]|文件名\s*[:：]|需要数据文件|逐行验收|输出文件\s*[:：])[^\n]*\n?/gm, '');
+  return { text: prose.trim(), code: source[2].trimEnd() };
+}
+
+function SandboxRun({ initial, runId, disabled, explain = false }) {
   const [latest, setLatest] = useState(null);
   const [input, setInput] = useState('');
   const [expected, setExpected] = useState('');
@@ -66,6 +76,7 @@ function SandboxRun({ initial, runId, disabled }) {
         return;
       }
       const body = { run_id: runId, stdin: mode === 'file' || (mode === 'stdin' && file) ? '' : input };
+      if (explain) body.open_result_window = false;
       if (expected) body.expected = expected;
       if (file) {
         try { body.approved_file = await readApprovedFile(file); }
@@ -115,7 +126,7 @@ function SandboxRun({ initial, runId, disabled }) {
     </details>}
     {initial.repair_usage && <p>修复模型用量 {initial.repair_usage.total_tokens} token</p>}
     {error && <p className="notice notice-error" role="alert">{error}</p>}
-    <details open={waitingForFile || result.status === 'awaiting_input' ? true : undefined}>
+    <details open={waitingForFile || (!explain && result.status === 'awaiting_input') || undefined}>
       <summary>{needsFile ? '提供数据文件' : '补充输入并试跑'}</summary>
       <form onSubmit={rerun} className="python-test">
         <label>{mode === 'stdin' ? '选择数据文件作为标准输入（可选）' : '选择只读数据文件'}
@@ -137,10 +148,13 @@ function SandboxRun({ initial, runId, disabled }) {
   </div>;
 }
 
-export default function MediaChatPanel({ workflow, state, draft, setDraft }) {
+export default function MediaChatPanel({ workflow, state, draft, setDraft, active = true }) {
   const scroll = useRef(null);
+  const latestReply = useRef(null);
+  const id = useId();
   const chat = state.chat;
   const companion = state.space === 'companion';
+  const explain = state.space === 'explain';
   const [legacyId, setLegacyId] = useState('');
   const [cases, setCases] = useState([{ name: '', stdin: '', expected: '' }]);
   const [approvedFile, setApprovedFile] = useState(null);
@@ -149,7 +163,7 @@ export default function MediaChatPanel({ workflow, state, draft, setDraft }) {
   const fileInput = useRef(null);
   const photoInput = useRef(null);
   const busy = readingFile || workflow.busy();
-  const workMedia = !companion && (state.kind || state.draftImages.length
+  const workMedia = !companion && (explain || state.kind || state.draftImages.length
     || chat.messages.some(item => item.image_ids?.length || item.image_id));
   const check = chat.localSource?.python_check;
   const runId = chat.localSource?.sandbox_run_id || chat.localSource?.python_run_id;
@@ -158,7 +172,13 @@ export default function MediaChatPanel({ workflow, state, draft, setDraft }) {
   const canSend = chat.persona.configured && !busy && !state.error && ready
     && (draft.trim() || state.draftImages.length || (state.kind && !chat.conversationId));
   const messages = chat.pending ? [...chat.messages, { ...chat.pending, id: 'pending' }] : chat.messages;
-  useEffect(() => { if (scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight; }, [chat.messages, chat.pending]);
+  useEffect(() => {
+    const stream = scroll.current;
+    if (!active || !stream) return;
+    const reply = explain && !chat.pending && latestReply.current;
+    if (reply) stream.scrollTop += reply.getBoundingClientRect().top - stream.getBoundingClientRect().top - 12;
+    else stream.scrollTop = stream.scrollHeight;
+  }, [active, chat.messages, chat.pending, explain]);
   function clearTest() {
     setCases([{ name: '', stdin: '', expected: '' }]);
     setApprovedFile(null); setTestError('');
@@ -196,11 +216,11 @@ export default function MediaChatPanel({ workflow, state, draft, setDraft }) {
       clearTest();
     }
   };
-  return <section className="panel chat-panel video-chat-panel" aria-labelledby="media-chat-heading">
-    <div className="panel-heading"><div className="section-heading"><span className="step">02</span><h2 id="media-chat-heading">{companion ? `${chat.persona.name}的对话` : '分析与对话'}</h2></div>
+  return <section className="panel chat-panel video-chat-panel" aria-labelledby={`${id}-heading`}>
+    <div className="panel-heading"><div className="section-heading"><span className="step">02</span><h2 id={`${id}-heading`}>{explain ? '编程题讲解' : companion ? `${chat.persona.name}的对话` : '分析与对话'}</h2></div>
       <button className="text-button" disabled={busy} onClick={() => { if (workflow.clear()) setDraft(''); }}>新话题 ＋</button></div>
-    <div className="chat-topic-bar"><label className="sr-only" htmlFor="media-history">切换历史话题</label>
-      <select id="media-history" value={chat.conversationId || ''} disabled={busy} onChange={event => {
+    <div className="chat-topic-bar"><label className="sr-only" htmlFor={`${id}-history`}>切换历史话题</label>
+      <select id={`${id}-history`} value={chat.conversationId || ''} disabled={busy} onChange={event => {
         setDraft(''); if (event.target.value) void workflow.loadConversation(event.target.value); else workflow.clear();
       }}><option value="">新话题 · 图片、视频或文字</option>
         {chat.conversationId && !chat.recent.some(row => row.id === chat.conversationId) && <option value={chat.conversationId}>当前话题</option>}
@@ -212,7 +232,7 @@ export default function MediaChatPanel({ workflow, state, draft, setDraft }) {
       </select><span>{state.kind === 'video' ? '视频' : state.kind === 'image' ? '单张图片' : '也可以直接聊文字'}</span></div>
     {!!chat.legacy?.length && <details className="legacy-topics"><summary>未分类旧话题（{chat.legacy.length}）</summary>
       <p>旧记录保持原样。选择后归入当前空间；归入工作解析后，旧角色口吻仍保留，新回复采用客观分析。归类后不支持跨区移动。</p>
-      <div><label className="sr-only" htmlFor="legacy-topic">选择未分类旧话题</label><select id="legacy-topic" value={legacyId} disabled={busy} onChange={event => setLegacyId(event.target.value)}>
+      <div><label className="sr-only" htmlFor={`${id}-legacy`}>选择未分类旧话题</label><select id={`${id}-legacy`} value={legacyId} disabled={busy} onChange={event => setLegacyId(event.target.value)}>
         <option value="">选择旧话题…</option>{chat.legacy.map(row => <option key={row.id} value={row.id}>{row.title}</option>)}
       </select><button className="button button-secondary" disabled={busy || !legacyId || !chat.legacy.some(row => row.id === legacyId)} onClick={async () => {
         if (await workflow.chat.classifyLegacy(legacyId)) { setLegacyId(''); setDraft(''); }
@@ -227,12 +247,14 @@ export default function MediaChatPanel({ workflow, state, draft, setDraft }) {
           const delivered = current && Boolean(source?.path);
           const clarification = item.role === 'assistant'
             && /^[ \t]*\[需确认题意\][ \t]*\r?$/m.test(item.content);
+          const teaching = explain && item.role === 'assistant' && !clarification ? splitExplanation(item.content) : null;
           const content = clarification
             ? item.content.replace(/^[ \t]*\[需确认题意\][ \t]*\r?\n?/m, '')
               .split(/\r?\n[ \t]*(?:\[(?:语言|文件名|需要数据文件|输出文件)|`{3,})/)[0].trim()
-            : !companion && item.role === 'assistant' && (workMedia || delivered) && (!source || delivered)
-              ? withoutDeliveredSource(item.content, delivered) : item.content;
-          return <article key={item.id} className={`chat-message ${item.role === 'user' ? 'from-user' : 'from-companion'}`}>
+            : teaching?.text ?? (!companion && item.role === 'assistant' && (workMedia || delivered) && (!source || delivered)
+              ? withoutDeliveredSource(item.content, delivered) : item.content);
+          return <article key={item.id} ref={current && item.role === 'assistant' ? latestReply : null}
+            className={`chat-message ${item.role === 'user' ? 'from-user' : 'from-companion'}`}>
           <span className="chat-author">{item.role === 'user' ? '你' : chat.persona.name}{item.id === 'pending' ? ' · 正在发送' : ''}</span>
           {item.video_id && <span className="shared-video-chip">▷ 已分享视频</span>}
           {(item.image_ids?.length || item.image_id) && <div className="chat-image-list">
@@ -242,13 +264,17 @@ export default function MediaChatPanel({ workflow, state, draft, setDraft }) {
               </a>)}
           </div>}
           {content && <p data-testid={item.role === 'assistant' ? 'media-analysis-message' : undefined}>{content}</p>}
+          {teaching?.code && <details className="python-check explanation-code">
+            <summary>查看带中文注释的代码</summary><pre><code>{teaching.code}</code></pre>
+          </details>}
           {!companion && item.role === 'assistant' && Array.isArray(item.experience_hits) && item.experience_hits.length > 0 &&
             <details className="chat-history-note">
               <summary>历史经验复用 · {item.experience_hits.length} 条</summary>
               <ul>{item.experience_hits.map(({ id, category }) => <li key={id}>{category} · {id}</li>)}</ul>
             </details>}
           {check && runId && item.id === chat.messages.at(-1)?.id &&
-            <SandboxRun key={runId} initial={{ ...check, desktop_result_opened: chat.localSource.desktop_result_opened }} runId={runId} disabled={busy}/>}
+            <SandboxRun key={runId} initial={{ ...check, desktop_result_opened: chat.localSource.desktop_result_opened }}
+              runId={runId} disabled={busy} explain={explain}/>}
           {check && !runId && item.id === chat.messages.at(-1)?.id && <details className="python-check">
             <summary>沙箱验收 · {check.detail}</summary>
             {check.exit_code != null && <p>退出码 {check.exit_code} · 试跑 {check.attempts} 次</p>}
@@ -266,8 +292,10 @@ export default function MediaChatPanel({ workflow, state, draft, setDraft }) {
         </article>;
         })}
         {chat.sending && <div className="companion-thinking"><span className="thinking-dot"/><span className="thinking-dot"/><span className="thinking-dot"/>正在分析与回复…</div>}
-      </> : <div className="chat-welcome"><span className="welcome-mark">▷</span><h3>{companion ? `和${chat.persona.name}聊聊吧。` : `最多 ${MAX_CHAT_IMAGES} 张图片，或一段视频。`}</h3>
-        <p>上传后点击“开始分析”，也可以配上你想问的问题。</p><span>换素材会开启新话题，旧记录仍可恢复。</span></div>}
+      </> : <div className="chat-welcome"><span className="welcome-mark">▷</span><h3>{explain ? '从一道完整编程题开始' : companion ? `和${chat.persona.name}聊聊吧。` : `最多 ${MAX_CHAT_IMAGES} 张图片，或一段视频。`}</h3>
+        {explain ? <p>输入题目或上传题面，获取带中文注释的 C 或 Python 代码与分步讲解。</p>
+          : <><p>上传后点击“开始分析”，也可以配上你想问的问题。</p><span>换素材会开启新话题，旧记录仍可恢复。</span></>}
+      </div>}
     </div>
     <div className="chat-composer">
       {chat.persona.configured === false && <p className="notice notice-warning">模型尚未配置。</p>}
@@ -282,8 +310,8 @@ export default function MediaChatPanel({ workflow, state, draft, setDraft }) {
         ? '每秒一张清晰图（长边最高 1280 像素）。缺少关键条件时会请你补充。'
         : '先按每秒一帧分析，关键画面看不清时自动在相关片段每半秒补抽，挑最多 4 张高清图复核。'}</p>}
       {workMedia && state.kind === 'image' && <div className="python-test">
-        <label htmlFor="python-test-file">选择本轮数据文件（TXT、CSV 或 JSON，最多 8 KiB）</label>
-        <input id="python-test-file" ref={fileInput} type="file" accept=".txt,.csv,.json" disabled={busy}
+        <label htmlFor={`${id}-test-file`}>选择本轮数据文件（TXT、CSV 或 JSON，最多 8 KiB）</label>
+        <input id={`${id}-test-file`} ref={fileInput} type="file" accept=".txt,.csv,.json" disabled={busy}
           onChange={event => { setApprovedFile(event.target.files?.[0] || null); setTestError(''); }}/>
         <p className="chat-image-note">{approvedFile ? '将按选中的文件名读取，文件内容仅在本机试跑使用。'
           : '需要读取本机文件时，请先选择文件，再开始分析。'}</p>
@@ -291,16 +319,17 @@ export default function MediaChatPanel({ workflow, state, draft, setDraft }) {
       </div>}
       {workMedia && <details className="python-test">
         <summary>验收样例（Python / C，可选）</summary>
-        <p className="chat-image-note">每组用例独立运行、逐组判定，可覆盖正常、空值、边界。Python 在 WASI 沙箱里跑，C 在独立环境中编译，再在 WASI 里运行。手填样例仅在本机使用，失败时最多自动修复 3 次。留空时可运行 AI 自测；其预期输出由模型生成，自测失败不会自动修复。</p>
+        <p className="chat-image-note">{explain ? '手填样例仅在本机使用。留空时可运行 AI 自测，在对话中查看 WASI 输出。'
+          : '每组用例独立运行、逐组判定，可覆盖正常、空值、边界。Python 在 WASI 沙箱里跑，C 在独立环境中编译，再在 WASI 里运行。手填样例仅在本机使用，失败时最多自动修复 3 次。留空时可运行 AI 自测；其预期输出由模型生成，自测失败不会自动修复。'}</p>
         {cases.map((row, index) => <div className="python-case" key={index}>
-          <label className="sr-only" htmlFor={`python-case-name-${index}`}>用例名称</label>
-          <input id={`python-case-name-${index}`} placeholder={`用例${index + 1}`} maxLength={40} disabled={busy}
+          <label className="sr-only" htmlFor={`${id}-case-name-${index}`}>用例名称</label>
+          <input id={`${id}-case-name-${index}`} placeholder={`用例${index + 1}`} maxLength={40} disabled={busy}
             value={row.name} onChange={event => setCases(rows => rows.map((item, i) => i === index ? { ...item, name: event.target.value } : item))}/>
-          <label className="sr-only" htmlFor={`python-stdin-${index}`}>样例输入</label>
-          <textarea id={`python-stdin-${index}`} placeholder="样例输入" maxLength={4096} disabled={busy}
+          <label className="sr-only" htmlFor={`${id}-stdin-${index}`}>样例输入</label>
+          <textarea id={`${id}-stdin-${index}`} placeholder="样例输入" maxLength={4096} disabled={busy}
             value={row.stdin} onChange={event => setCases(rows => rows.map((item, i) => i === index ? { ...item, stdin: event.target.value } : item))}/>
-          <label className="sr-only" htmlFor={`python-expected-${index}`}>预期输出</label>
-          <textarea id={`python-expected-${index}`} placeholder="预期输出" maxLength={4096} disabled={busy}
+          <label className="sr-only" htmlFor={`${id}-expected-${index}`}>预期输出</label>
+          <textarea id={`${id}-expected-${index}`} placeholder="预期输出" maxLength={4096} disabled={busy}
             value={row.expected} onChange={event => setCases(rows => rows.map((item, i) => i === index ? { ...item, expected: event.target.value } : item))}/>
           {cases.length > 1 && <button type="button" className="text-button" disabled={busy}
             onClick={() => setCases(rows => rows.filter((_, i) => i !== index))}>删除本组</button>}
@@ -308,10 +337,11 @@ export default function MediaChatPanel({ workflow, state, draft, setDraft }) {
         <button type="button" className="text-button" disabled={busy || cases.length >= 8}
           onClick={() => setCases(rows => [...rows, { name: '', stdin: '', expected: '' }])}>＋ 添加用例</button>
       </details>}
-      <label className="sr-only" htmlFor="media-message">问题或补充说明</label>
-      <textarea id="media-message" maxLength={2000} disabled={busy} value={draft} onChange={event => setDraft(event.target.value)}
+      <label className="sr-only" htmlFor={`${id}-message`}>问题或补充说明</label>
+      <textarea id={`${id}-message`} maxLength={2000} disabled={busy} value={draft} onChange={event => setDraft(event.target.value)}
         placeholder={state.kind === 'video' && state.draftImages.length ? '可注明截图位置，例如「视频第 8 秒的表格」。'
           : chat.conversationId ? '继续追问，或补充你的说明…'
+          : explain ? '输入完整的 C 或 Python 编程题，或上传题面。'
           : state.kind === 'video' ? '输入你的要求，或留空，让助手从视频里判断。'
           : state.kind === 'image' && workMedia ? '例如：请按照片里的题目写完整的程序，语言按题面。'
           : '可选：你想了解什么？不填写也可以开始分析。'}/>
@@ -332,9 +362,9 @@ export default function MediaChatPanel({ workflow, state, draft, setDraft }) {
       <div className="question-actions media-chat-actions"><span className="cost-note">点击后才调用模型{workMedia && state.kind === 'video' ? ` · ${shortVideo ? '' : '画面复核或'}交付异常时可能追加一次调用` : ''}{chat.usage ? chat.replayed ? ' · 已恢复原回复' : ` · 本次${chat.usage.total_tokens} token` : ''}</span>
         <button type="button" className="button button-secondary" disabled={busy || state.draftImages.length >= MAX_CHAT_IMAGES}
           onClick={() => photoInput.current?.click()}>{state.attaching ? '正在上传图片…' : `添加图片 ${state.draftImages.length}/${MAX_CHAT_IMAGES}`}</button>
-        <button className="button button-primary" disabled={!canSend} onClick={() => void send()}>{chat.sending ? '正在回复…' : chat.conversationId || !state.kind ? '发送消息 →' : '开始分析 →'}</button>
+        <button className="button button-primary" disabled={!canSend} onClick={() => void send()}>{chat.sending ? '正在回复…' : explain && !chat.conversationId ? '开始讲解 →' : chat.conversationId || !state.kind ? '发送消息 →' : '开始分析 →'}</button>
       </div>
     </div>
-    <div className="analysis-footer"><span className="subtle-dot"/><span>{companion ? '角色话题独立保存 · 记忆需在角色设置中整理和确认' : '工作话题独立保存 · 不进入角色记忆'}</span></div>
+    <div className="analysis-footer"><span className="subtle-dot"/><span>{explain ? '讲解话题独立保存' : companion ? '角色话题独立保存 · 记忆需在角色设置中整理和确认' : '工作话题独立保存 · 不进入角色记忆'}</span></div>
   </section>;
 }

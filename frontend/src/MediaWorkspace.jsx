@@ -1,19 +1,20 @@
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { IMAGE_ACCEPT, VIDEO_ACCEPT } from './media-workflow.mjs';
 import { MAX_CHAT_IMAGES } from './workflow.mjs';
 import MediaChatPanel from './MediaChatPanel.jsx';
 import VideoWorkspace from './VideoWorkspace.jsx';
 
 function ImageOrEmptyPanel({ workflow, state, chooseImages, chooseVideo }) {
+  const heading = useId();
   const [dragging, setDragging] = useState(false);
   const busy = workflow.busy();
   const imageIds = state.image.uploads.length
     ? state.image.uploads.map(photo => photo.image_id) : state.restoredImageIds;
   const imageId = imageIds[0];
-  return <section className={`panel image-panel ${dragging ? 'is-dragging' : ''}`} aria-labelledby="media-heading"
+  return <section className={`panel image-panel ${dragging ? 'is-dragging' : ''}`} aria-labelledby={heading}
     onDragOver={event => { event.preventDefault(); if (!busy) setDragging(true); }}
     onDragLeave={() => setDragging(false)} onDrop={event => { event.preventDefault(); setDragging(false); if (!busy) void workflow.selectFiles(event.dataTransfer.files); }}>
-    <div className="panel-heading"><div className="section-heading"><span className="step">01</span><h2 id="media-heading">图片或视频</h2></div>
+    <div className="panel-heading"><div className="section-heading"><span className="step">01</span><h2 id={heading}>图片或视频</h2></div>
       {state.kind && <button className="text-button" disabled={busy} onClick={() => workflow.clear()}>清空</button>}</div>
     <div className={`preview-zone ${imageId ? '' : 'is-empty'}`}>
       {imageIds.length > 1 ? <div className="media-photo-grid">{imageIds.map((id, index) =>
@@ -40,7 +41,7 @@ function ImageOrEmptyPanel({ workflow, state, chooseImages, chooseVideo }) {
   </section>;
 }
 
-export default function MediaWorkspace({ workflow, state, draft, setDraft }) {
+export default function MediaWorkspace({ workflow, state, draft, setDraft, active }) {
   const imageInput = useRef(null);
   const videoInput = useRef(null);
   const busy = workflow.busy();
@@ -51,7 +52,7 @@ export default function MediaWorkspace({ workflow, state, draft, setDraft }) {
     event.currentTarget.value = '';
     if (files.length) void workflow.selectFiles(files);
   };
-  const chatPanel = <MediaChatPanel workflow={workflow} state={state} draft={draft} setDraft={setDraft}/>;
+  const chatPanel = <MediaChatPanel workflow={workflow} state={state} draft={draft} setDraft={setDraft} active={active}/>;
   const error = state.error || (state.kind === 'video' ? state.video.error : state.image.selectionError) || state.image.configError || state.video.configError;
   return <>
     <input ref={imageInput} className="sr-only" tabIndex={-1} type="file" accept={IMAGE_ACCEPT} multiple aria-label="选择图片文件" disabled={busy} onChange={onSelect}/>

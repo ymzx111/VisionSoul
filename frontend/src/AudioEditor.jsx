@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { useEffect, useId, useMemo, useRef, useSyncExternalStore } from 'react';
 import { createAudioEditWorkflow } from './audio-edit-workflow.mjs';
 
 export default function AudioEditor({ videoId, duration, disabled, onSaved, onBusyChange }) {
+  const title = useId();
   const saved = useRef(onSaved);
   saved.current = onSaved;
   const workflow = useMemo(() => createAudioEditWorkflow({ videoId, duration, onSaved: record => saved.current(record) }), [videoId, duration]);
@@ -12,8 +13,8 @@ export default function AudioEditor({ videoId, duration, disabled, onSaved, onBu
   return <>
     <button className="text-button" disabled={disabled || working} onClick={() => void workflow.open()}>校对白</button>
     {state.open && <div className="audio-editor-backdrop">
-      <section className="audio-editor-dialog" role="dialog" aria-modal="true" aria-labelledby="audio-editor-title">
-        <h2 id="audio-editor-title">校对视频对白</h2>
+      <section className="audio-editor-dialog" role="dialog" aria-modal="true" aria-labelledby={title}>
+        <h2 id={title}>校对视频对白</h2>
         <p>修改错字或起止秒数。原始转写保留；保存不调用 API，也不会自动重算旧分析。</p>
         {state.loading ? <p role="status">正在读取对白…</p> : <div className="audio-editor-segments">{state.segments.map(segment => {
           const original = state.record.original.segments[segment.id];

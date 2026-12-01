@@ -23,7 +23,8 @@ async function read(fetcher, url, options = {}) {
 }
 
 export function createChatWorkflow({ fetcher = globalThis.fetch, storage = browserStorage(), makeId = uuid, mode = 'image', space } = {}) {
-  if (space && !['work', 'companion'].includes(space)) throw new Error('未知对话空间');
+  if (space && !['work', 'explain', 'companion'].includes(space)) throw new Error('未知对话空间');
+  const explain = space === 'explain';
   const scoped = url => space ? `${url}${url.includes('?') ? '&' : '?'}space=${space}` : url;
   const key = space ? `visionsoul.${space}.current-conversation` : mode === 'media' ? 'visionsoul.current-media-conversation' : mode === 'video' ? 'visionsoul.current-video-conversation' : KEY;
   const recentUrl = scoped(mode === 'media' ? '/api/chat/conversations?kind=all' : mode === 'video' ? '/api/chat/conversations?kind=video' : '/api/chat/conversations');
@@ -31,7 +32,8 @@ export function createChatWorkflow({ fetcher = globalThis.fetch, storage = brows
     videoId: null, videoContext: null,
     loading: false, error: '', pending: null, usage: null, truncated: false, replayed: false, localSource: null,
     space, legacy: [],
-    persona: { name: space === 'work' ? '解析助手' : '小灵', style: space === 'work' ? '客观、清晰、直接' : '活泼俏皮，轻度幽默', context_turns: 6 } };
+    persona: { name: explain ? '讲解助手' : space === 'work' ? '解析助手' : '小灵',
+      style: space === 'work' || explain ? '客观、清晰、直接' : '活泼俏皮，轻度幽默', context_turns: 6 } };
   const listeners = new Set();
   let disposed = false;
   let initialized = false;
@@ -71,7 +73,7 @@ export function createChatWorkflow({ fetcher = globalThis.fetch, storage = brows
       ]);
       if (current !== epoch || disposed) return;
       publish({ persona, recent });
-      if (space) await refreshLegacy();
+      if (space && !explain) await refreshLegacy();
       let saved;
       try {
         saved = storage?.getItem(key);
@@ -135,8 +137,8 @@ export function createChatWorkflow({ fetcher = globalThis.fetch, storage = brows
     if (mode === 'video' || (mode === 'media' && (videoId || state.videoId))) body.video_id = videoId || state.videoId;
     if (body.video_id && inspectVideo) body.inspect_video = true;
     if (body.video_id && debugCode) body.debug_code = true;
-    if (mode === 'media' && space === 'work' && !inspectVideo && !debugCode) {
-      body.open_in_ide = true;
+    if (mode === 'media' && (space === 'work' || explain) && !inspectVideo && !debugCode) {
+      if (!explain) body.open_in_ide = true;
       if (pythonTest) body.python_test = pythonTest;
     }
     const fingerprint = JSON.stringify(body);
@@ -175,12 +177,12 @@ export function createChatWorkflow({ fetcher = globalThis.fetch, storage = brows
     }
   }
   async function refreshLegacy() {
-    if (!space || disposed) return;
+    if (!space || explain || disposed) return;
     try { const legacy = await read(fetcher, '/api/chat/conversations?kind=all&space=legacy'); publish({ legacy }); }
     catch { publish({ error: '旧话题列表暂时无法读取，已有话题仍可使用。' }); }
   }
   async function classifyLegacy(id) {
-    if (!space || disposed || state.sending || state.loading || !ID.test(id)) return false;
+    if (!space || explain || disposed || state.sending || state.loading || !ID.test(id)) return false;
     publish({ loading: true, error: '' });
     try {
       await read(fetcher, `/api/chat/conversations/${id}/classify`, { method: 'POST',

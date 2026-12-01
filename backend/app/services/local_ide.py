@@ -52,6 +52,7 @@ def needs_task_clarification(reply: str) -> bool:
 
 
 CODE_DELIVERY_TASK = (Path(__file__).resolve().parents[1] / "prompts" / "code_delivery.md").read_text(encoding="utf-8").strip()
+CODE_EXPLANATION_TASK = (Path(__file__).resolve().parents[1] / "prompts" / "code_explanation.md").read_text(encoding="utf-8").strip()
 
 
 def visual_studio_solution(source: Path, folder: Path) -> Path:
@@ -326,7 +327,7 @@ def open_generated_source(settings: Settings, turn: dict,
                           verify_c: Callable[[str, str], PythonCheck] | None = None, *,
                           origin: str | None = None, requires_file: bool = False,
                           output_name: str | None = None, row_check: FileRowCheck | None = None,
-                          require_row_acceptance: bool = False) -> dict | None:
+                          require_row_acceptance: bool = False, open_on_desktop: bool = True) -> dict | None:
     reply = turn["assistant_message"]["content"]
     try:
         check_code_output(reply, truncated=turn.get("truncated", False))
@@ -423,6 +424,8 @@ def open_generated_source(settings: Settings, turn: dict,
             result["desktop_result_opened"] = show_sandbox_result(target, check, run_id=run_id, origin=origin)
         return {**result, "status": status, "detail": detail}
 
+    if not open_on_desktop:
+        return {**result, "status": "saved", "detail": "已保存带注释的源码。"}
     if (not launcher or not launcher.is_absolute() or launcher.suffix.lower() != ".exe" or not launcher.is_file()
             or (ide == "Python IDLE" and not (find_spec("idlelib") and find_spec("tkinter")))):
         return finish("saved", f"已保存源码，未找到已配置的 {ide}。")

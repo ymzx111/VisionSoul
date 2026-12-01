@@ -379,3 +379,5 @@ textarea:disabled { opacity: .7; }
 .python-run form textarea { min-height: 68px; }
 .python-run button { margin-top: 8px; }
 .python-check pre { margin: 4px 0; padding: 6px; max-height: 140px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.explanation-code summary { cursor: pointer; }
+.explanation-code pre { max-height: 24rem; padding: 10px; background: #f3f6ee; border-radius: 6px; white-space: pre; }

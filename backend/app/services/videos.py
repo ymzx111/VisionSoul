@@ -35,7 +35,7 @@ from app.services.video_debug import CodeDebugReport, debug_reply
 from app.services.video_tasks import AUTO_VIDEO_TASK, task_prompt
 from app.services.sample_review import file_example_needed
 from app.services.local_ide import (
-    CODE_DELIVERY_TASK, INPUT_SAMPLE_RETRY, has_source_and_sample, incomplete_code_reply,
+    CODE_DELIVERY_TASK, CODE_EXPLANATION_TASK, INPUT_SAMPLE_RETRY, has_source_and_sample, incomplete_code_reply,
     missing_input_sample,
 )
 from app.services.video_reading import (
@@ -150,13 +150,15 @@ def video_directory(video_id: str, settings: Settings) -> Path:
 
 class VideoService:
     def __init__(self, settings: Settings, client: DeepSeekClient | None = None, *, system_prompt: str | None = None,
-                 isolated: bool = False, source_delivery: bool = False, auto_sample_retry: bool = False):
+                 isolated: bool = False, source_delivery: bool = False, auto_sample_retry: bool = False,
+                 explain_code: bool = False):
         self.settings = settings
         self.client = client or DeepSeekClient(settings)
         self.prompt = (load_persona(settings)[0] if system_prompt is None else system_prompt) + "\n\n" + VIDEO_TASK
         self.isolated = isolated
         self.source_delivery = source_delivery
         self.auto_sample_retry = auto_sample_retry
+        self.explain_code = explain_code
 
     def audio_record(self, video_id):
         try:
@@ -370,6 +372,8 @@ class VideoService:
             prompt += f"\n本轮优先分析 {interval[0] / 1000:g}–{interval[1] / 1000:g} 秒。引用重点画面时使用随图提供的编号和实际时间，无法辨认的字符请明确标注。"
         if delivery:
             prompt += "\n" + CODE_DELIVERY_TASK + "\n" + INLINE_DATA_TASK + "\n" + SCREEN_RULES_TASK
+            if self.explain_code:
+                prompt += "\n" + CODE_EXPLANATION_TASK
         visual_task = SHORT_VIDEO_TASK if short_video else VISUAL_REREAD_TASK if reread else VISUAL_REVIEW_TASK
         prompt += "\n" + visual_task
         if caption:

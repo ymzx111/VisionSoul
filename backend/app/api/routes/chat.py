@@ -27,7 +27,7 @@ from app.services.python_sandbox import (
 from app.services.sandbox_output import (
     c_text_output, declared_text_output, python_text_output, save_sandbox_output,
 )
-from app.services.source_files import CODE_REQUEST, DELIVERY_LANGUAGE_MESSAGE
+from app.services.source_files import CODE_REQUEST, DELIVERY_LANGUAGE_MESSAGE, FENCE_BLOCK, FILE_DECLARATION
 from app.services.sandbox_diagnostics import diagnose_run
 from app.services.file_row_check import requests_row_check
 from app.services.task_experience import ExperienceHit
@@ -116,8 +116,9 @@ def open_store(settings: Settings) -> ChatStore:
 @router.get("/status", summary="查看伙伴配置（不调用模型）")
 def chat_status(settings: Annotated[Settings, Depends(get_settings)], space: ChatSpace = "companion") -> dict:
     open_store(settings)
-    if space == "work":
-        return {"configured": has_api_key(settings), "persona_id": "work-v1", "name": "解析助手",
+    if space != "companion":
+        return {"configured": has_api_key(settings), "persona_id": f"{space}-v1",
+                "name": "讲解助手" if space == "explain" else "解析助手",
                 "style": "客观、清晰、直接", "space": space, "context_turns": settings.chat_context_turns}
     roles = RoleStore(settings.roles_path)
     card = roles.current()
@@ -129,9 +130,9 @@ def chat_status(settings: Annotated[Settings, Depends(get_settings)], space: Cha
 
 @router.get("/conversations", summary="查看本机最近话题（工作解析最多十五条）")
 def conversations(settings: Annotated[Settings, Depends(get_settings)], kind: Literal["image", "video", "all"] = "image",
-                  space: Literal["work", "companion", "legacy"] = "companion") -> list[dict]:
+                  space: Literal["work", "explain", "companion", "legacy"] = "companion") -> list[dict]:
     try:
-        return open_store(settings).recent(kind, space, limit=15 if space == "work" else 20)
+        return open_store(settings).recent(kind, space, limit=15 if space in {"work", "explain"} else 20)
     except (OSError, sqlite3.Error, json.JSONDecodeError) as exc:
         raise HTTPException(503, "暂时无法读取本机话题。") from exc
 
@@ -165,7 +166,7 @@ def conversation(
 
 class ClassifyConversation(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    space: ChatSpace
+    space: Literal["work", "companion"]
 
 
 @router.post("/conversations/{conversation_id}/classify", summary="明确归类旧话题（不调用模型，不移动已分类话题）")
@@ -256,7 +257,8 @@ def rerun_source(body: SandboxRerun, request: Request, settings: Annotated[Setti
 
 @router.post("/messages", response_model=ChatTurn, summary="发送消息给小灵（产生 API 用量）")
 def send_message(body: SendMessage, request: Request, service: Annotated[ChatService, Depends(get_chat_service)]) -> dict:
-    local_delivery = (body.open_in_ide and is_local_browser(request) and body.space == "work"
+    explain = body.space == "explain"
+    local_delivery = ((explain or (body.open_in_ide and body.space == "work")) and is_local_browser(request)
                       and not body.inspect_video and not body.debug_code)
     approved = body.python_test.approved_file if body.python_test else None
     try:
@@ -266,11 +268,14 @@ def send_message(body: SendMessage, request: Request, service: Annotated[ChatSer
     except DeepSeekError as exc:
         raise HTTPException(exc.status_code, str(exc)) from exc
 
-    if (local_delivery and turn["space"] == "work"
-            and (turn.get("_source_delivery") or turn["image_id"] or turn["video_id"] or CODE_REQUEST.search(body.message))
-            and not turn["replayed"] and not turn["truncated"]):
-        manual_test = body.python_test or PythonTest()
+    if local_delivery and turn["space"] == body.space and not turn["replayed"] and not turn["truncated"]:
         reply = turn["assistant_message"]["content"]
+        if explain:
+            if not (FILE_DECLARATION.search(reply) or FENCE_BLOCK.search(reply)):
+                return turn
+        elif not (turn.get("_source_delivery") or turn["image_id"] or turn["video_id"] or CODE_REQUEST.search(body.message)):
+            return turn
+        manual_test = body.python_test or PythonTest()
         repair_task = turn["user_message"]["content"]
         original_task = turn.get("_original_task") or ""
         if turn.get("_task_anchor"):
@@ -378,6 +383,9 @@ def send_message(body: SendMessage, request: Request, service: Annotated[ChatSer
             if check is None:
                 if mode in {"file", "both"}:
                     check = diagnose_run(check_python_before_data(code), code, "python")
+                elif explain:
+                    check = diagnose_run(run_python_sandbox(service.settings, runtime_code, formal_test),
+                                         code, "python", runtime_code)
                 else:
                     check = diagnose_run(debug_python(service.settings, service.client, repair_task,
                                                       code, formal_test), code, "python")
@@ -394,7 +402,7 @@ def send_message(body: SendMessage, request: Request, service: Annotated[ChatSer
             def run(test: PythonTest, *, compile_only: bool = False) -> PythonCheck:
                 nonlocal runtime_code, repaired_source, compile_repair_attempted, repair_usage, repair_detail
                 check = run_c_sandbox(service.settings, runtime_code, language, test, compile_only=compile_only)
-                if compile_repair_attempted or check.status != "failed" or check.phase != "compile":
+                if explain or compile_repair_attempted or check.status != "failed" or check.phase != "compile":
                     return check
                 compile_repair_attempted = True
                 candidate = add_missing_standard_headers(code, check)
@@ -423,7 +431,7 @@ def send_message(body: SendMessage, request: Request, service: Annotated[ChatSer
                     check = run(PythonTest(), compile_only=True)
                 else:
                     check = run(formal_test)
-                    if not compile_repair_attempted:
+                    if not explain and not compile_repair_attempted:
                         check = debug_c(service.settings, service.client, repair_task, code,
                                         language, formal_test, initial_check=check)
                 check = diagnose_run(check, repaired_source or code, language, runtime_code)
@@ -442,5 +450,5 @@ def send_message(body: SendMessage, request: Request, service: Annotated[ChatSer
             verify_python if service.settings.python_sandbox_enabled else None,
             verify_c if service.settings.c_sandbox_enabled else None,
             origin=f"{request.url.scheme}://{request.url.netloc}", requires_file=requires_file, output_name=output_name,
-            row_check=row_check, require_row_acceptance=require_row_acceptance)
+            row_check=row_check, require_row_acceptance=require_row_acceptance, open_on_desktop=not explain)
     return turn

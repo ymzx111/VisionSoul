@@ -112,6 +112,24 @@ class ChatSpaceTests(unittest.TestCase):
         self.assertTrue(replay["replayed"])
         self.assertEqual(len(self.calls), 1)
 
+    def test_explanation_prompt_and_topic_history_are_scoped_to_explanation(self):
+        work = self.send("work", message="编写一个求和程序")
+        self.assertNotIn("变量分工", self.serialized())
+        explain = self.send("explain", message="给定 n 个整数，求正数的个数。")
+        self.assertEqual(explain["persona_id"], "explain-v1")
+        self.assertIn("[题意核对]", self.serialized())
+        self.assertIn("关键代码模块与变量分工", self.serialized())
+        self.assertNotIn("编写一个求和程序", self.serialized())
+        with self.assertRaises(DeepSeekError) as error:
+            self.send("explain", conversation=work["conversation_id"])
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertEqual(len(self.calls), 2)
+        with self.api() as api:
+            self.assertEqual(api.get("/api/chat/status?space=explain").json()["name"], "讲解助手")
+            for space, turn in [("work", work), ("explain", explain)]:
+                rows = api.get(f"/api/chat/conversations?kind=all&space={space}").json()
+                self.assertEqual([row["id"] for row in rows], [turn["conversation_id"]])
+
     def test_work_is_not_memory_source_and_cannot_extract(self):
         work = self.send(message="工作视频里有人说喜欢蓝色")
         with self.assertRaisesRegex(RoleConflict, "只能整理角色对话"):

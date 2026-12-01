@@ -11,11 +11,27 @@ function Leaf() {
   return <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M20 4c0 12-3 16-9 16a7 7 0 0 1-7-7C4 7 8 4 20 4Z"/><path d="M4 20 15 9"/></svg>;
 }
 
+const workspaceModes = [['work', '做题工作台'], ['fill', '填空/错题解析'], ['explain', '讲解']];
+
+function ExplanationWorkspace({ active }) {
+  const workflow = useMemo(() => createMediaWorkflow({ space: 'explain' }), []);
+  const state = useSyncExternalStore(workflow.subscribe, workflow.getState);
+  const [draft, setDraft] = useState('');
+  useEffect(() => {
+    void workflow.initialize();
+    return () => workflow.dispose();
+  }, [workflow]);
+  return <div className="workspace-mode" hidden={!active}>
+    <MediaWorkspace workflow={workflow} state={state} draft={draft} setDraft={setDraft} active={active}/>
+  </div>;
+}
+
 function App() {
   const workflow = useMemo(() => createMediaWorkflow({ space: 'work' }), []);
   const state = useSyncExternalStore(workflow.subscribe, workflow.getState);
   const [draft, setDraft] = useState('');
-  const [fillMode, setFillMode] = useState(false);
+  const [mode, setMode] = useState('work');
+  const [visitedExplanation, setVisitedExplanation] = useState(false);
   useEffect(() => {
     if (location.hash === '#/roles') history.replaceState(history.state, '', location.pathname + location.search);
     void workflow.initialize();
@@ -41,18 +57,18 @@ function App() {
       <div className="workspace-title">
         <h1>本机编程工作台</h1>
         <nav className="workspace-modes" aria-label="工作台模式">
-          <button type="button" aria-pressed={!fillMode} className={'button ' + (!fillMode ? 'button-primary' : 'button-secondary')}
-            onClick={() => setFillMode(false)}>做题工作台</button>
-          <button type="button" aria-pressed={fillMode} className={'button ' + (fillMode ? 'button-primary' : 'button-secondary')}
-            onClick={() => setFillMode(true)}>填空/错题解析</button>
+          {workspaceModes.map(([value, label]) => <button key={value} type="button" aria-pressed={mode === value}
+            className={'button ' + (mode === value ? 'button-primary' : 'button-secondary')}
+            onClick={() => { setMode(value); if (value === 'explain') setVisitedExplanation(true); }}>{label}</button>)}
         </nav>
       </div>
-      <div className="workspace-mode" hidden={fillMode}>
-        <MediaWorkspace workflow={workflow} state={state} draft={draft} setDraft={setDraft}/>
+      <div className="workspace-mode" hidden={mode !== 'work'}>
+        <MediaWorkspace workflow={workflow} state={state} draft={draft} setDraft={setDraft} active={mode === 'work'}/>
       </div>
-      <div className="workspace-mode" hidden={!fillMode}>
+      <div className="workspace-mode" hidden={mode !== 'fill'}>
         <FillAnalysisPanel media={media} mediaBusy={workflow.busy()} />
       </div>
+      {visitedExplanation && <ExplanationWorkspace active={mode === 'explain'}/>}
     </main>
     <footer className="page-footer">
       <span>VisionSoul</span>
