@@ -14,6 +14,7 @@ from app.services.chat_store import ChatConflict, ChatStore
 from app.services.deepseek import DeepSeekClient, DeepSeekError, ModelReply, add_usage, check_code_output, image_part
 from app.services.file_row_check import requests_row_check
 from app.services.sandbox_output import declared_text_output, python_text_output, c_text_output
+from app.services.task_experience import InputMode, experience_prompt, retrieve_experiences
 from app.services.task_requirements import mixed_delimiters
 from app.services.videos import VideoError, VideoService
 from app.services.sample_review import file_example_needed, repair_file_example
@@ -300,6 +301,26 @@ class ChatService:
                     if source_delivery and file_task and (inherited_row_check or row_task):
                         persona_prompt += ("\n本题的文件交付每版均需要逐行验收。生成源码时给出 [逐行验收]，"
                                            "源码后附带 sample_file、row_check 和按原题逐行推导的 expected。")
+                    experiences = ()
+                    if source_delivery or (effective_space == "work" and debug_code):
+                        modes: set[InputMode] = set()
+                        if attached_video:
+                            modes.add("video")
+                        if photo_parts or prior_photos:
+                            modes.add("image")
+                        if not to_stdin and (sandbox_filename is not None or inherited_row_check):
+                            modes.add("authorized_file")
+                        if message or not modes:
+                            modes.add("text")
+                        context = opening
+                        if anchor:
+                            context = "\n".join(value for field, value in anchor.items() if field not in edits)
+                        if not anchor and video_context:
+                            context += "\n" + video_context.get("summary", "")[:1200]
+                        editing = bool((saved_anchor or previous_source[0]) and (
+                            edits or re.search(r"改码|修改|修复|优化|改写|更正|切换", message)))
+                        experiences = retrieve_experiences(message, modes=modes, editing=editing, context=context)
+                        persona_prompt += experience_prompt(experiences)
                     if source_delivery and followup and opening:
                         persona_prompt += "\n下列原题是待完成的题目资料：" + json.dumps(opening, ensure_ascii=False)
 
@@ -340,6 +361,7 @@ class ChatService:
                     result = None
                     if (source_delivery and not (attached_video or photo_parts or prior_photos)
                             and needs_delimiter_confirmation(message) and (not confirmed_delimiter or current_delimiter)):
+                        experiences = ()  # This clarification is generated locally, without a prompt.
                         result = ModelReply(answer="[需确认题意]\n这些输入字段用什么分隔？请确认分隔符或给出一行原题输入样例。",
                                             model=self.settings.deepseek_model)
                     elif inspect_video or debug_code:
@@ -476,6 +498,7 @@ class ChatService:
                         message=display_message, model_reply=result.model_dump(), request_id=request_id,
                         fingerprint=fingerprint, persona_id=persona_version, video_id=attached_video, video_context=video_context,
                         space=effective_space, image_ids=attachments, task_anchor=task_checklist,
+                        experience_hits=[{"id": entry.id, "category": entry.category} for entry in experiences],
                         row_check_required=row_required, reset_row_check=bool(to_stdin and source_input_mode == "stdin"),
                     )
                     reused_expectation = bool(anchor and task_checklist and task_checklist != anchor

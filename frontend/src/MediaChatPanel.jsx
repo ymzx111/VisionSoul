@@ -242,6 +242,11 @@ export default function MediaChatPanel({ workflow, state, draft, setDraft }) {
               </a>)}
           </div>}
           {content && <p data-testid={item.role === 'assistant' ? 'media-analysis-message' : undefined}>{content}</p>}
+          {!companion && item.role === 'assistant' && Array.isArray(item.experience_hits) && item.experience_hits.length > 0 &&
+            <details className="chat-history-note">
+              <summary>历史经验复用 · {item.experience_hits.length} 条</summary>
+              <ul>{item.experience_hits.map(({ id, category }) => <li key={id}>{category} · {id}</li>)}</ul>
+            </details>}
           {check && runId && item.id === chat.messages.at(-1)?.id &&
             <SandboxRun key={runId} initial={{ ...check, desktop_result_opened: chat.localSource.desktop_result_opened }} runId={runId} disabled={busy}/>}
           {check && !runId && item.id === chat.messages.at(-1)?.id && <details className="python-check">

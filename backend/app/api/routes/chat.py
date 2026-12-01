@@ -30,6 +30,7 @@ from app.services.sandbox_output import (
 from app.services.source_files import CODE_REQUEST, DELIVERY_LANGUAGE_MESSAGE
 from app.services.sandbox_diagnostics import diagnose_run
 from app.services.file_row_check import requests_row_check
+from app.services.task_experience import ExperienceHit
 
 router = APIRouter(prefix="/api/chat", tags=["伙伴对话"])
 Identifier = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
@@ -67,6 +68,7 @@ class ChatMessage(BaseModel):
     image_ids: list[str] = Field(default_factory=list)
     video_id: str | None = None
     created_at: str
+    experience_hits: list[ExperienceHit] = Field(default_factory=list, title="历史经验命中")
 
 
 class LocalSourceResult(BaseModel):

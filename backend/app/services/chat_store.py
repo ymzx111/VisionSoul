@@ -18,6 +18,8 @@ def media_row(row) -> dict:
     result = dict(row)
     result["image_ids"] = json.loads(result["image_ids"]) if result.get("image_ids") else (
         [result["image_id"]] if result.get("image_id") else [])
+    if "experience_hits" in result:
+        result["experience_hits"] = json.loads(result["experience_hits"]) if result["experience_hits"] else []
     return result
 
 
@@ -64,7 +66,7 @@ class ChatStore:
             # 兼容已有 SQLite；不重建或清空原表。写锁保护并发首次迁移。
             conn.execute("BEGIN IMMEDIATE")
             for table, columns in {"conversations": ["video_id", "video_context", "image_ids", "task_anchor"],
-                                   "messages": ["video_id", "image_ids"]}.items():
+                                   "messages": ["video_id", "image_ids", "experience_hits"]}.items():
                 present = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
                 for column in columns:
                     if column not in present:
@@ -144,7 +146,8 @@ class ChatStore:
                     message: str, model_reply: dict, request_id: str, fingerprint: str,
                     persona_id: str, video_id: str | None = None, video_context: dict | None = None, space: str = "companion",
                     image_ids: list[str] | None = None, task_anchor: dict[str, str] | None = None,
-                    row_check_required: bool = False, reset_row_check: bool = False) -> dict:
+                    row_check_required: bool = False, reset_row_check: bool = False,
+                    experience_hits: list[dict[str, str]] | None = None) -> dict:
         timestamp = now_iso()
         encoded_context = json.dumps(video_context, ensure_ascii=False) if video_context else None
         new_attachment = image_id if image_id and not (conversation or {}).get("image_id") else None
@@ -152,6 +155,7 @@ class ChatStore:
         primary_images = turn_images if new_attachment else (conversation or {}).get("image_ids") or []
         encoded_images = json.dumps(primary_images) if primary_images else None
         encoded_anchor = json.dumps(task_anchor, ensure_ascii=False) if task_anchor else None
+        encoded_hits = json.dumps(experience_hits, ensure_ascii=False) if experience_hits else None
         with self.connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
             if conversation is None:
@@ -178,11 +182,11 @@ class ChatStore:
             user = {"id": cursor.lastrowid, "role": "user", "content": message,
                     "image_id": new_attachment, "image_ids": turn_images, "video_id": new_video, "created_at": timestamp}
             cursor = conn.execute(
-                "INSERT INTO messages(conversation_id,role,content,image_id,created_at) VALUES(?,?,?,?,?)",
-                (conversation_id, "assistant", model_reply["answer"], None, timestamp),
+                "INSERT INTO messages(conversation_id,role,content,image_id,created_at,experience_hits) VALUES(?,?,?,?,?,?)",
+                (conversation_id, "assistant", model_reply["answer"], None, timestamp, encoded_hits),
             )
             assistant = {"id": cursor.lastrowid, "role": "assistant", "content": model_reply["answer"],
-                         "image_id": None, "created_at": timestamp}
+                         "image_id": None, "created_at": timestamp, "experience_hits": experience_hits or []}
             response = {"space": space, "conversation_id": conversation_id, "image_id": image_id, "image_ids": primary_images,
                         "video_id": video_id, "video_context": video_context,
                         "user_message": user, "assistant_message": assistant,
