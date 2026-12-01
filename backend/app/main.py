@@ -10,7 +10,7 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.api.routes import billing, chat, docs, health, images, roles, videos, vision, workspace
+from app.api.routes import billing, chat, docs, fill_analysis, health, images, roles, videos, vision, workspace
 from app.core.config import get_settings
 from app.core.upload_limits import ImageUploadBodyLimit
 
@@ -31,6 +31,7 @@ app.include_router(billing.router)
 app.include_router(images.router)
 app.include_router(vision.router)
 app.include_router(chat.router)
+app.include_router(fill_analysis.router)
 app.include_router(videos.router)
 app.include_router(roles.router)
 app.include_router(docs.router)

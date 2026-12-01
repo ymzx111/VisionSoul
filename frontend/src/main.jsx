@@ -2,8 +2,10 @@ import { createRoot } from 'react-dom/client';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { createMediaWorkflow } from './media-workflow.mjs';
 import MediaWorkspace from './MediaWorkspace.jsx';
+import FillAnalysisPanel from './FillAnalysisPanel.jsx';
 import BillingBadge from './BillingBadge.jsx';
 import './style.css';
+import './fill-analysis.css';
 
 function Leaf() {
   return <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M20 4c0 12-3 16-9 16a7 7 0 0 1-7-7C4 7 8 4 20 4Z"/><path d="M4 20 15 9"/></svg>;
@@ -13,12 +15,19 @@ function App() {
   const workflow = useMemo(() => createMediaWorkflow({ space: 'work' }), []);
   const state = useSyncExternalStore(workflow.subscribe, workflow.getState);
   const [draft, setDraft] = useState('');
+  const [fillMode, setFillMode] = useState(false);
   useEffect(() => {
     if (location.hash === '#/roles') history.replaceState(history.state, '', location.pathname + location.search);
     void workflow.initialize();
     return () => workflow.dispose();
   }, [workflow]);
   const configured = state.image.configured;
+  const videoId = state.kind === 'video' ? state.video.video?.video_id : null;
+  const mainImages = state.kind === 'image' ? (state.image.uploads.length
+    ? state.image.uploads.map(item => item.image_id) : state.restoredImageIds) : [];
+  const media = videoId ? { video_id: videoId } : {
+    image_ids: [...new Set([...mainImages, ...state.draftImages.map(item => item.image_id)])].slice(0, 5),
+  };
   return <div className="app-shell">
     <header className="topbar">
       <a href="/app/" className="brand" aria-label="VisionSoul 工作台"><span className="brand-mark"><Leaf/></span><span>VisionSoul</span></a>
@@ -29,8 +38,21 @@ function App() {
       </div>
     </header>
     <main className="workspace">
-      <div className="workspace-title"><h1>本机编程工作台</h1></div>
-      <MediaWorkspace workflow={workflow} state={state} draft={draft} setDraft={setDraft}/>
+      <div className="workspace-title">
+        <h1>本机编程工作台</h1>
+        <nav className="workspace-modes" aria-label="工作台模式">
+          <button type="button" aria-pressed={!fillMode} className={'button ' + (!fillMode ? 'button-primary' : 'button-secondary')}
+            onClick={() => setFillMode(false)}>做题工作台</button>
+          <button type="button" aria-pressed={fillMode} className={'button ' + (fillMode ? 'button-primary' : 'button-secondary')}
+            onClick={() => setFillMode(true)}>填空/错题解析</button>
+        </nav>
+      </div>
+      <div className="workspace-mode" hidden={fillMode}>
+        <MediaWorkspace workflow={workflow} state={state} draft={draft} setDraft={setDraft}/>
+      </div>
+      <div className="workspace-mode" hidden={!fillMode}>
+        <FillAnalysisPanel media={media} mediaBusy={workflow.busy()} />
+      </div>
     </main>
     <footer className="page-footer">
       <span>VisionSoul</span>

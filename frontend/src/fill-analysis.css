@@ -1,0 +1,40 @@
+.workspace-title { gap: 12px; flex-wrap: wrap; }
+.workspace-modes, .fill-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.workspace-modes .button { padding: 7px 12px; }
+.workspace-mode { display: contents; }
+.workspace-mode[hidden] { display: none; }
+.fill-grid { display: grid; flex: 1; min-height: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; }
+.fill-panel { display: block; min-width: 0; overflow: auto; padding: 20px; }
+.fill-panel h2 { margin-bottom: 16px; font-size: 17px; }
+.fill-panel fieldset { padding: 0; margin: 0; border: 0; min-inline-size: 0; }
+.fill-panel label { color: #405d50; font-size: 13px; }
+.fill-panel select, .fill-panel input:not([type="checkbox"]) {
+  padding: 7px 9px; border: 1px solid #dce4d7; background: #fcfdfb; border-radius: 6px;
+}
+.fill-panel input:not([type="checkbox"]) { width: 100%; }
+.fill-note { margin: 8px 0; font-size: 12px; color: #596d60; }
+.fill-field { display: grid; gap: 4px; margin-bottom: 10px; min-width: 0; }
+.fill-field textarea, .fill-panel pre { font-family: Consolas, "Courier New", monospace; }
+.fill-field textarea { height: 56px; min-height: 42px; max-height: 280px; }
+.fill-field .fill-template { height: 170px; min-height: 110px; max-height: 480px; }
+.fill-answers, .fill-cases { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; }
+.fill-case, .fill-result-card { border: 1px solid #e0e6dc; border-radius: 8px; padding: 12px; margin-bottom: 12px; }
+.fill-toggle { display: block; margin-bottom: 8px; }
+.fill-result-card h3 { margin: 0; font-size: 15px; }
+.fill-verdict { border-radius: 5px; padding: 3px 6px; color: #71521f; background: #fbf1db; font-size: 12px; }
+.fill-verdict.matches { color: #315b42; background: #e8f3eb; }
+.fill-verdict.suspect { color: #9a4031; background: #f8ebe7; }
+.fill-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; margin: 5px 0; }
+.fill-evidence { margin: 8px 0; font-size: 12px; color: #476355; }
+.fill-evidence summary { cursor: pointer; }
+.fill-trial { padding-top: 6px; }
+.fill-result-card dl { margin: 10px 0 0; font-size: 13px; }
+.fill-result-card dt { font-weight: 600; }
+.fill-result-card dd { margin: 0 0 7px; }
+@media (max-width: 800px) {
+  .fill-grid { display: block; overflow: auto; }
+  .fill-panel { margin-bottom: 12px; }
+}
+@media (max-width: 490px) {
+  .fill-answers, .fill-cases { grid-template-columns: minmax(0, 1fr); }
+}

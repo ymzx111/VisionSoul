@@ -32,6 +32,15 @@ class ExperienceTests(unittest.TestCase):
         self.assertLessEqual(len(retrieve_experiences(
             "跨行累计 四舍五入 授权文件 无输出", limit=99)), 3)
 
+    def test_decimal_synonyms_and_stdin_header_do_not_recall_file_rules(self):
+        initial = retrieve_experiences("恰好半个分也进一分")
+        self.assertEqual([hit.id for hit in initial], ["EXP-ROUNDING"])
+        revised = retrieve_experiences("把阈值改成未进位金额 0.015 元", editing=True,
+                                       context="标准输入，每行两列，无表头")
+        self.assertEqual({hit.id for hit in revised}, {"EXP-ANCHOR", "EXP-ROUNDING"})
+        self.assertEqual(retrieve_experiences("报错无输出")[0].id, "EXP-RUN-DIAGNOSIS")
+        self.assertIn("不声称已有输出", experience_prompt(retrieve_experiences("报错无输出")))
+
     def test_curated_history_entry_can_be_added_to_catalog(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "experience.json"
