@@ -29,12 +29,22 @@ function withoutDeliveredSource(content, delivered) {
 
 function splitExplanation(content) {
   const text = content.replace(/\r\n/g, '\n');
+  const proseOnly = /^\s*\[讲解(?:追问|不适用)\][ \t]*\n/.exec(text);
+  if (proseOnly) return { text: text.slice(proseOnly[0].length).trim(), code: '' };
   const source = /^[ \t]*(`{3,})[ \t]*(?:c|py(?:thon)?)[ \t]*\n([\s\S]*?)^[ \t]*\1`*[ \t]*(?:\n|$)/im.exec(text);
   if (!source) return { text: content, code: '' };
   const prose = (text.slice(0, source.index) + text.slice(source.index + source[0].length))
     .replace(/^[ \t]*(`{3,})[ \t]*visionsoul-cases[ \t]*\n[\s\S]*?^[ \t]*\1`*[ \t]*(?:\n|$)/gim, '')
     .replace(/^[ \t]*\[(?:题意核对|语言\s*[:：]|文件名\s*[:：]|需要数据文件|逐行验收|输出文件\s*[:：])[^\n]*\n?/gm, '');
   return { text: prose.trim(), code: source[2].trimEnd() };
+}
+
+function runOutputSummary(check) {
+  const firstCase = check.case_results?.find(item => item.phase !== 'compile');
+  const output = firstCase?.stdout || check.stdout;
+  if (!output?.trim()) return '';
+  const compact = output.trim().replace(/\s+/g, ' ');
+  return compact.length > 100 ? `${compact.slice(0, 100)}…` : compact;
 }
 
 function SandboxRun({ initial, runId, disabled, explain = false }) {
@@ -46,7 +56,7 @@ function SandboxRun({ initial, runId, disabled, explain = false }) {
   const [fileSelected, setFileSelected] = useState(false);
   const filePicker = useRef(null);
   const result = latest || initial;
-  if (result.desktop_result_opened) {
+  if (result.desktop_result_opened && !explain) {
     return <div className="python-check python-run"><p role="status">试跑结果已经发送到桌面</p></div>;
   }
   const waitingForFile = ['awaiting_file', 'file_unused'].includes(result.status);
@@ -54,6 +64,7 @@ function SandboxRun({ initial, runId, disabled, explain = false }) {
   const needsFile = mode ? ['file', 'both'].includes(mode)
     : waitingForFile || initial.status === 'awaiting_file' || Boolean(result.data_file);
   const showFailure = !result.expectation_pending && ['failed', 'mismatch', 'limit'].includes(result.status);
+  const outputSummary = explain && runOutputSummary(result);
   const labels = {
     awaiting_input: '等待输入', failed: '运行错误', limit: '运行错误',
     mismatch: '运行完成（与预期不符）', passed: '运行完成（通过）', ran: '运行完成（未核对预期）',
@@ -105,8 +116,9 @@ function SandboxRun({ initial, runId, disabled, explain = false }) {
 
   return <div className="python-check python-run">
     <p role="status">{running ? '正在本机沙箱试跑…' : [result.expectation_pending ? '自测预期待核对' : labels[result.status], result.detail].filter(Boolean).join(' · ')}</p>
+    {outputSummary && <p>实跑输出 <code>{outputSummary}</code></p>}
     {result.output_path && <p>结果文件已保存 <code>{result.output_path}</code></p>}
-    {!waitingForFile && <details open={showFailure || result.expectation_pending || undefined}>
+    {(!waitingForFile || (explain && result.case_source === 'model')) && <details open={showFailure || result.expectation_pending || undefined}>
       <summary>{showFailure ? '查看失败详情' : '查看运行输出'}</summary>
       {result.error_line && <div className="notice notice-error">
         <strong>源码第 {result.error_line} 行</strong><pre>{result.source_line}</pre>
@@ -165,8 +177,6 @@ export default function MediaChatPanel({ workflow, state, draft, setDraft, activ
   const busy = readingFile || workflow.busy();
   const workMedia = !companion && (explain || state.kind || state.draftImages.length
     || chat.messages.some(item => item.image_ids?.length || item.image_id));
-  const check = chat.localSource?.python_check;
-  const runId = chat.localSource?.sandbox_run_id || chat.localSource?.python_run_id;
   const shortVideo = state.video.video?.duration_seconds <= SHORT_VIDEO_SECONDS;
   const ready = !state.kind || (state.kind === 'image' ? state.image.upload?.image_id || state.restoredImageId : state.video.video?.video_id);
   const canSend = chat.persona.configured && !busy && !state.error && ready
@@ -243,7 +253,10 @@ export default function MediaChatPanel({ workflow, state, draft, setDraft, activ
         {chat.hasOlder && <p className="chat-history-note">显示最近200条，完整记录保存在本机。</p>}
         {messages.map(item => {
           const current = item.id === chat.messages.at(-1)?.id;
-          const source = current ? chat.localSource : null;
+          const source = (current ? chat.localSource : null) || (explain ? item.local_source : null);
+          const check = source?.python_check;
+          const runId = source?.sandbox_run_id || source?.python_run_id;
+          const savedOutput = explain && check && !runId && runOutputSummary(check);
           const delivered = current && Boolean(source?.path);
           const clarification = item.role === 'assistant'
             && /^[ \t]*\[需确认题意\][ \t]*\r?$/m.test(item.content);
@@ -272,10 +285,13 @@ export default function MediaChatPanel({ workflow, state, draft, setDraft, activ
               <summary>历史经验复用 · {item.experience_hits.length} 条</summary>
               <ul>{item.experience_hits.map(({ id, category }) => <li key={id}>{category} · {id}</li>)}</ul>
             </details>}
-          {check && runId && item.id === chat.messages.at(-1)?.id &&
-            <SandboxRun key={runId} initial={{ ...check, desktop_result_opened: chat.localSource.desktop_result_opened }}
+          {check && runId &&
+            <SandboxRun key={runId} initial={{ ...check, desktop_result_opened: source.desktop_result_opened }}
               runId={runId} disabled={busy} explain={explain}/>}
-          {check && !runId && item.id === chat.messages.at(-1)?.id && <details className="python-check">
+          {explain && source?.status === 'error' && !check && (!current || !chat.localSource) &&
+            <p className="notice notice-error">{source.detail}</p>}
+          {savedOutput && <p>实跑输出 <code>{savedOutput}</code></p>}
+          {check && !runId && <details className="python-check">
             <summary>沙箱验收 · {check.detail}</summary>
             {check.exit_code != null && <p>退出码 {check.exit_code} · 试跑 {check.attempts} 次</p>}
             {!!check.case_results?.length && <ul className="python-case-results">
@@ -284,14 +300,14 @@ export default function MediaChatPanel({ workflow, state, draft, setDraft, activ
                 {' '}输入「{row.stdin.trim() || '空'}」预期「{row.expected}」实际「{row.stdout.trim()}」
               </li>)}
             </ul>}
-            {check.stdout && <><strong>运行输出</strong><pre>{check.stdout}</pre></>}
+            {check.stdout && (!explain || !check.case_results?.length) && <><strong>运行输出</strong><pre>{check.stdout}</pre></>}
             {check.stderr && <><strong>错误输出</strong><pre>{check.stderr}</pre></>}
             {check.repaired_code && <><strong>修复版源码</strong><pre>{check.repaired_code}</pre></>}
             {check.repair_usage && <p>修复模型用量 {check.repair_usage.total_tokens} token</p>}
           </details>}
         </article>;
         })}
-        {chat.sending && <div className="companion-thinking"><span className="thinking-dot"/><span className="thinking-dot"/><span className="thinking-dot"/>正在分析与回复…</div>}
+        {chat.sending && <div className="companion-thinking"><span className="thinking-dot"/><span className="thinking-dot"/><span className="thinking-dot"/>{explain ? '正在处理题目，生成的源码会自动试跑…' : '正在分析与回复…'}</div>}
       </> : <div className="chat-welcome"><span className="welcome-mark">▷</span><h3>{explain ? '从一道完整编程题开始' : companion ? `和${chat.persona.name}聊聊吧。` : `最多 ${MAX_CHAT_IMAGES} 张图片，或一段视频。`}</h3>
         {explain ? <p>输入题目或上传题面，获取带中文注释的 C 或 Python 代码与分步讲解。</p>
           : <><p>上传后点击“开始分析”，也可以配上你想问的问题。</p><span>换素材会开启新话题，旧记录仍可恢复。</span></>}

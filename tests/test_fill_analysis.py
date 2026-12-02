@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 from app.core.config import Settings, get_settings
 from app.main import app
+from app.services.code_reruns import source_snapshot
 from app.services.deepseek import ModelReply
 from app.services.fill_analysis import filled_source, site_blanks, template_blanks
 
@@ -56,6 +57,8 @@ class FillAnalysisTests(unittest.TestCase):
         overrides = patch.dict(app.dependency_overrides, {get_settings: lambda: self.settings})
         overrides.start()
         self.addCleanup(overrides.stop)
+        self.enterContext(patch("app.services.local_ide.open_source_editor"))
+        self.viewer = self.enterContext(patch("app.services.local_ide.show_sandbox_result", return_value=True))
 
     def http(self):
         async def local(scope, receive, send):
@@ -79,6 +82,19 @@ class FillAnalysisTests(unittest.TestCase):
                          [([], "failed"), ([2], "mismatch"), ([2, 3], "passed")])
         self.assertEqual(result["runs"][1]["cases"][0]["actual"], "4 3 2 1 5\n")
         model.assert_not_called()
+        self.viewer.assert_called_once()
+        (target, original), desktop = self.viewer.call_args
+        self.assertTrue(result["desktop"]["opened"])
+        self.assertEqual(str(target), result["desktop"]["source_path"])
+        self.assertEqual((original.status, original.phase), ("failed", "compile"))
+        self.assertEqual(list(map(list, desktop["wrong_explanation"])), result["wrong_explanation"])
+        self.assertEqual(len(desktop["explanation"]), 4)
+        self.assertEqual(len(desktop["wrong_explanation"]), 4)
+        self.assertIn("预期 5 4 3 2 1｜实际 4 3 2 1 5", desktop["wrong_explanation"][0][1])
+        self.assertIn("EXP-POINTER-BOUND", desktop["wrong_explanation"][2][1])
+        saved = target.read_text(encoding="utf-8-sig")
+        self.assertIn("p + / i", saved)
+        self.assertEqual(source_snapshot(desktop["run_id"])[0], saved)
         print("five_blank_summary", json.dumps({
             "elapsed_ms": result["elapsed_ms"],
             "runs": [(run["status"], run["elapsed_ms"]) for run in result["runs"]],
@@ -97,6 +113,11 @@ class FillAnalysisTests(unittest.TestCase):
         self.assertEqual(result["status"], "mismatch")
         self.assertEqual([item["status"] for item in result["blanks"]], ["coupled", "coupled"])
         self.assertEqual(len(result["runs"]), 1)
+        locations = result["wrong_explanation"][0][1]
+        self.assertIn("待核对候选", locations)
+        self.assertIn("[1]（第 1 行）", locations)
+        self.assertIn("[2]（第 2 行）", locations)
+        self.assertIn("预期 4｜实际 2", locations)
 
     def test_multiline_answer_maps_later_column_and_duplicate_ids_are_rejected(self):
         template = "x=___1___; y=___2___"

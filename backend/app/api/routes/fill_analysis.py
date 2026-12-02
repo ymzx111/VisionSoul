@@ -1,5 +1,6 @@
 """Opt-in code blank analysis and media transcription on the local workbench."""
 import base64
+import logging
 from pathlib import Path
 from threading import Lock
 from typing import Annotated
@@ -11,6 +12,7 @@ from app.api.routes.chat import is_local_browser
 from app.core.config import Settings, get_settings
 from app.services.deepseek import DeepSeekClient, DeepSeekError, image_part
 from app.services.fill_analysis import Language, MAX_BLANKS, analyze_fill
+from app.services.local_ide import open_fill_source
 from app.services.python_sandbox import CaseSpec, PythonTest
 from app.services.videos import VideoError, VideoService, video_directory
 
@@ -20,6 +22,7 @@ Fragment = Annotated[str, Field(max_length=2048)]
 ImageID = Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]
 PROMPT = (Path(__file__).resolve().parents[2] / "prompts" / "fill_template.md").read_text(encoding="utf-8")
 ANALYSIS_LOCK = Lock()
+logger = logging.getLogger(__name__)
 
 
 class AnalysisRequest(BaseModel):
@@ -113,8 +116,16 @@ def analyze(body: AnalysisRequest, request: Request, settings: SettingsDep) -> d
     if not ANALYSIS_LOCK.acquire(blocking=False):
         raise HTTPException(409, "已有填空作答在验证，请等待完成。")
     try:
-        return analyze_fill(settings, body.language, body.template, body.answers, body.references,
-                            PythonTest(cases=body.cases), body.task_note)
+        analysis = analyze_fill(settings, body.language, body.template, body.answers, body.references,
+                                PythonTest(cases=body.cases), body.task_note)
+        try:
+            desktop = open_fill_source(settings, body.language, analysis.source, analysis.original,
+                                       origin=f"{request.url.scheme}://{request.url.netloc}",
+                                       explanation=analysis.explanation, review=analysis.review)
+        except (OSError, ValueError):
+            logger.warning("填空解析的桌面交付失败", exc_info=True)
+            desktop = {"opened": False}
+        return {**analysis.report, "desktop": desktop, "wrong_explanation": analysis.review}
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     except OSError as exc:

@@ -7,6 +7,7 @@ from typing import Literal
 
 from app.core.config import Settings
 from app.services.c_sandbox import run_c_sandbox
+from app.services.fill_review import whole_explanation, wrong_explanation
 from app.services.python_sandbox import PythonCheck, PythonTest, run_python_sandbox
 from app.services.task_experience import retrieve_experiences
 
@@ -30,6 +31,15 @@ class Blank:
     line: int
     column: int
     context: str
+
+
+@dataclass(frozen=True)
+class FillAnalysis:
+    source: str
+    original: PythonCheck
+    report: dict
+    explanation: list[str]
+    review: list[tuple[str, str]]
 
 
 def locate(source: str, offset: int) -> tuple[int, int]:
@@ -140,7 +150,7 @@ def run_summary(label: str, changes: list[int], result: PythonCheck, elapsed_ms:
 
 
 def analyze_fill(settings: Settings, language: Language, template: str, answers: dict[int, str],
-                 references: dict[int, str], test: PythonTest, task: str = "") -> dict:
+                 references: dict[int, str], test: PythonTest, task: str = "") -> FillAnalysis:
     started = perf_counter()
     template = template.replace("\r\n", "\n").replace("\r", "\n")
     blanks = template_blanks(template)
@@ -250,5 +260,8 @@ def analyze_fill(settings: Settings, language: Language, template: str, answers:
             "analysis": (context + "。 " if context else "") + reason, "hint": hint,
             "experiences": [{"id": entry.id, "category": entry.category, "reminder": entry.reminder} for entry in hits],
         })
-    return {"status": original.status, "elapsed_ms": round((perf_counter() - started) * 1000),
-            "blanks": rows, "runs": runs}
+    report = {"status": original.status, "elapsed_ms": round((perf_counter() - started) * 1000),
+              "blanks": rows, "runs": runs}
+    sample = next((run for run in reversed(runs) if run["status"] == "passed"), runs[0])
+    return FillAnalysis(source, original, report, whole_explanation(task, source, sample),
+                        wrong_explanation(report, source, answers, references, line))

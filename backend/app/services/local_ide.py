@@ -1,5 +1,6 @@
 """将已保存的单份图片或视频解题回复交给本机 IDE。"""
 import ast
+from io import StringIO
 import json
 from collections.abc import Callable
 from importlib.util import find_spec
@@ -9,9 +10,10 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tokenize
 from tempfile import TemporaryFile
 from threading import Thread
-from uuid import NAMESPACE_URL, uuid5
+from uuid import NAMESPACE_URL, uuid4, uuid5
 from xml.sax.saxutils import escape
 
 from app.core.config import Settings
@@ -28,6 +30,7 @@ from app.services.source_files import (
 logger = logging.getLogger(__name__)
 REQUIRES_DATA_FILE = re.compile(r"^\s*\[需要数据文件\]\s*$", re.MULTILINE)
 CLARIFICATION_REQUIRED = re.compile(r"^[ \t]*\[需确认题意\][ \t]*$", re.MULTILINE)
+CHINESE_COMMENT = re.compile(r"[\u3400-\u9fff]")
 C_LEXICAL_NOISE = re.compile(
     r"/\*[\s\S]*?(?:\*/|\Z)|//(?:\\\r?\n|[^\r\n])*"
     r"""|"(?:\\[^\r\n]|[^"\\\r\n])*"|'(?:\\[^\r\n]|[^'\\\r\n])*'""",
@@ -53,6 +56,28 @@ def needs_task_clarification(reply: str) -> bool:
 
 CODE_DELIVERY_TASK = (Path(__file__).resolve().parents[1] / "prompts" / "code_delivery.md").read_text(encoding="utf-8").strip()
 CODE_EXPLANATION_TASK = (Path(__file__).resolve().parents[1] / "prompts" / "code_explanation.md").read_text(encoding="utf-8").strip()
+EXPLANATION_TITLES = ("题意与整体思路", "分代码块逐段精讲", "样例执行过程推演", "初学者易错点拆解")
+LEGACY_EXPLANATION_TITLES = ("整体解题思路", "关键代码模块与变量分工", "初学者易错点")
+EXPLANATION_SECTION = re.compile(
+    r"(?:^[ \t#*>+①②③④一二三四1234.、()（）-]*|[ \t]*[①②③④][ \t]*)"
+    rf"(?P<title>{'|'.join((*EXPLANATION_TITLES, *LEGACY_EXPLANATION_TITLES))})[ \t*:：]*",
+    re.MULTILINE,
+)
+
+
+def explanation_sections(reply: str) -> list[str]:
+    prose = FENCE_BLOCK.sub("", reply.replace("\r\n", "\n")).partition("\n\n时间依据（")[0]
+    sections = {}
+    headings = list(EXPLANATION_SECTION.finditer(prose))
+    for index, heading in enumerate(headings):
+        end = headings[index + 1].start() if index + 1 < len(headings) else len(prose)
+        body = prose[heading.end():end].strip(" \t\n*")
+        if body:
+            sections.setdefault(heading["title"], body)
+    if not sections:
+        return []
+    titles = EXPLANATION_TITLES if any(title in sections for title in EXPLANATION_TITLES) else LEGACY_EXPLANATION_TITLES
+    return [sections.get(title, "") for title in titles]
 
 
 def visual_studio_solution(source: Path, folder: Path) -> Path:
@@ -109,7 +134,8 @@ def launch_ide(args: list[str], folder: Path) -> None:
 
 
 def show_sandbox_result(source: Path, check: PythonCheck, *, run_id: str | None = None,
-                        origin: str | None = None) -> bool:
+                        origin: str | None = None, explanation: list[str] | None = None,
+                        wrong_explanation: list[tuple[str, str]] | None = None) -> bool:
     """Send rendered data over stdin to the trusted desktop viewer."""
     launcher = Path(sys.executable).with_name("pythonw.exe")
     if os.name != "nt" or not launcher.is_file() or not find_spec("tkinter"):
@@ -123,6 +149,10 @@ def show_sandbox_result(source: Path, check: PythonCheck, *, run_id: str | None 
     result.update(name=source.name, editor_path=str(source), language=label)
     if origin and run_id:
         result.update(origin=origin, run_id=run_id)
+    if explanation:
+        result["explanation"] = explanation
+    if wrong_explanation:
+        result["wrong_explanation"] = wrong_explanation
     script = Path(__file__).with_name("python_result_window.py")
     env = {key: value for key, value in os.environ.items() if key.upper() != "DEEPSEEK_API_KEY"}
     try:
@@ -137,6 +167,51 @@ def show_sandbox_result(source: Path, check: PythonCheck, *, run_id: str | None 
         logger.warning("桌面结果窗口启动失败", exc_info=True)
         return False
     return True
+
+
+def editor_for(settings: Settings, language: str) -> tuple[Path | None, str]:
+    if language == "c":
+        return settings.local_visual_studio, "Visual Studio"
+    return (settings.local_pycharm, "PyCharm") if settings.local_pycharm else (Path(sys.executable).with_name("pythonw.exe"), "Python IDLE")
+
+
+def open_source_editor(settings: Settings, target: Path, launcher: Path | None, ide: str, project_id: str) -> tuple[str, str]:
+    if (not launcher or not launcher.is_absolute() or launcher.suffix.lower() != ".exe" or not launcher.is_file()
+            or (ide == "Python IDLE" and not (find_spec("idlelib") and find_spec("tkinter")))):
+        return "saved", f"已保存源码，未找到已配置的 {ide}。"
+    try:
+        if ide == "Visual Studio":
+            projects = source_directory(settings.chat_database_path.parent.resolve(), "ide_projects")
+            folder = source_directory(projects, project_id)
+            entry = visual_studio_solution(target, folder)
+            file_argument = f'"{target}"' if any(char.isspace() for char in str(target)) else str(target)
+            args = [str(launcher), str(entry), "/Command", f"File.OpenFile {file_argument}"]
+        elif ide == "Python IDLE":
+            args = [str(launcher), "-m", "idlelib", "-e", str(target)]
+        else:
+            args = [str(launcher), str(target)]
+        launch_ide(args, target.parent)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        logger.warning("本机 IDE 启动失败", exc_info=True)
+        return "saved", f"已保存源码，{ide} 打开失败，可手动打开文件。"
+    return "opened", f"已发送到 {ide}。"
+
+
+def open_fill_source(settings: Settings, language: str, source: str, check: PythonCheck, *, origin: str,
+                     explanation: list[str], review: list[tuple[str, str]]) -> dict:
+    """Deliver the original answer and existing WASI evidence to the local reader."""
+    root = settings.local_source_workspace
+    workspace = source_directory(root.parent.resolve(), root.name)
+    launcher, ide = editor_for(settings, language)
+    extension = "c" if language == "c" else "py"
+    target = save_dated_source(workspace, f"fill-answer.{extension}", source,
+                               encoding="utf-8-sig" if language == "c" else "utf-8")
+    mode = sandbox_input_mode(source, language)
+    run_id = remember_source(source, target, language, mode in {"file", "both"})
+    open_source_editor(settings, target, launcher, ide, f"fill-{uuid4().hex}")
+    opened = show_sandbox_result(target, check.model_copy(update={"input_mode": mode}), run_id=run_id, origin=origin,
+                                 explanation=explanation, wrong_explanation=review)
+    return {"opened": opened, "source_path": str(target)}
 
 
 def model_case_block(reply: str) -> tuple[str, str | None]:
@@ -295,6 +370,48 @@ def missing_input_sample(reply: str, task: str = "", *, row_required: bool = Fal
     return reads_standard_input(code, Path(filename).suffix) and not any(case.stdin.strip() for case in test.cases)
 
 
+def explanation_reply_only(reply: str, *, allow_followup: bool = False) -> bool:
+    marker = reply.lstrip().split("\n", 1)[0].strip()
+    return needs_task_clarification(reply) or marker == "[讲解不适用]" or (allow_followup and marker == "[讲解追问]")
+
+
+def explanation_delivery_problem(reply: str, task: str = "", *, allow_followup: bool = False,
+                                 check_samples: bool = True, row_required: bool = False) -> str | None:
+    """Check the explanation contract independently of regular code delivery."""
+    if explanation_reply_only(reply, allow_followup=allow_followup):
+        return None
+    source_reply, _ = split_model_cases(reply)
+    try:
+        filename, code = parse_generated_code_or_infer(source_reply)
+    except ValueError:
+        return "缺少可提取的完整 C 或 Python 源码。"
+    if not parse_task_checklist(source_reply):
+        return "缺少有效的六项 [题意核对] 清单。"
+    if filename.endswith(".c"):
+        if not C_MAIN.search(C_LEXICAL_NOISE.sub(" ", code)):
+            return "C 源码缺少完整的 main 函数。"
+        annotated = any(match[0].startswith(("//", "/*")) and CHINESE_COMMENT.search(match[0])
+                        for match in C_LEXICAL_NOISE.finditer(code))
+    else:
+        try:
+            tokens = list(tokenize.generate_tokens(StringIO(code).readline))
+            annotated = any(token.type == tokenize.COMMENT and CHINESE_COMMENT.search(token.string) for token in tokens)
+        except (tokenize.TokenError, SyntaxError):
+            return "Python 源码的语法或缩进不完整。"
+    if not annotated:
+        return "源码缺少中文代码注释。"
+    if not explanation_sections(reply):
+        return "缺少可展示的代码讲解。"
+    if check_samples and missing_input_sample(reply, task, row_required=row_required):
+        return "缺少可运行的输入自测样例。"
+    return None
+
+
+def explanation_retry(problem: str) -> str:
+    return (f"上一版讲解交付未通过：{problem} 重新交付同题的完整源码、可用自测和四部分讲解。"
+            "用户选择了讲解模式并提交完整题目，本轮直接交付，不要询问是否需要代码。")
+
+
 INPUT_SAMPLE_RETRY = (
     "程序需要输入，但本轮交付缺少有效的非空自测输入。请重新交付同题完整源码，并在源码之后提供 "
     "visionsoul-cases。标准输入题在 JSON 数组中至少给一组能走到主要计算分支的非空 stdin，"
@@ -327,7 +444,7 @@ def open_generated_source(settings: Settings, turn: dict,
                           verify_c: Callable[[str, str], PythonCheck] | None = None, *,
                           origin: str | None = None, requires_file: bool = False,
                           output_name: str | None = None, row_check: FileRowCheck | None = None,
-                          require_row_acceptance: bool = False, open_on_desktop: bool = True) -> dict | None:
+                          require_row_acceptance: bool = False) -> dict | None:
     reply = turn["assistant_message"]["content"]
     try:
         check_code_output(reply, truncated=turn.get("truncated", False))
@@ -360,15 +477,13 @@ def open_generated_source(settings: Settings, turn: dict,
                     ast.parse(code)
                 except SyntaxError as exc:
                     raise ValueError("Python 代码语法不完整，未生成源文件。") from exc
-            launcher = settings.local_pycharm or Path(sys.executable).with_name("pythonw.exe")
-            ide = "PyCharm" if settings.local_pycharm else "Python IDLE"
         elif extension == ".c":
             if not C_MAIN.search(C_LEXICAL_NOISE.sub(" ", code)):
                 raise ValueError("C 代码缺少完整的 main 函数，未生成源文件。")
-            launcher, ide = settings.local_visual_studio, "Visual Studio"
         else:
             raise ValueError("自动打开支持 Python 和 C。")
         language = "python" if extension == ".py" else "c"
+        launcher, ide = editor_for(settings, language)
 
         def verify():
             if language == "python":
@@ -421,27 +536,14 @@ def open_generated_source(settings: Settings, turn: dict,
 
     def finish(status: str, detail: str) -> dict:
         if check is not None:
-            result["desktop_result_opened"] = show_sandbox_result(target, check, run_id=run_id, origin=origin)
+            window_context = {"run_id": run_id, "origin": origin}
+            if turn.get("space") == "explain":
+                window_context["explanation"] = explanation_sections(reply)
+            result["desktop_result_opened"] = show_sandbox_result(target, check, **window_context)
         return {**result, "status": status, "detail": detail}
 
-    if not open_on_desktop:
-        return {**result, "status": "saved", "detail": "已保存带注释的源码。"}
-    if (not launcher or not launcher.is_absolute() or launcher.suffix.lower() != ".exe" or not launcher.is_file()
-            or (ide == "Python IDLE" and not (find_spec("idlelib") and find_spec("tkinter")))):
-        return finish("saved", f"已保存源码，未找到已配置的 {ide}。")
-    try:
-        if ide == "Visual Studio":
-            projects = source_directory(settings.chat_database_path.parent.resolve(), "ide_projects")
-            folder = source_directory(projects, f'{turn["conversation_id"]}-{turn["assistant_message"]["id"]}')
-            entry = visual_studio_solution(target, folder)
-            file_argument = f'"{target}"' if any(char.isspace() for char in str(target)) else str(target)
-            args = [str(launcher), str(entry), "/Command", f"File.OpenFile {file_argument}"]
-        elif ide == "Python IDLE":
-            args = [str(launcher), "-m", "idlelib", "-e", str(target)]
-        else:
-            args = [str(launcher), str(target)]
-        launch_ide(args, target.parent)
-    except (OSError, ValueError, subprocess.SubprocessError):
-        logger.warning("本机 IDE 启动失败", exc_info=True)
-        return finish("saved", f"已保存源码，{ide} 打开失败，可手动打开文件。")
-    return finish("opened", f"已发送到 {ide}。")
+    if ide == "Visual Studio" and launcher:
+        project_id = f'{turn.get("conversation_id", "local")}-{turn["assistant_message"].get("id", uuid4().hex)}'
+    else:
+        project_id = ""
+    return finish(*open_source_editor(settings, target, launcher, ide, project_id))

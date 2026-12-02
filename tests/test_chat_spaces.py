@@ -23,10 +23,41 @@ from app.services.chat import ChatService
 from app.services.chat_store import ChatStore, ChatConflict
 from app.services.deepseek import DeepSeekClient, DeepSeekError, ModelReply
 from app.services.images import save_image
+from app.services.local_ide import explanation_sections
 from app.services.role_store import RoleConflict, RoleStore
 from app.services.roles import RoleService
 from app.services.videos import VideoService
 from test_video_chat import make_video, result_payload
+
+EXPLAIN_SOURCE = '''[题意核对]{"输入来源与字段":"标准输入，单个整数","字段分隔符":"换行","输入样例结构":"题干：一行一个整数","异常与边界规则":"无法读取时退出","计算与统计口径":"整数乘以2","输出格式要求":"输出一个整数并换行"}
+[文件名: double.c]
+```c
+#include <stdio.h>
+int main(void) {
+    int number; // 保存读入的整数
+    if (scanf("%d", &number) != 1) return 1; // 输入无效时结束
+    printf("%d\\n", number * 2); // 输出两倍结果
+    return 0;
+}
+```
+```visionsoul-cases
+[{"name":"普通输入","stdin":"4","expected":"8"}]
+```
+一、题意与整体思路
+读取一个整数并输出两倍。用一次乘法即可得到结果。
+二、分代码块逐段精讲
+块 1｜读取（`scanf("%d", &number)`）
+执行：将读到的整数写入 number，读取失败时退出。
+用意：`&number` 指明 scanf 要写入的位置。
+块 2｜计算与输出（`number * 2`）
+执行：先计算两倍，再输出整数和换行。
+用意：`%d` 对应整型结果。
+三、样例执行过程推演
+第 1 步：输入 4 后，number 变为 4。
+第 2 步：number * 2 得到 8，程序输出 8。
+四、初学者易错点拆解
+漏写 `&` 会让 scanf 拿不到正确的存储地址，程序可能崩溃。
+'''
 
 
 class ChatSpaceTests(unittest.TestCase):
@@ -36,12 +67,15 @@ class ChatSpaceTests(unittest.TestCase):
         root = Path(self.temp.name)
         self.settings = Settings(_env_file=None, deepseek_api_key="test-only-invalid",
             chat_database_path=root / "chat.sqlite3", role_database_path=root / "roles.sqlite3",
-            image_storage_dir=root / "images", video_storage_dir=root / "videos", audio_enabled=False)
+            image_storage_dir=root / "images", video_storage_dir=root / "videos", audio_enabled=False,
+            local_source_workspace=root / "workspace")
         self.calls = []
+        self.answers = []
         def handler(request):
             body = json.loads(request.content)
             self.calls.append(body)
-            answer = json.dumps(result_payload(), ensure_ascii=False) if body.get("response_format") else "测试回答"
+            answer = (self.answers.pop(0) if self.answers else
+                      json.dumps(result_payload(), ensure_ascii=False) if body.get("response_format") else "测试回答")
             return httpx.Response(200, json={"model": "deepseek-flash", "choices": [
                 {"message": {"content": answer}, "finish_reason": "stop"}]})
         self.client = DeepSeekClient(self.settings, httpx.MockTransport(handler))
@@ -114,11 +148,13 @@ class ChatSpaceTests(unittest.TestCase):
 
     def test_explanation_prompt_and_topic_history_are_scoped_to_explanation(self):
         work = self.send("work", message="编写一个求和程序")
-        self.assertNotIn("变量分工", self.serialized())
-        explain = self.send("explain", message="给定 n 个整数，求正数的个数。")
+        self.assertNotIn("分代码块逐段精讲", self.serialized())
+        self.answers.append(EXPLAIN_SOURCE)
+        explain = self.send("explain", message="给定一个整数，求它的两倍。")
         self.assertEqual(explain["persona_id"], "explain-v1")
         self.assertIn("[题意核对]", self.serialized())
-        self.assertIn("关键代码模块与变量分工", self.serialized())
+        self.assertIn("分代码块逐段精讲", self.serialized())
+        self.assertIn("样例执行过程推演", self.serialized())
         self.assertNotIn("编写一个求和程序", self.serialized())
         with self.assertRaises(DeepSeekError) as error:
             self.send("explain", conversation=work["conversation_id"])
@@ -129,6 +165,69 @@ class ChatSpaceTests(unittest.TestCase):
             for space, turn in [("work", work), ("explain", explain)]:
                 rows = api.get(f"/api/chat/conversations?kind=all&space={space}").json()
                 self.assertEqual([row["id"] for row in rows], [turn["conversation_id"]])
+
+    def test_explanation_regenerates_missing_source_runs_wasi_and_delivers_to_desktop(self):
+        if not self.settings.c_sandbox_compiler.is_file():
+            self.skipTest("Wasm 编译器未安装")
+        launcher = Path(self.temp.name) / "devenv.exe"
+        launcher.touch()
+        self.settings.local_visual_studio = launcher
+        self.answers.extend(["先把这个数乘以 2。", EXPLAIN_SOURCE])
+        request = {"request_id": "e" * 32, "message": "讲解一道 C 题，从标准输入读一个整数，输出它的两倍。", "space": "explain"}
+        with (self.api() as api, patch("app.api.routes.chat.is_local_browser", return_value=True),
+              patch("app.services.local_ide.launch_ide") as launch,
+              patch("app.services.local_ide.show_sandbox_result", return_value=True) as viewer):
+            response = api.post("/api/chat/messages", json=request)
+            self.assertEqual(response.status_code, 200, response.text)
+            turn = response.json()
+            source = turn["local_source"]
+            check = source["python_check"]
+            self.assertEqual(source["status"], "opened")
+            self.assertTrue(source["desktop_result_opened"])
+            self.assertEqual(check["status"], "passed")
+            self.assertEqual(check["case_results"][0]["stdout"].strip(), "8")
+            path = Path(source["path"])
+            self.assertIn("保存读入的整数", path.read_text(encoding="utf-8-sig"))
+            self.assertEqual(viewer.call_args.args[0], path)
+            self.assertEqual(viewer.call_args.args[1].case_results[0].stdout.strip(), "8")
+            self.assertEqual(viewer.call_args.kwargs["run_id"], source["sandbox_run_id"])
+            sections = viewer.call_args.kwargs["explanation"]
+            self.assertEqual(len(sections), 4)
+            self.assertEqual(sections[0], "读取一个整数并输出两倍。用一次乘法即可得到结果。")
+            self.assertIn("块 1｜读取", sections[1])
+            self.assertIn("块 2｜计算与输出", sections[1])
+            self.assertIn("第 2 步：number * 2 得到 8", sections[2])
+            self.assertIn("程序可能崩溃", sections[3])
+            self.assertNotIn("visionsoul-cases", "\n".join(sections))
+            self.assertIn("上一版讲解交付未通过", self.serialized())
+            self.assertEqual(len(self.calls), 2)
+
+            url = f'/api/chat/conversations/{turn["conversation_id"]}?space=explain'
+            saved = api.get(url).json()["messages"][-1]["local_source"]
+            self.assertEqual(saved["python_check"], check)
+            self.assertNotIn("sandbox_run_id", saved)
+            replay = api.post("/api/chat/messages", json=request).json()
+            self.assertTrue(replay["replayed"])
+            self.assertEqual(replay["local_source"]["python_check"], check)
+            self.assertEqual(len(self.calls), 2)
+            launch.assert_called_once()
+            viewer.assert_called_once()
+
+    def test_explanation_sections_keep_legacy_replies_readable(self):
+        reply = ("[文件名: old.c]\r\n```c\r\n// 三、初学者易错点\r\n```\r\n"
+                 "### **① 整体解题思路：** 读取后求和。\r\n"
+                 "② 关键代码模块与变量分工：sum 记录总和。\r\n"
+                 "③ 初学者易错点：先把 sum 置零。\r\n\r\n时间依据（用户校对白）：\r\n附加依据。")
+        self.assertEqual(explanation_sections(reply), ["读取后求和。", "sum 记录总和。", "先把 sum 置零。"])
+
+    def test_explanation_surfaces_two_prose_only_replies_as_delivery_error(self):
+        self.answers.extend(["先把数乘以 2。", "仍然只提供思路。"])
+        with self.api() as api, patch("app.api.routes.chat.is_local_browser", return_value=True):
+            response = api.post("/api/chat/messages", json={"request_id": "e" * 32, "message": "求一个整数的两倍。", "space": "explain"})
+            self.assertEqual(response.status_code, 502)
+            self.assertIn("缺少可提取的完整", response.json()["detail"])
+            self.assertEqual(api.get("/api/chat/conversations?kind=all&space=explain").json(), [])
+        self.assertEqual(len(self.calls), 2)
 
     def test_work_is_not_memory_source_and_cannot_extract(self):
         work = self.send(message="工作视频里有人说喜欢蓝色")

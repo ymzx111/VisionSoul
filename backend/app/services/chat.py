@@ -23,6 +23,7 @@ from app.services.audio_evidence import AudioTranscript, AudioLink, add_time_cit
 from app.services.video_reading import needs_text_refresh, parse_focus_range, points_to_visible_task
 from app.services.local_ide import (
     CODE_DELIVERY_TASK, CODE_EXPLANATION_TASK, INPUT_SAMPLE_RETRY, LEGACY_C_INPUT_RETRY, REQUIRES_DATA_FILE, has_legacy_c_input,
+    explanation_delivery_problem, explanation_reply_only, explanation_retry,
     missing_input_sample, model_case_block, reuses_model_expectations, needs_task_clarification, sandbox_input_mode, split_model_cases,
 )
 from app.services.source_files import CODE_REQUEST, parse_generated_code_or_infer, parse_task_checklist, validate_task_checklist
@@ -266,6 +267,9 @@ class ChatService:
                     if delivery_mode and conversation:
                         opening, replies = self.store.task_history(target)
                         previous_source = last_delivered_source(replies)
+                    allow_explanation_followup = bool(previous_source[0] and not attachments
+                        and (not image_id or image_id == conversation["image_id"])
+                        and (not video_id or video_id == conversation["video_id"]))
                     source_delivery = bool(delivery_mode and (explain_code or attached or attached_video or attachments or prior_photos
                                            or followup or saved_anchor or previous_source[0] or CODE_REQUEST.search(message)))
                     anchor = json.loads(saved_anchor) if saved_anchor else {}
@@ -362,7 +366,8 @@ class ChatService:
                                            "以本轮新图和最新更正为准。上一版源码用于定位问题，计算规则优先核对题面。")
                     videos = (self._provided_videos if space is None else None) or VideoService(self.settings, self.client,
                         system_prompt=persona_prompt if space is not None else video_prompt, isolated=space is not None,
-                        source_delivery=source_delivery, auto_sample_retry=auto_sample_retry, explain_code=explain_code)
+                        source_delivery=source_delivery, auto_sample_retry=auto_sample_retry, explain_code=explain_code,
+                        allow_explanation_followup=allow_explanation_followup)
                     result = None
                     if (source_delivery and not (attached_video or photo_parts or prior_photos)
                             and needs_delimiter_confirmation(message) and (not confirmed_delimiter or current_delimiter)):
@@ -428,7 +433,13 @@ class ChatService:
                         result = self.client.complete(messages, **options)
                         if source_delivery:
                             check_code_output(result.answer, truncated=result.truncated)
-                        if auto_sample_retry and source_delivery:
+                        if explain_code:
+                            problem = explanation_delivery_problem(
+                                result.answer, sample_task, allow_followup=allow_explanation_followup,
+                                check_samples=auto_sample_retry and not file_example_needed(result.answer),
+                                row_required=inherited_row_check)
+                            reminder = explanation_retry(problem) if problem else None
+                        elif auto_sample_retry and source_delivery:
                             legacy_input = not attached_video and has_legacy_c_input(result.answer)
                             reminder = LEGACY_C_INPUT_RETRY if legacy_input else (
                                 INPUT_SAMPLE_RETRY if missing_input_sample(result.answer, sample_task, row_required=inherited_row_check) else None)
@@ -449,7 +460,7 @@ class ChatService:
                             if candidate is not None:
                                 check_code_output(candidate.answer, truncated=candidate.truncated)
                                 usage = add_usage(result.usage, candidate.usage)
-                                if (parse_task_checklist(candidate.answer) and
+                                if explain_code or (parse_task_checklist(candidate.answer) and
                                         last_delivered_source([candidate.answer])[0]
                                         and (file_example_needed(candidate.answer) or
                                              not missing_input_sample(candidate.answer, sample_task, row_required=inherited_row_check))
@@ -464,7 +475,16 @@ class ChatService:
                     source_input_mode = None
                     if source_delivery:
                         check_code_output(result.answer, truncated=result.truncated)
-                        if not needs_task_clarification(result.answer):
+                        reply_only = (explanation_reply_only(result.answer, allow_followup=allow_explanation_followup)
+                                      if explain_code else needs_task_clarification(result.answer))
+                        if not reply_only:
+                            if explain_code:
+                                problem = explanation_delivery_problem(
+                                    result.answer, sample_task, allow_followup=allow_explanation_followup,
+                                    check_samples=auto_sample_retry and not file_example_needed(result.answer),
+                                    row_required=inherited_row_check)
+                                if problem:
+                                    raise DeepSeekError(f"讲解交付未完成。{problem}请重试。", 502)
                             source_reply, _ = split_model_cases(result.answer)
                             try:
                                 filename, code = parse_generated_code_or_infer(source_reply)
@@ -500,6 +520,8 @@ class ChatService:
                                     visual_task = (video_context or {}).get("summary", "")
                                     result = repair_file_example(
                                         self.client, result, "\n".join((task_text, visual_task)), task_checklist, row_required)
+                                    if explain_code and missing_input_sample(result.answer, sample_task, row_required=row_required):
+                                        raise DeepSeekError("讲解交付未完成。缺少可运行的文件自测样例，请重试。", 502)
                     turn = self.store.finish_turn(
                         conversation=conversation, conversation_id=target, image_id=attached,
                         message=display_message, model_reply=result.model_dump(), request_id=request_id,

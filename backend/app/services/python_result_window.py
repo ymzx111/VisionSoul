@@ -4,6 +4,7 @@ from ctypes import wintypes as w
 import json
 from pathlib import Path
 from queue import Empty, SimpleQueue
+import re
 import sys
 from threading import Thread
 import tkinter as tk
@@ -168,6 +169,45 @@ def show_result(text, result):
     text.configure(state="disabled")
 
 
+def add_report_tab(tabs, label, sections, empty):
+    page = ttk.Frame(tabs, padding=8)
+    tabs.add(page, text=label)
+    if not sections:
+        ttk.Label(page, text=empty, padding=(8, 6), wraplength=260).pack(anchor="w")
+        return page
+
+    def copy_explanation():
+        text.clipboard_clear()
+        text.clipboard_append(text.get("1.0", "end-1c"))
+
+    ttk.Button(page, text="复制讲解", command=copy_explanation).pack(anchor="e", pady=(0, 6))
+    family = font.nametofont("TkDefaultFont").actual("family")
+    text = output_panel(page, family)
+    text.configure(state="normal", font=(family, 11), foreground="#25332d", padx=16, pady=10, spacing2=4)
+    text.tag_configure("section", font=(family, 12, "bold"), foreground="#214e3a", spacing3=6)
+    text.tag_configure("block", font=(family, 11, "bold"), foreground="#334e40", spacing1=6)
+    for heading, body in sections:
+        if text.index("end-1c") != "1.0":
+            text.insert("end", "\n\n")
+        text.insert("end", heading + "\n", "section")
+        body = re.sub(r"`([^`\n]+)`|\*\*([^*\n]+)\*\*", lambda m: m[1] or m[2], body or "本轮讲解未包含这一部分。")
+        for line in body.splitlines(keepends=True):
+            tag = "block" if re.match(r"^\s*(?:块\s*\d+\s*[｜|]|第\s*[12一二]\s*步|\[\d+\]\s*$)", line) else ()
+            text.insert("end", line, tag)
+    text.configure(state="disabled")
+    return page
+
+
+def add_explanation_tab(tabs, sections):
+    if len(sections) == 3:
+        headings = ("一、整体思路", "二、逐段代码解析", "三、易错提醒")
+        bodies = [(heading, body) for heading, body in zip(headings, sections) if body]
+    else:
+        headings = ("一、题意与整体思路", "二、分代码块逐段精讲", "三、样例执行过程推演", "四、初学者易错点拆解")
+        bodies = list(zip(headings, sections))
+    return add_report_tab(tabs, "代码讲解", bodies, "本次运行没有代码讲解。")
+
+
 def add_manual_run(root, tabs, initial, mono):
     page = ttk.Frame(tabs, padding=8)
     tabs.add(page, text="手动试跑")
@@ -297,10 +337,11 @@ def add_manual_run(root, tabs, initial, mono):
     button = ttk.Button(controls, text="授权并试跑" if needs_file else "运行", command=run)
     button.pack(side="right")
     if initial["status"] in {"awaiting_input", "awaiting_file", "file_unused"}:
-        tabs.select(page)
         status.set(initial["detail"])
         show_result(output, {**initial, "case_results": []} if initial.get("case_source") == "model" else initial)
-        root.after_idle(file_button.focus_set if needs_file else entry.focus_set)
+        if initial.get("case_source") != "model" and not initial.get("wrong_explanation"):
+            tabs.select(page)
+            root.after_idle(file_button.focus_set if needs_file else entry.focus_set)
 
 
 def main():
@@ -317,13 +358,24 @@ def main():
     tabs = ttk.Notebook(root)
     tabs.pack(fill="both", expand=True, padx=6, pady=(0, 6))
     automatic = ttk.Frame(tabs)
-    tabs.add(automatic, text="AI 自测" if result.get("case_source") == "model" else "我的数据" if result.get("data_file") else "首次运行")
+    review = result.get("wrong_explanation") or []
+    automatic_label = "AI 自测" if review or result.get("case_source") == "model" else "我的数据" if result.get("data_file") else "首次运行"
+    tabs.add(automatic, text=automatic_label)
+    if review:
+        ttk.Label(automatic, text="原始作答 · 使用本轮提供的用例", padding=(8, 6)).pack(anchor="w")
     if result.get("data_file"):
         ttk.Label(automatic, text=f"实际读取：{result['data_file']}", padding=(8, 6)).pack(anchor="w")
     ttk.Label(automatic, text=status_text(result), padding=(8, 6), wraplength=475).pack(anchor="w")
     show_result(output_panel(automatic, mono), result)
     if result.get("origin") and result.get("run_id"):
         add_manual_run(root, tabs, result, mono)
+    sections = result.get("explanation") or []
+    explanation = add_explanation_tab(tabs, sections)
+    wrong = add_report_tab(tabs, "错题讲解", review, "提交填空或局部作答后，可在这里查看错题讲解。")
+    if review:
+        tabs.select(wrong)
+    elif sections and result["status"] in {"passed", "ran"} and not result.get("expectation_pending"):
+        tabs.select(explanation)
     arrange(root, result["editor_path"], language)
     root.mainloop()
 

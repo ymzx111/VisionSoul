@@ -27,7 +27,7 @@ from app.services.python_sandbox import (
 from app.services.sandbox_output import (
     c_text_output, declared_text_output, python_text_output, save_sandbox_output,
 )
-from app.services.source_files import CODE_REQUEST, DELIVERY_LANGUAGE_MESSAGE, FENCE_BLOCK, FILE_DECLARATION
+from app.services.source_files import CODE_REQUEST, DELIVERY_LANGUAGE_MESSAGE
 from app.services.sandbox_diagnostics import diagnose_run
 from app.services.file_row_check import requests_row_check
 from app.services.task_experience import ExperienceHit
@@ -59,6 +59,17 @@ class SendMessage(BaseModel):
         return self
 
 
+class LocalSourceResult(BaseModel):
+    status: Literal["opened", "saved", "error"]
+    detail: str
+    path: str | None = None
+    ide: str | None = None
+    python_check: PythonCheck | None = None
+    python_run_id: Identifier | None = None
+    sandbox_run_id: Identifier | None = None
+    desktop_result_opened: bool | None = None
+
+
 class ChatMessage(BaseModel):
     model_config = ConfigDict(title="对话消息")
     id: int
@@ -69,17 +80,7 @@ class ChatMessage(BaseModel):
     video_id: str | None = None
     created_at: str
     experience_hits: list[ExperienceHit] = Field(default_factory=list, title="历史经验命中")
-
-
-class LocalSourceResult(BaseModel):
-    status: Literal["opened", "saved", "error"]
-    detail: str
-    path: str | None = None
-    ide: str | None = None
-    python_check: PythonCheck | None = None
-    python_run_id: Identifier | None = None
-    sandbox_run_id: Identifier | None = None
-    desktop_result_opened: bool | None = None
+    local_source: LocalSourceResult | None = None
 
 
 class ChatTurn(BaseModel):
@@ -151,6 +152,11 @@ def conversation(
         if item["space"] != space:
             raise HTTPException(409, "话题不属于当前空间，未分类旧话题需先分类。")
         messages = store.messages(conversation_id, 201)
+        if space == "explain":
+            results = store.explanation_results(conversation_id)
+            for message in messages:
+                if message["id"] in results:
+                    message["local_source"] = results[message["id"]]
         video_context = item.pop("video_context", None)
         context = json.loads(video_context) if video_context else None
         if context and item.get("video_id"):
@@ -257,6 +263,35 @@ def rerun_source(body: SandboxRerun, request: Request, settings: Annotated[Setti
 
 @router.post("/messages", response_model=ChatTurn, summary="发送消息给小灵（产生 API 用量）")
 def send_message(body: SendMessage, request: Request, service: Annotated[ChatService, Depends(get_chat_service)]) -> dict:
+    if body.space != "explain":
+        return deliver_message(body, request, service)
+    try:
+        with LOCKS.hold(f"{service.store.path}:explanation-delivery:{body.request_id}"):
+            turn = deliver_message(body, request, service)
+            result = turn.get("local_source")
+            if result:
+                if not turn["replayed"]:
+                    stored = LocalSourceResult.model_validate(result).model_dump(mode="json", exclude={
+                        "sandbox_run_id", "python_run_id", "desktop_result_opened",
+                    })
+                    if body.python_test and body.python_test.has_local_data and stored["python_check"]:
+                        check = stored["python_check"]
+                        detail = "已使用本轮提供的数据尝试验证。历史记录保留验证状态。"
+                        stored["python_check"] = {"status": check["status"], "detail": detail,
+                                                  "exit_code": check["exit_code"], "attempts": check["attempts"],
+                                                  "expectation_pending": check["expectation_pending"]}
+                        if stored["status"] == "error":
+                            stored["detail"] = detail
+                    service.store.save_explanation_result(body.request_id, stored)
+                else:
+                    stored = result
+                turn["assistant_message"]["local_source"] = stored
+            return turn
+    except DeepSeekError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+
+
+def deliver_message(body: SendMessage, request: Request, service: ChatService) -> dict:
     explain = body.space == "explain"
     local_delivery = ((explain or (body.open_in_ide and body.space == "work")) and is_local_browser(request)
                       and not body.inspect_video and not body.debug_code)
@@ -271,7 +306,7 @@ def send_message(body: SendMessage, request: Request, service: Annotated[ChatSer
     if local_delivery and turn["space"] == body.space and not turn["replayed"] and not turn["truncated"]:
         reply = turn["assistant_message"]["content"]
         if explain:
-            if not (FILE_DECLARATION.search(reply) or FENCE_BLOCK.search(reply)):
+            if turn.get("_source_input_mode") is None:
                 return turn
         elif not (turn.get("_source_delivery") or turn["image_id"] or turn["video_id"] or CODE_REQUEST.search(body.message)):
             return turn
@@ -342,9 +377,15 @@ def send_message(body: SendMessage, request: Request, service: Annotated[ChatSer
                 if row_check and row_check.bad_row is not None:
                     summary += " 已核对坏行警告和后续合法记录。"
                 if needs_file and not approved:
+                    if explain:
+                        return sample.model_copy(update={"status": "awaiting_file", "case_source": "model",
+                            "detail": f"{summary} 可选择真实数据文件继续验证。"})
                     return PythonCheck(status="awaiting_file", case_source="model",
                                        detail=f"{summary} 请选择真实数据文件，再点击「授权并试跑」。")
                 if not needs_file and sample_has_stdin and not formal_test.cases and not formal_test.stdin and not approved:
+                    if explain:
+                        return sample.model_copy(update={"case_source": "model",
+                            "detail": f"{summary} 可补充真实输入再试跑。"})
                     return PythonCheck(status="awaiting_input", case_source="model",
                                        case_results=sample.case_results,
                                        detail=f"{summary} 请填写真实输入后再试跑。")
@@ -450,5 +491,5 @@ def send_message(body: SendMessage, request: Request, service: Annotated[ChatSer
             verify_python if service.settings.python_sandbox_enabled else None,
             verify_c if service.settings.c_sandbox_enabled else None,
             origin=f"{request.url.scheme}://{request.url.netloc}", requires_file=requires_file, output_name=output_name,
-            row_check=row_check, require_row_acceptance=require_row_acceptance, open_on_desktop=not explain)
+            row_check=row_check, require_row_acceptance=require_row_acceptance)
     return turn

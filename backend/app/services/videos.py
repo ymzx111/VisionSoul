@@ -36,7 +36,7 @@ from app.services.video_tasks import AUTO_VIDEO_TASK, task_prompt
 from app.services.sample_review import file_example_needed
 from app.services.local_ide import (
     CODE_DELIVERY_TASK, CODE_EXPLANATION_TASK, INPUT_SAMPLE_RETRY, has_source_and_sample, incomplete_code_reply,
-    missing_input_sample,
+    explanation_delivery_problem, explanation_retry, missing_input_sample,
 )
 from app.services.video_reading import (
     AUTO_REVIEW_VERSION, DetailSelection, FrameAdjustment, INLINE_DATA_TASK, READ_AGAIN, READING_TASK, SCREEN_RULES_TASK,
@@ -151,7 +151,7 @@ def video_directory(video_id: str, settings: Settings) -> Path:
 class VideoService:
     def __init__(self, settings: Settings, client: DeepSeekClient | None = None, *, system_prompt: str | None = None,
                  isolated: bool = False, source_delivery: bool = False, auto_sample_retry: bool = False,
-                 explain_code: bool = False):
+                 explain_code: bool = False, allow_explanation_followup: bool = False):
         self.settings = settings
         self.client = client or DeepSeekClient(settings)
         self.prompt = (load_persona(settings)[0] if system_prompt is None else system_prompt) + "\n\n" + VIDEO_TASK
@@ -159,6 +159,7 @@ class VideoService:
         self.source_delivery = source_delivery
         self.auto_sample_retry = auto_sample_retry
         self.explain_code = explain_code
+        self.allow_explanation_followup = allow_explanation_followup
 
     def audio_record(self, video_id):
         try:
@@ -447,7 +448,13 @@ class VideoService:
                 content = retry_reply(reminder)
             review_pending, proposed_range = visual_review_request(content.reply, question)
             if delivery and allow_delivery_retry and not retried and not review_pending:
-                if incomplete_code_reply(content.reply, caption, video_evidence=content.summary if auto_task else ""):
+                if self.explain_code:
+                    problem = explanation_delivery_problem(content.reply, question,
+                        allow_followup=self.allow_explanation_followup,
+                        check_samples=self.auto_sample_retry and not file_example_needed(content.reply))
+                    if problem:
+                        content = retry_reply(explanation_retry(problem))
+                elif incomplete_code_reply(content.reply, caption, video_evidence=content.summary if auto_task else ""):
                     first_content = content
                     try:
                         content = retry_reply(

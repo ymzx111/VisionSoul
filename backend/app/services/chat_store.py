@@ -96,6 +96,19 @@ class ChatStore:
             row = conn.execute("SELECT * FROM completed_requests WHERE request_id=?", (request_id,)).fetchone()
             return dict(row) if row else None
 
+    def save_explanation_result(self, request_id: str, result: dict) -> None:
+        with self.connection() as conn:
+            conn.execute("UPDATE completed_requests SET response_json=json_set(response_json, '$.local_source', json(?)) "
+                         "WHERE request_id=?", (json.dumps(result, ensure_ascii=False), request_id))
+
+    def explanation_results(self, conversation_id: str) -> dict[int, dict]:
+        with self.connection() as conn:
+            return {message_id: json.loads(result) for message_id, result in conn.execute(
+                "SELECT json_extract(response_json, '$.assistant_message.id'), json_extract(response_json, '$.local_source') "
+                "FROM completed_requests WHERE conversation_id=? AND json_type(response_json, '$.local_source')='object'",
+                (conversation_id,),
+            )}
+
     def get(self, conversation_id: str) -> dict | None:
         with self.connection() as conn:
             row = conn.execute("SELECT * FROM conversations WHERE id=?", (conversation_id,)).fetchone()

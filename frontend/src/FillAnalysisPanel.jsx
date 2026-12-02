@@ -174,6 +174,14 @@ export default function FillAnalysisPanel({ media, mediaBusy }) {
       {!busy && !result && <p className="fill-note">验证后可查看每个空位的判定、证据和最小提示。</p>}
       {result && <>
         <p role="status">原作答 · {labels[result.status] || result.status} · {result.elapsed_ms} ms</p>
+        {result.desktop?.opened && <p className="fill-note">已发送到桌面「错题讲解」。</p>}
+        {result.wrong_explanation?.length > 0 && <details className="fill-evidence" open={!result.desktop?.opened}>
+          <summary>错题讲解文本</summary>
+          {result.wrong_explanation.map(([heading, body]) => <section key={heading}>
+            <h3>{heading}</h3>
+            <pre>{body}</pre>
+          </section>)}
+        </details>}
         {result.blanks.map(blank => <article className="fill-result-card" key={blank.id}>
           <h3>空位 {blank.id} <span className={`fill-verdict ${blank.status}`}>{labels[blank.status]}</span></h3>
           <p className="fill-note">模板第 {blank.line} 行第 {blank.column} 列</p>
