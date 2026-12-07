@@ -276,28 +276,35 @@ def analyze_fill(settings: Settings, language: Language, template: str, answers:
         remaining = max_runs - len(runs)
         reserve = int(len(eligible) >= 2 and remaining >= 3)
         failed_singles = []
+        effective_singles = []
         for number in eligible[:remaining - reserve]:
             test_result, _, _ = run({**base, number: references[number]}, f"空位 {number} 对照", [number])
             if test_result.status in {"failed", "mismatch"}:
                 failed_singles.append(number)
+                before = [(row.status, row.stdout, row.exit_code) for row in active.case_results or []]
+                after = [(row.status, row.stdout, row.exit_code) for row in test_result.case_results or []]
+                if before != after:
+                    effective_singles.append(number)
             observed = test_result.case_results or []
             baseline = active.case_results or []
             if runs[-1]["syntax"] or len(observed) != len(baseline):
                 continue
-            improved = sum(observed[index].status == "passed" for index in failures)
+            recovered = {index for index in failures if observed[index].status == "passed"}
             regressed = any(old.status == "passed" and new.status != "passed" for old, new in zip(baseline, observed))
-            if improved and not regressed:
-                changed_probes[number] = (len(runs) - 1, improved, test_result.status == "passed")
+            if recovered and not regressed:
+                changed_probes[number] = (len(runs) - 1, recovered, test_result.status == "passed")
         if len(failed_singles) >= 2 and len(runs) < max_runs:
-            pair = failed_singles[:2]
-            combined = {**base, **{number: references[number] for number in pair}}
-            test_result, _, _ = run(combined, "双空组合对照", pair)
+            group = effective_singles if len(effective_singles) >= 2 else failed_singles
+            group = group[:3]
+            combined = {**base, **{number: references[number] for number in group}}
+            test_result, _, _ = run(combined, "双空组合对照" if len(group) == 2 else "多空组合对照", group)
             if test_result.status == "passed":
                 joint_probe = len(runs) - 1
 
     rows = []
     passing = next((index for index, item in enumerate(runs) if item["status"] == "passed"), None)
-    candidate_count = sum(probe[2] for probe in changed_probes.values())
+    unique_recoveries = {number: probe[1] - set().union(*(other[1] for key, other in changed_probes.items() if key != number))
+                         for number, probe in changed_probes.items()}
     for blank in blanks:
         number = blank.id
         context, hint, tags = explanation(blank, answers[number], language)
@@ -325,19 +332,23 @@ def analyze_fill(settings: Settings, language: Language, template: str, answers:
                 reason += (" 对照后本空的诊断未再出现，仍有其他编译错误。" if probe["syntax"]
                            else " 单独代入本空参考后已能进入运行阶段。")
             hint = "先核对括号、运算符和语句边界，再结合这一行所需的类型检查填写内容。"
+        elif number in changed_probes and unique_recoveries[number]:
+            supporting_run = changed_probes[number][0]
+            recovered = unique_recoveries[number]
+            status = "suspect"
+            reason = "其他空位保持不变，单独替换本空使 " + "、".join(runs[supporting_run]["cases"][index]["name"] for index in sorted(recovered)) + " 从失败变为通过，未破坏原已通过的用例。"
+            hint = f"本空对列出的用例有独立影响，建议将 {short(answers[number])} 改为 {short(references[number])} 后复验。"
         elif joint_probe is not None and number in runs[joint_probe]["compared"]:
             supporting_run = joint_probe
             status = "coupled"
-            reason = "两个空分别替换后均未通过，同一组用例同时替换两空后通过。逐空作用待进一步确认。"
-            hint = "对照两处参考片段与原作答，检查两个空如何一起影响结果。"
+            reason = "组合中的空分别替换后均未通过，同一组用例一起替换后通过。该组合有效，逐空作用与组合是否最小仍待确认。"
+            hint = "对照本组参考片段与原作答，检查这些空如何一起影响结果。"
         elif number in changed_probes:
-            index, count, all_pass = changed_probes[number]
+            index, recovered, all_pass = changed_probes[number]
             supporting_run = index
             evidence = [baseline_index, index]
-            status = "suspect" if all_pass and candidate_count == 1 else "unresolved"
-            reason = f"在相同输入和其他空位不变的条件下，单独替换该空使 {count} 组失败用例通过。"
-            if not all_pass or candidate_count > 1:
-                reason += " 仍存在其他可能的改法，当前证据无法唯一归因。"
+            status = "unresolved"
+            reason = f"在相同输入和其他空位不变的条件下，单独替换该空使 {len(recovered)} 组失败用例通过。其他被测空位也能修复相同用例，当前证据无法唯一归因。"
         elif passing is not None and references.get(number) == answers[number]:
             status, evidence = "matches", [passing]
             reason, hint = "本空与所填参考一致，并在通过用例的对照版本中原样保留。", "可保留本空，先检查已定位的空位。"
@@ -358,6 +369,8 @@ def analyze_fill(settings: Settings, language: Language, template: str, answers:
             classification = "matches"
         elif number in compile_probes:
             classification = "located"
+        elif number in changed_probes and unique_recoveries[number] and status == "suspect":
+            classification = "located"
         elif status == "suspect" and (any(site["direct"] for site in blank_sites) or
                                       (supporting_run is not None and runs[supporting_run]["status"] == "passed")):
             classification = "located"
@@ -372,6 +385,10 @@ def analyze_fill(settings: Settings, language: Language, template: str, answers:
             "evidence_runs": sorted(set(evidence + comparison_runs)),
             "comparison_runs": comparison_runs,
             "supporting_run": supporting_run,
+            "attribution": ("single" if number in changed_probes and unique_recoveries[number] and classification == "located"
+                            else "combination" if status == "coupled" else classification),
+            "recovered_cases": sorted(changed_probes[number][1]) if number in changed_probes else [],
+            "related_blanks": runs[joint_probe]["compared"] if status == "coupled" else [],
             "analysis": (context + "。 " if context else "") + reason, "hint": hint,
             "experiences": [{"id": entry.id, "category": entry.category, "reminder": entry.reminder} for entry in hits],
         })

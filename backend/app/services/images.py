@@ -7,7 +7,7 @@ from io import BytesIO
 from pathlib import Path
 from uuid import uuid4
 
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageFilter, ImageOps, UnidentifiedImageError
 
 from app.core.config import Settings
 
@@ -104,3 +104,20 @@ def find_image(image_id: str, settings: Settings) -> tuple[Path, str] | None:
         if candidate.is_file() and not candidate.is_symlink() and candidate.resolve().parent == directory:
             return candidate, media_type
     return None
+
+
+def code_image_bytes(data: bytes) -> bytes:
+    """Make a bounded reading view while retaining the stored original image."""
+    with Image.open(BytesIO(data)) as source:
+        oriented = ImageOps.exif_transpose(source).convert("RGBA")
+        white = Image.new("RGBA", oriented.size, "white")
+        white.alpha_composite(oriented)
+        view = white.convert("RGB")
+        width, height = view.size
+        scale = min(2.0, 2400 / max(width, height))
+        view = view.resize((max(1, round(width * scale)), max(1, round(height * scale))), Image.Resampling.LANCZOS)
+        view = ImageOps.autocontrast(view, cutoff=0.2)
+        view = view.filter(ImageFilter.UnsharpMask(radius=1, percent=110, threshold=3))
+        buffer = BytesIO()
+        view.save(buffer, format="PNG")
+        return buffer.getvalue()

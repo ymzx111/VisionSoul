@@ -53,6 +53,52 @@ REQUEST = {
 
 
 class FillAnalysisTests(unittest.TestCase):
+    def test_alternative_single_fixes_do_not_claim_a_unique_wrong_blank(self):
+        if not (self.settings.python_sandbox_runtime / "python.wasm").is_file():
+            self.skipTest("Python WASI is optional")
+        request = {"language": "python", "template": "print(___1___ + ___2___)\n",
+                   "answers": {1: "0", 2: "0"}, "references": {1: "1", 2: "1"},
+                   "cases": [{"stdin": "", "expected": "1"}]}
+        with self.http() as client:
+            result = client.post("/api/fill-analysis/run", json=request).json()
+        self.assertEqual(len(result["runs"]), 3)
+        self.assertEqual([row["classification"] for row in result["blanks"]], ["candidate", "candidate"])
+        self.assertEqual([row["attribution"] for row in result["blanks"]], ["candidate", "candidate"])
+        self.assertTrue(all(card["verdict"] == "待核对候选" for card in result["review_view"]["cards"]))
+
+    def test_logic_blanks_locate_independent_case_effects_within_budget(self):
+        if not (self.settings.python_sandbox_runtime / "python.wasm").is_file():
+            self.skipTest("Python WASI is optional")
+        request = {"language": "python", "template": 'n=int(input())\nif n < 0:\n print(___1___)\nelse:\n print(___2___)\n',
+                   "answers": {1: "0", 2: "0"}, "references": {1: "-1", 2: "1"},
+                   "cases": [{"name": "负数分支", "stdin": "-2", "expected": "-1"},
+                             {"name": "正数分支", "stdin": "2", "expected": "1"}]}
+        with self.http() as client:
+            response = client.post("/api/fill-analysis/run", json=request)
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()
+        self.assertLessEqual(len(result["runs"]), 5)
+        self.assertEqual([row["classification"] for row in result["blanks"]], ["located", "located"])
+        self.assertEqual([row["attribution"] for row in result["blanks"]], ["single", "single"])
+        self.assertEqual([row["recovered_cases"] for row in result["blanks"]], [[0], [1]])
+        self.assertTrue(all(card["verdict"] == "已定位单空" for card in result["review_view"]["cards"]))
+
+    def test_logic_three_blank_combination_is_candidate_not_three_unique_errors(self):
+        if not (self.settings.python_sandbox_runtime / "python.wasm").is_file():
+            self.skipTest("Python WASI is optional")
+        request = {"language": "python", "template": "print(___1___ + ___2___ + ___3___)\n",
+                   "answers": {1: "0", 2: "0", 3: "0"}, "references": {1: "1", 2: "1", 3: "1"},
+                   "cases": [{"stdin": "", "expected": "3"}]}
+        with self.http() as client:
+            response = client.post("/api/fill-analysis/run", json=request)
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()
+        self.assertEqual(len(result["runs"]), 5)
+        self.assertEqual(result["runs"][-1]["compared"], [1, 2, 3])
+        self.assertEqual([row["attribution"] for row in result["blanks"]], ["combination"] * 3)
+        self.assertEqual([row["classification"] for row in result["blanks"]], ["candidate"] * 3)
+        self.assertIn("组合候选", result["review_view"]["summary"])
+
     def test_compact_review_aggregates_three_errors_and_keeps_evidence(self):
         if not self.settings.c_sandbox_compiler.is_file():
             self.skipTest("WASM compiler is optional on this machine")
@@ -319,7 +365,7 @@ class FillAnalysisTests(unittest.TestCase):
                     selected = root.nametowidget(tabs.select())
                     labels = [tabs.tab(tab, "text") for tab in tabs.tabs()]
                     if fill:
-                        self.assertEqual(labels, ["AI 自测", "手动试跑", "代码讲解", "错题讲解"])
+                        self.assertEqual(labels, ["AI 自测", "手动试跑", "整题讲解", "错题讲解"])
                         self.assertEqual(tabs.tab(selected, "text"), "错题讲解")
                         toolbar, content = selected.winfo_children()
                         report = next(child for child in content.winfo_children() if isinstance(child, tk.Text))
@@ -330,8 +376,8 @@ class FillAnalysisTests(unittest.TestCase):
                         self.assertIn("代码流程", outline.get("1.0", "end"))
                         self.assertIn("输入、计算、输出", outline.get("1.0", "end"))
                     else:
-                        self.assertIn("代码讲解", labels)
-                        self.assertEqual(tabs.tab(selected, "text"), "代码讲解")
+                        self.assertIn("整题讲解", labels)
+                        self.assertEqual(tabs.tab(selected, "text"), "整题讲解")
                 finally:
                     root.destroy()
 

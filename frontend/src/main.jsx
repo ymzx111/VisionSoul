@@ -11,7 +11,7 @@ function Leaf() {
   return <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M20 4c0 12-3 16-9 16a7 7 0 0 1-7-7C4 7 8 4 20 4Z"/><path d="M4 20 15 9"/></svg>;
 }
 
-const workspaceModes = [['work', '做题工作台'], ['fill', '填空/错题解析'], ['explain', '讲解']];
+const workspaceModes = [['work', '做题工作台'], ['explain', '讲解']];
 
 function ExplanationWorkspace({ active }) {
   const workflow = useMemo(() => createMediaWorkflow({ space: 'explain' }), []);
@@ -23,6 +23,10 @@ function ExplanationWorkspace({ active }) {
   }, [workflow]);
   return <div className="workspace-mode" hidden={!active}>
     <MediaWorkspace workflow={workflow} state={state} draft={draft} setDraft={setDraft} active={active}/>
+    <details className="panel local-fill-review">
+      <summary>已有模板本机复验（0 次模型调用）</summary>
+      <FillAnalysisPanel localOnly mediaBusy={workflow.busy()} />
+    </details>
   </div>;
 }
 
@@ -38,12 +42,6 @@ function App() {
     return () => workflow.dispose();
   }, [workflow]);
   const configured = state.image.configured;
-  const videoId = state.kind === 'video' ? state.video.video?.video_id : null;
-  const mainImages = state.kind === 'image' ? (state.image.uploads.length
-    ? state.image.uploads.map(item => item.image_id) : state.restoredImageIds) : [];
-  const media = videoId ? { video_id: videoId } : {
-    image_ids: [...new Set([...mainImages, ...state.draftImages.map(item => item.image_id)])].slice(0, 5),
-  };
   return <div className="app-shell">
     <header className="topbar">
       <a href="/app/" className="brand" aria-label="VisionSoul 工作台"><span className="brand-mark"><Leaf/></span><span>VisionSoul</span></a>
@@ -64,9 +62,6 @@ function App() {
       </div>
       <div className="workspace-mode" hidden={mode !== 'work'}>
         <MediaWorkspace workflow={workflow} state={state} draft={draft} setDraft={setDraft} active={mode === 'work'}/>
-      </div>
-      <div className="workspace-mode" hidden={mode !== 'fill'}>
-        <FillAnalysisPanel media={media} mediaBusy={workflow.busy()} />
       </div>
       {visitedExplanation && <ExplanationWorkspace active={mode === 'explain'}/>}
     </main>

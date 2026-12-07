@@ -243,10 +243,14 @@ class ChatService:
                     if attached and not (conversation or {}).get("image_id") and attachments:
                         attachments = list(dict.fromkeys([attached, *attachments]))
                     photos = attachments or ([attached] if attached and len((conversation or {}).get("image_ids") or []) <= 1 else [])
-                    photo_parts = [image_part(photo, self.settings) for photo in photos]
+                    photo_parts = [image_part(photo, self.settings, code_reading=explain_code) for photo in photos]
                     prior_photos = []
                     if conversation and effective_space != "companion" and not (inspect_video or debug_code):
                         prior_photos = remembered_photos(self.store.recent_image_turns(target), self.settings, photos)
+                    if explain_code:
+                        for part in prior_photos:
+                            if part["type"] == "image_url":
+                                part["image_url"]["detail"] = "high"
                     if attached_video:
                         for part in [*photo_parts, *prior_photos]:
                             if part["type"] == "image_url":

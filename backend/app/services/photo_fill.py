@@ -1,5 +1,5 @@
 """Read photo fill evidence from the same model reply as the complete solution."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 import json
 import re
 from time import perf_counter
@@ -19,6 +19,7 @@ from app.services.source_files import FENCE_BLOCK, TASK_CHECKLIST_LINE, parse_ge
 
 
 IMAGE_FILL_TASK = """本轮附有题目图片。若图片是 C 或 Python 代码填空题，仍按完整题规范交付正确源码、中文注释、自测和四段讲解，即使图片只有部分作答或完全空白。
+先判断版面，再读代码。双栏或多栏题面按每栏从上到下分别读取，结合函数、缩进和原空号连接代码；不要把同一高度的左右两行拼成一行。学生手写作答与印刷骨架分开识读，0/O、1/l、负号、星号、&、< 与 <= 重点核对。保留非连续和乱序编号，不按视觉位置擅自重编号。局部读不清时仅将该空加入 uncertain，其余清晰作答继续保留。anchors 可加 region（例如左栏中部、右下手写作答区），便于只定位存疑处。anchors.line 如填写，应使用合并后完整代码的行号；页面或栏内的位置只写入 region。
 转写与解题分开处理：先逐字转写骨架，空位外严禁补值、插入分号或改语句。例如 int count = /*[2]*/; 不可变成 int count = 0; /*[2]*/;。图中不完整的学生作答也保留原样。语法错误不等于识读不确定：能读清的 `0 +`、`i < / 3` 或 `*(p + / i)` 均原样放入 answers，不因语法不合法放入 uncertain。实际输出、退出码、试跑结论及错空数量由后端实测填写，不要在讲解里猜测或声称已运行。
 保留原有 [题意核对] 的六个中文键，它是独立清单，不可混入填空字段。无输入题的「字段分隔符」写「无」，「输入样例结构」写「不适用」。在该清单后、文件名之前额外输出一行 [图片填空] 加另一份 JSON。只在图片是填空题时输出，普通完整题不要加此行。示例：[图片填空]{"language":"c","template":"原始代码骨架，含 /*[1]*/ 和 /*[2]*/","answers":{"1":"图片中可确认的作答"},"uncertain":[2],"references":{"1":"参考片段","2":"参考片段"}}
 template 尽量逐字保留空位外的原始代码、换行和缩进，用 JSON 转义换行；C 用 /*[编号]*/，Python 用 ___编号___。保留原有编号，无编号时按顺序编号。answers 只写图中能确认或用户明确补充的原作答，空白用空对象，勿把题目印刷文字、猜测或参考片段当作作答。uncertain 只列需用户确认的编号（字迹或是否填过不清楚），不把明确空白列为存疑；不要为局部存疑停下整题。若用户补充或更正存疑空位，按最新作答重新交付和验证。references 写与本轮修正版一致、可直接代入骨架的最小片段；修正版须只替换空位并加注释，其他语句不改。骨架无法可靠恢复时也输出此标记，可把 template 留空，继续正常交付。已有可读题意就构造最小自测并给出预期，不声称你已实跑。
@@ -41,6 +42,7 @@ class PhotoFill:
     references: dict[int, str]
     numbers: frozenset[int]
     problem: str | None = None
+    regions: dict[int, str] = field(default_factory=dict)
 
     @property
     def missing(self) -> frozenset[int]:
@@ -50,7 +52,9 @@ class PhotoFill:
     def notice(self) -> str:
         if self.problem:
             return "原答转写待核对：" + self.problem + " 整题解法继续验证。"
-        return f"请核对图片里的空位 {blank_labels(self.uncertain)}。整题解法和自测继续。" if self.uncertain else ""
+        positions = "、".join(f'[{number}]' + (f'（{self.regions[number]}）' if number in self.regions else '')
+                             for number in sorted(self.uncertain))
+        return f"请核对图片里的空位 {positions}。整题解法和自测继续。" if self.uncertain else ""
 
 
 def source_tokens(source: str, language: Language):
@@ -61,21 +65,30 @@ def source_tokens(source: str, language: Language):
             if token.type not in {tokenize.COMMENT, tokenize.NL, tokenize.ENDMARKER}]
 
 
-def skeleton_problem(data: dict, fill: PhotoFill) -> str | None:
+def skeleton_problem(data: dict, fill: PhotoFill, doubts: set[int]) -> str | None:
     if data.get("version") == 2:
         ids = data.get("visible_ids")
         if (not isinstance(ids, list) or any(type(number) is not int for number in ids)
                 or len(ids) != len(fill.numbers) or set(ids) != fill.numbers):
-            return "图中空号与骨架空号不一致。"
+            difference = set(ids or []) ^ fill.numbers if isinstance(ids, list) and all(type(n) is int for n in ids) else fill.numbers
+            return "图中空号与骨架空号不一致，请核对 " + blank_labels(difference or fill.numbers) + "。"
         anchors = data.get("anchors")
-        if not isinstance(anchors, dict) or set(anchors) != {str(number) for number in fill.numbers}:
-            return "缺少部分空位的原图行核对记录。"
+        if not isinstance(anchors, dict):
+            anchors = {}
+        doubts.update(number for number in fill.numbers if str(number) not in anchors)
         lines = fill.template.splitlines()
         for blank in template_blanks(fill.template, fill.language):
-            anchor = anchors[str(blank.id)]
-            if (not isinstance(anchor, dict) or type(anchor.get("line")) is not int
-                    or anchor["line"] != blank.line or anchor.get("text") != lines[blank.line - 1]):
-                return f"空位 [{blank.id}] 的行号或行文与原图行记录不一致。"
+            anchor = anchors.get(str(blank.id))
+            text = anchor.get("text") if isinstance(anchor, dict) else None
+            if not isinstance(text, str) or blank.id not in {int(match[1] or match[2]) for match in marker_matches(text, fill.language)}:
+                doubts.add(blank.id)
+                continue
+            try:
+                same = source_tokens(text.strip(), fill.language) == source_tokens(lines[blank.line - 1].strip(), fill.language)
+            except (SyntaxError, tokenize.TokenError):
+                same = text.strip() == lines[blank.line - 1].strip()
+            if not same:
+                doubts.add(blank.id)
     for blank in template_blanks(fill.template, fill.language):
         prefix = fill.template[:blank.start].rsplit("\n", 1)[-1]
         if fill.language == "c" and re.search(r"^\s*(?:int|long|float|double|char)\s+\w+\s*=[^;]+;\s*$", prefix):
@@ -116,8 +129,14 @@ def parse_photo_fill(payload: str) -> PhotoFill:
 
     # A slot marked uncertain stays unconfirmed even if the model also suggested a reading.
     answers = {number: value for number, value in snippets("answers").items() if number not in doubts}
-    fill = PhotoFill(language, template, answers, frozenset(doubts), snippets("references"), numbers)
-    return PhotoFill(language, template, answers, fill.uncertain, fill.references, numbers, skeleton_problem(data, fill))
+    anchors = data.get("anchors")
+    regions = {int(key): value["region"][:60] for key, value in anchors.items()
+               if isinstance(key, str) and key.isdecimal() and int(key) in numbers and isinstance(value, dict)
+               and isinstance(value.get("region"), str)} if isinstance(anchors, dict) else {}
+    fill = PhotoFill(language, template, answers, frozenset(doubts), snippets("references"), numbers, regions=regions)
+    problem = skeleton_problem(data, fill, doubts)
+    return replace(fill, answers={key: value for key, value in answers.items() if key not in doubts},
+                   uncertain=frozenset(doubts), problem=problem)
 
 
 UNREADABLE = "图片填空骨架未能可靠提取，原答未验证。整题解法和自测继续。"
@@ -185,7 +204,7 @@ def extract_photo_fill(reply: str) -> tuple[str, PhotoFill | None, bool]:
         except (ValueError, SyntaxError, tokenize.TokenError):
             problem = "参考片段无法还原为可核对的完整源码。"
         if problem:
-            fill = PhotoFill(fill.language, fill.template, fill.answers, fill.uncertain, fill.references, fill.numbers, problem)
+            fill = replace(fill, problem=problem)
     notice = fill.notice if fill else UNREADABLE
     return f"{notice}\n\n{cleaned}" if notice else cleaned, fill, True
 

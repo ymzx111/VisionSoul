@@ -231,7 +231,7 @@ def add_compact_review(tabs, view, *, outline=()):
     text.tag_configure("detail", elide=True)
     text.insert("end", view["summary"] + "\n", "heading")
     for card in view["cards"]:
-        status = {"located": "需修改", "candidate": "待核对", "unverified": "未验证"}[card["classification"]]
+        status = card.get("verdict") or {"located": "需修改", "candidate": "待核对", "unverified": "未验证"}[card["classification"]]
         text.insert("end", f'\n空位 [{card["id"]}] · 第 {card["line"]} 行 · {status}\n', "heading")
         text.insert("end", f'原答  {card["answer"]}\n\n{card["reason"]}\n')
         suggestion = (f'{card["answer"]} → {card["replacement"]}' if card["replacement"] is not None
@@ -265,7 +265,7 @@ def add_explanation_tab(tabs, sections):
     else:
         headings = ("一、题意与整体思路", "二、分代码块逐段精讲", "三、样例执行过程推演", "四、初学者易错点拆解")
         bodies = list(zip(headings, sections))
-    return add_report_tab(tabs, "代码讲解", bodies, "本次运行没有代码讲解。")
+    return add_report_tab(tabs, "整题讲解", bodies, "本次运行没有整题讲解。")
 
 
 def add_manual_run(root, tabs, initial, mono):
@@ -432,7 +432,7 @@ def main():
     if result.get("origin") and result.get("run_id"):
         add_manual_run(root, tabs, result, mono)
     explanation = (add_explanation_tab(tabs, sections) if sections else
-                   add_report_tab(tabs, "代码讲解", result.get("fill_outline") or [], "本次运行没有代码讲解。"))
+                   add_report_tab(tabs, "整题讲解", result.get("fill_outline") or [], "本次运行没有整题讲解。"))
     wrong = (add_compact_review(tabs, result["review_view"]) if result.get("review_view") else
              add_report_tab(tabs, "错题讲解", review, "提交填空或局部作答后，可在这里查看错题讲解。"))
     if review and review[0][0] != "待提供作答":

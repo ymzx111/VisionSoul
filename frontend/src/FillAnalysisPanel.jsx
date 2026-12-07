@@ -92,7 +92,7 @@ function FillResults({ result }) {
   </>;
 }
 
-export default function FillAnalysisPanel({ media, mediaBusy }) {
+export default function FillAnalysisPanel({ media = {}, mediaBusy = false, localOnly = false }) {
   const [language, setLanguage] = useState('c');
   const [template, setTemplate] = useState('');
   const [answers, setAnswers] = useState({});
@@ -106,8 +106,8 @@ export default function FillAnalysisPanel({ media, mediaBusy }) {
   const blanks = useMemo(() => getBlanks(template, language), [template, language]);
   const duplicate = new Set(blanks).size !== blanks.length;
   const invalid = duplicate || !blanks.length || blanks.length > 10;
-  const canRun = !busy && !invalid && blanks.every(id => answers[id]?.trim());
-  const canImport = !busy && !mediaBusy && Boolean(media.video_id || media.image_ids?.length);
+  const canRun = !busy && !mediaBusy && !invalid && blanks.every(id => answers[id]?.trim());
+  const canImport = !localOnly && !busy && !mediaBusy && Boolean(media.video_id || media.image_ids?.length);
 
   function changeTemplate(value) {
     setTemplate(value);
@@ -167,14 +167,14 @@ export default function FillAnalysisPanel({ media, mediaBusy }) {
     <section className="panel fill-panel" aria-labelledby="fill-input">
       <h2 id="fill-input">模板与作答</h2>
       <form onSubmit={analyze}>
-        <fieldset disabled={Boolean(busy)}>
+        <fieldset disabled={Boolean(busy) || mediaBusy}>
           <div className="fill-controls">
             <label>语言 <select value={language} onChange={event => { setLanguage(event.target.value); changeTemplate(template); }}>
               <option value="c">C</option><option value="python">Python</option>
             </select></label>
-            <button type="button" className="button button-secondary" disabled={!canImport} onClick={importTemplate}>转录已上传题面</button>
+            {!localOnly && <button type="button" className="button button-secondary" disabled={!canImport} onClick={importTemplate}>转录已上传题面</button>}
           </div>
-          <p className="fill-note">可粘贴模板，或转录做题页已上传的素材。转录调用一次模型，本机验证不消耗模型额度。</p>
+          <p className="fill-note">{localOnly ? '粘贴模板与作答后直接在本机验证，不调用模型。' : '可粘贴模板，或转录做题页已上传的素材。转录调用一次模型，本机验证不消耗模型额度。'}</p>
           <label className="fill-field">带编号的模板代码
             <textarea className="fill-template" spellCheck={false} maxLength={16000} value={template}
               onChange={event => changeTemplate(event.target.value)} placeholder="C：/*[1]*/　Python：___1___" />

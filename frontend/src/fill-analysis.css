@@ -42,3 +42,6 @@
 @media (max-width: 490px) {
   .fill-answers, .fill-cases { grid-template-columns: minmax(0, 1fr); }
 }
+.local-fill-review { margin-top: 16px; }
+.local-fill-review > summary { cursor: pointer; font-weight: 600; }
+.local-fill-review[open] > summary { margin-bottom: 16px; }

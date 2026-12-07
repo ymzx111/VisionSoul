@@ -56,7 +56,10 @@ def compact_review(report, source, references, *, corrected=None):
             reason = "这一空参与后续计算；对照替换改变了本轮结果，请结合下方修改核对取值。"
         support = row.get("supporting_run")
         if row["status"] == "coupled":
-            reason += " 两空分别替换仍失败，一起更正后通过；本轮确认组合有效，逐空作用仍待核对。"
+            reason += " 这些空分别替换仍失败，一起更正后通过；本轮确认组合有效，逐空作用及组合是否最小仍待核对。"
+        elif row.get("attribution") == "single":
+            names = "、".join(runs[support]["cases"][index]["name"] for index in row["recovered_cases"])
+            reason += f" 只改本空后，{names} 从失败变为通过；其他原已通过的用例保持通过。"
         elif support is not None and runs[support]["status"] == "passed":
             reason += " 对照修改后，本轮用例通过。"
         elif support is not None and runs[0]["syntax"] and not runs[support]["syntax"]:
@@ -67,19 +70,25 @@ def compact_review(report, source, references, *, corrected=None):
                                       if hit["category"] != "指针与循环边界" or pointer_or_loop))
         cards.append({"id": row["id"], "line": row["source_line"], "answer": answer,
                       "classification": row["classification"], "reason": reason,
+                      "attribution": row.get("attribution", row["classification"]),
+                      "verdict": ("已定位单空" if row.get("attribution") == "single" else "组合候选" if row["status"] == "coupled"
+                                  else {"located": "需修改", "candidate": "待核对候选", "unverified": "未验证"}[row["classification"]]),
                       "compared": bool(row["comparison_runs"]),
                       "replacement": reference, "reminder": reminders[0].split("。")[0] + "。" if reminders else None})
     parts = [f'共 {len(report["blanks"])} 空']
     if passed:
         parts.append(f"第 {labels(passed)} 空在本轮用例中通过")
     wrong = [card["id"] for card in cards if card["classification"] == "located"]
-    candidates = [card["id"] for card in cards if card["classification"] == "candidate" and card["compared"]]
+    combinations = [card["id"] for card in cards if card["attribution"] == "combination"]
+    candidates = [card["id"] for card in cards if card["classification"] == "candidate" and card["compared"] and card["attribution"] != "combination"]
     suspects = [card["id"] for card in cards if card["classification"] == "candidate" and not card["compared"]]
     unchecked = [card["id"] for card in cards if card["classification"] == "unverified"]
     if wrong:
         parts.append(f"第 {labels(wrong)} 空已实测判错，需修改")
     if candidates:
         parts.append(f"第 {labels(candidates)} 空已对照，待核对")
+    if combinations:
+        parts.append(f"第 {labels(combinations)} 空为组合候选，组合试跑通过")
     if suspects:
         parts.append(f"第 {labels(suspects)} 空为诊断候选，未做对照")
     if unchecked:

@@ -71,13 +71,75 @@ int main(void) {
 
 
 class ChatSpaceTests(unittest.TestCase):
+    def test_three_problem_types_deliver_four_desktop_tabs_and_manual_rerun(self):
+        if not self.settings.c_sandbox_compiler.is_file():
+            self.skipTest("Wasm compiler is optional")
+        import tkinter as tk
+        from tkinter import ttk
+        from types import SimpleNamespace
+        from app.services import python_result_window as window
+        for index, kind in enumerate(("wrong", "blank", "complete"), 1):
+            with self.subTest(kind=kind):
+                if kind == "complete":
+                    self.answers.append(EXPLAIN_SOURCE)
+                    request = {"space": "explain", "message": "读取一个整数，输出它的两倍。"}
+                else:
+                    request = self.photo_request({"language": "c", "template": PHOTO_FILL_TEMPLATE,
+                                                  "answers": {"1": "&number", "2": "number"} if kind == "wrong" else {},
+                                                  "references": {"1": "&number", "2": "number * 2"}, "uncertain": []})
+                request["request_id"] = f"{index:032x}"
+                with (self.api() as api, patch("app.api.routes.chat.is_local_browser", return_value=True),
+                      patch("app.services.local_ide.open_source_editor", return_value=("saved", "已保存")),
+                      patch("app.services.local_ide.show_sandbox_result", return_value=True) as viewer):
+                    response = api.post("/api/chat/messages", json=request)
+                    self.assertEqual(response.status_code, 200, response.text)
+                    source = response.json()["local_source"]
+                    self.assertEqual(source["python_check"]["status"], "passed")
+                    before = len(self.calls)
+                    manual = api.post("/api/chat/sandbox-runs", json={"run_id": source["sandbox_run_id"],
+                                      "stdin": "7", "expected": "14", "open_result_window": False})
+                    self.assertEqual(manual.status_code, 200, manual.text)
+                    self.assertEqual(manual.json()["status"], "passed")
+                    self.assertEqual(len(self.calls), before)
+                check = viewer.call_args.args[1]
+                extra = viewer.call_args.kwargs
+                payload = {**check.model_dump(), "name": "acceptance.c", "language": "C", "editor_path": source["path"],
+                           "origin": "http://127.0.0.1:8765", "run_id": source["sandbox_run_id"],
+                           "explanation": extra.get("explanation"), "wrong_explanation": extra.get("wrong_explanation")}
+                review = extra.get("wrong_explanation")
+                if getattr(review, "view", None):
+                    payload["review_view"] = review.view
+                root = tk.Tk()
+                root.withdraw()
+                try:
+                    with (patch.object(window.tk, "Tk", return_value=root), patch.object(window, "arrange"),
+                          patch.object(window, "sys", SimpleNamespace(stdin=SimpleNamespace(buffer=BytesIO(json.dumps(payload).encode())), stdout=None)),
+                          patch.object(root, "mainloop")):
+                        window.main()
+                    tabs = next(child for child in root.winfo_children() if isinstance(child, ttk.Notebook))
+                    self.assertEqual([tabs.tab(tab, "text") for tab in tabs.tabs()], ["AI 自测", "手动试跑", "整题讲解", "错题讲解"])
+                    for tab in tabs.tabs():
+                        tabs.select(tab)
+                        root.update_idletasks()
+                        self.assertEqual(tabs.select(), tab)
+                    if kind == "blank":
+                        self.assertEqual(review[0][0], "待提供作答")
+                    elif kind == "complete":
+                        self.assertFalse(review)
+                finally:
+                    root.destroy()
+        self.assertEqual(len(self.calls), 3)
+
     def test_photo_skeleton_rejects_inserted_initialization_and_anchor_drift(self):
         payload = {"language": "c", "template": "int main(void) {\n int count = /*[1]*/;\n return count;\n}",
                    "answers": {"1": "1"}, "uncertain": [], "references": {"1": "0"},
                    "version": 2, "visible_ids": [1], "anchors": {"1": {"line": 2, "text": " int count = /*[1]*/;"}}}
         self.assertIsNone(parse_photo_fill(json.dumps(payload)).problem)
         payload["template"] = payload["template"].replace("= /*[1]*/", "= 0; /*[1]*/")
-        self.assertIn("行号或行文", parse_photo_fill(json.dumps(payload)).problem)
+        drifted = parse_photo_fill(json.dumps(payload))
+        self.assertIn(1, drifted.uncertain)
+        self.assertNotIn(1, drifted.answers)
+        self.assertIn("赋值及分号", drifted.problem)
         payload.pop("version")
         self.assertIn("赋值及分号", parse_photo_fill(json.dumps(payload)).problem)
         loop = {"language": "c", "template": "int main(void) {\n for (int i=0; /*[1]*/; ++i) {}\n}",
@@ -94,6 +156,40 @@ class ChatSpaceTests(unittest.TestCase):
         _, fill, detected = extract_photo_fill(reply)
         self.assertTrue(detected)
         self.assertIn("骨架语句不一致", fill.problem)
+
+    def test_anchor_uncertainty_stays_local_and_keeps_nonsequential_ids(self):
+        payload = {"version": 2, "language": "python", "template": "a = ___8___\nb = ___2___\nprint(a+b)\n",
+                   "visible_ids": [2, 8], "answers": {"8": "1", "2": "2"}, "references": {"8": "1", "2": "2"},
+                   "uncertain": [], "anchors": {"8": {"line": 1, "text": "a = ___8___"},
+                                                  "2": {"line": 2, "text": "b = ?", "region": "右栏手写区"}}}
+        fill = parse_photo_fill(json.dumps(payload))
+        self.assertIsNone(fill.problem)
+        self.assertEqual(fill.answers, {8: "1"})
+        self.assertEqual(fill.uncertain, {2})
+        self.assertIn("右栏手写区", fill.notice)
+        self.assertNotIn("[8]", fill.notice)
+        payload["anchors"]["8"]["line"] = 99
+        payload["anchors"]["8"]["text"] = "  a = ___8___"
+        fill = parse_photo_fill(json.dumps(payload))
+        self.assertEqual(fill.answers, {8: "1"})
+        self.assertEqual(fill.uncertain, {2})
+
+    def test_explanation_images_use_high_detail_and_preserve_original(self):
+        from app.services.deepseek import image_part
+        from app.services.images import find_image
+        buffer = BytesIO()
+        Image.new("RGBA", (300, 120), (255, 255, 255, 0)).save(buffer, "PNG")
+        image_id = save_image(buffer.getvalue(), self.settings).image_id
+        path, _ = find_image(image_id, self.settings)
+        original = path.read_bytes()
+        part = image_part(image_id, self.settings, code_reading=True)
+        self.assertEqual(part["image_url"]["detail"], "high")
+        import base64
+        view = Image.open(BytesIO(base64.b64decode(part["image_url"]["url"].split(",", 1)[1])))
+        self.assertEqual(view.size, (600, 240))
+        self.assertEqual(view.getpixel((0, 0)), (255, 255, 255))
+        self.assertEqual(path.read_bytes(), original)
+        self.assertEqual(image_part(image_id, self.settings)["image_url"]["detail"], self.settings.deepseek_image_detail)
 
     def test_no_input_photo_checklist_normalizes_wording_without_touching_stdin(self):
         fields = {"输入来源与字段": "程序内固定数组", "字段分隔符": "空白", "输入样例结构": "固定数组，无需输入",
