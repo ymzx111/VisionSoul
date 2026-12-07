@@ -21,9 +21,11 @@ from app.core.config import Settings, get_settings
 from app.main import app
 from app.services.chat import ChatService
 from app.services.chat_store import ChatStore, ChatConflict
+from app.services.c_sandbox import run_c_sandbox
 from app.services.deepseek import DeepSeekClient, DeepSeekError, ModelReply
 from app.services.images import save_image
 from app.services.local_ide import explanation_sections
+from app.services.photo_fill import canonical_no_input_checklist, extract_photo_fill, parse_photo_fill, source_tokens
 from app.services.role_store import RoleConflict, RoleStore
 from app.services.roles import RoleService
 from app.services.videos import VideoService
@@ -58,9 +60,99 @@ int main(void) {
 四、初学者易错点拆解
 漏写 `&` 会让 scanf 拿不到正确的存储地址，程序可能崩溃。
 '''
+PHOTO_FILL_TEMPLATE = '''#include <stdio.h>
+int main(void) {
+    int number;
+    if (scanf("%d", /*[1]*/) != 1) return 1;
+    printf("%d\\n", /*[2]*/);
+    return 0;
+}
+'''
 
 
 class ChatSpaceTests(unittest.TestCase):
+    def test_photo_skeleton_rejects_inserted_initialization_and_anchor_drift(self):
+        payload = {"language": "c", "template": "int main(void) {\n int count = /*[1]*/;\n return count;\n}",
+                   "answers": {"1": "1"}, "uncertain": [], "references": {"1": "0"},
+                   "version": 2, "visible_ids": [1], "anchors": {"1": {"line": 2, "text": " int count = /*[1]*/;"}}}
+        self.assertIsNone(parse_photo_fill(json.dumps(payload)).problem)
+        payload["template"] = payload["template"].replace("= /*[1]*/", "= 0; /*[1]*/")
+        self.assertIn("行号或行文", parse_photo_fill(json.dumps(payload)).problem)
+        payload.pop("version")
+        self.assertIn("赋值及分号", parse_photo_fill(json.dumps(payload)).problem)
+        loop = {"language": "c", "template": "int main(void) {\n for (int i=0; /*[1]*/; ++i) {}\n}",
+                "answers": {"1": "i < / 3"}, "references": {"1": "i < 3"}, "uncertain": []}
+        self.assertIsNone(parse_photo_fill(json.dumps(loop)).problem)
+        self.assertEqual(source_tokens('printf("a b\\n"); // comment', "c"), source_tokens('printf( "a b\\n" );', "c"))
+        self.assertNotEqual(source_tokens('printf("a b");', "c"), source_tokens('printf("ab");', "c"))
+
+    def test_photo_reference_solution_checks_skeleton_before_original_run(self):
+        payload = {"language": "c", "template": PHOTO_FILL_TEMPLATE.replace("int number;", "int number = 0;"),
+                   "answers": {"1": "&number", "2": "number"}, "uncertain": [],
+                   "references": {"1": "&number", "2": "number * 2"}}
+        reply = "[图片填空]" + json.dumps(payload) + "\n" + EXPLAIN_SOURCE
+        _, fill, detected = extract_photo_fill(reply)
+        self.assertTrue(detected)
+        self.assertIn("骨架语句不一致", fill.problem)
+
+    def test_no_input_photo_checklist_normalizes_wording_without_touching_stdin(self):
+        fields = {"输入来源与字段": "程序内固定数组", "字段分隔符": "空白", "输入样例结构": "固定数组，无需输入",
+                  "异常与边界规则": "三个元素", "计算与统计口径": "求和", "输出格式要求": "整数和换行"}
+        answer = '[题意核对]' + json.dumps(fields, ensure_ascii=False) + '\n[文件名: sum.c]\n```c\nint main(void){return 0;}\n```'
+        from app.services.source_files import validate_task_checklist
+        checked = validate_task_checklist(canonical_no_input_checklist(answer))
+        self.assertEqual((checked["字段分隔符"], checked["输入样例结构"]), ("无", "不适用"))
+        stdin_answer = answer.replace("return 0;", 'int n; scanf("%d", &n); return 0;')
+        self.assertEqual(canonical_no_input_checklist(stdin_answer), stdin_answer)
+
+    def test_photo_self_check_reuses_existing_single_delivery_retry(self):
+        bad = {"language": "c", "template": PHOTO_FILL_TEMPLATE.replace("int number;", "int number=0;"),
+               "answers": {"1": "&number", "2": "number"}, "uncertain": [],
+               "references": {"1": "&number", "2": "number * 2"}}
+        request = self.photo_request(bad)
+        self.answers[0] = self.answers[0].replace(EXPLAIN_SOURCE.splitlines()[0] + "\n", "", 1)
+        good = {**bad, "template": PHOTO_FILL_TEMPLATE}
+        self.answers.append("[图片填空]" + json.dumps(good) + "\n" + EXPLAIN_SOURCE)
+        with (self.api() as api, patch("app.api.routes.chat.is_local_browser", return_value=True),
+              patch("app.services.local_ide.open_source_editor", return_value=("saved", "已保存")),
+              patch("app.services.local_ide.show_sandbox_result", return_value=True)):
+            response = api.post("/api/chat/messages", json=request)
+        self.assertEqual(response.status_code, 200, response.text)
+        source = response.json()["local_source"]
+        self.assertNotIn("int number=0;", source["fill_review_view"]["evidence"]["source"])
+        self.assertEqual(len(self.calls), 2)
+        self.assertIn("图片填空自检未通过", self.serialized())
+        self.assertIn("源码前须有且仅有一条", self.serialized())
+
+    def test_grounded_photo_uses_actual_four_in_chat_desktop_history_and_replay(self):
+        template = ('#include <stdio.h>\nint main(void) {\n int a[5]={-3,0,2,-1,4};\n'
+                    ' int count=/*[1]*/;\n for(int i=0;i<5;++i) { if(/*[2]*/) ++count; }\n'
+                    ' printf("%d\\n",count);\n return 0;\n}\n')
+        corrected = template.replace("/*[1]*/", "0").replace("/*[2]*/", "a[i]<0")
+        corrected = corrected.replace("int count=0;", "int count=0; // 计数从零开始")
+        reply = (EXPLAIN_SOURCE.split("[文件名:")[0] + '[原答试跑]\n实际输出为 3，错空是 [8]。\n'
+                 + '[文件名: negative.c]\n```c\n' + corrected + '```\n'
+                 + '```visionsoul-cases\n[{"name":"题面样例","stdin":"","expected":"2"}]\n```\n'
+                 + "一、题意与整体思路" + EXPLAIN_SOURCE.split("一、题意与整体思路")[1])
+        request = self.photo_request({"language": "c", "template": template, "answers": {"1": "1", "2": "a[i]<=0"},
+                                      "uncertain": [], "references": {"1": "0", "2": "a[i]<0"}}, reply)
+        with (self.api() as api, patch("app.api.routes.chat.is_local_browser", return_value=True),
+              patch("app.services.local_ide.open_source_editor", return_value=("saved", "已保存")),
+              patch("app.services.local_ide.show_sandbox_result", return_value=True) as viewer):
+            response = api.post("/api/chat/messages", json=request)
+            self.assertEqual(response.status_code, 200, response.text)
+            turn = response.json()
+            content = turn["assistant_message"]["content"]
+            self.assertIn("实际 4", content)
+            self.assertNotIn("实际输出为 3", content)
+            self.assertNotIn("[8]", content)
+            self.assertIn("实际 4", "\n".join(viewer.call_args.kwargs["explanation"]))
+            saved = api.get(f'/api/chat/conversations/{turn["conversation_id"]}?space=explain').json()
+            self.assertEqual(saved["messages"][-1]["content"], content)
+            replay = api.post("/api/chat/messages", json=request).json()
+            self.assertEqual(replay["assistant_message"]["content"], content)
+            self.assertEqual(len(self.calls), 1)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="visionsoul-space-test-")
         self.addCleanup(self.temp.cleanup)
@@ -219,6 +311,110 @@ class ChatSpaceTests(unittest.TestCase):
                  "② 关键代码模块与变量分工：sum 记录总和。\r\n"
                  "③ 初学者易错点：先把 sum 置零。\r\n\r\n时间依据（用户校对白）：\r\n附加依据。")
         self.assertEqual(explanation_sections(reply), ["读取后求和。", "sum 记录总和。", "先把 sum 置零。"])
+
+    def photo_request(self, payload, reply=EXPLAIN_SOURCE):
+        if payload["language"] == "c" and not self.settings.c_sandbox_compiler.is_file():
+            self.skipTest("Wasm 编译器未安装")
+        buffer = BytesIO()
+        Image.new("RGB", (24, 24), "white").save(buffer, "PNG")
+        image = save_image(buffer.getvalue(), self.settings).image_id
+        self.answers.append("[图片填空]" + json.dumps(payload, ensure_ascii=False) + "\n" + reply)
+        return {"request_id": "e" * 32, "message": "讲解这道题", "space": "explain", "image_ids": [image]}
+
+    def test_answered_photo_runs_original_before_corrected_and_keeps_compiler_evidence(self):
+        request = self.photo_request({"language": "c", "template": PHOTO_FILL_TEMPLATE, "uncertain": [],
+                                      "answers": {"1": "&number", "2": "number *"},
+                                      "references": {"1": "&number", "2": "number * 2"}})
+        runs = []
+
+        def track(settings, code, language, test, **kwargs):
+            runs.append((code, test.cases))
+            return run_c_sandbox(settings, code, language, test, **kwargs)
+
+        with (self.api() as api, patch("app.api.routes.chat.is_local_browser", return_value=True),
+              patch("app.services.local_ide.open_source_editor", return_value=("saved", "已保存")),
+              patch("app.services.local_ide.show_sandbox_result", return_value=True) as viewer,
+              patch("app.services.fill_analysis.run_c_sandbox", side_effect=track),
+              patch("app.api.routes.chat.run_c_sandbox", side_effect=track)):
+            response = api.post("/api/chat/messages", json=request)
+            self.assertEqual(response.status_code, 200, response.text)
+            turn = response.json()
+            self.assertNotIn("[图片填空]", turn["assistant_message"]["content"])
+            self.assertIn("[图片填空]", self.serialized())
+            self.assertEqual(len(self.calls), 1)
+            self.assertIn('printf("%d\\n", number *);', runs[0][0])
+            self.assertIn("保存读入的整数", runs[-1][0])
+            self.assertTrue(all(cases == runs[-1][1] for _, cases in runs))
+            self.assertEqual(turn["local_source"]["python_check"]["status"], "passed")
+            self.assertEqual(len(viewer.call_args.kwargs["explanation"]), 4)
+            review = turn["local_source"]["fill_review"]
+            view = turn["local_source"]["fill_review_view"]
+            self.assertEqual([card["id"] for card in view["cards"]], [2])
+            self.assertIn("修正版用例通过", view["summary"])
+            self.assertEqual(view["evidence"]["runs"][-1]["cases"][0]["actual"].strip(), "8")
+            self.assertEqual(len(review), 4)
+            self.assertEqual(viewer.call_args.kwargs["wrong_explanation"], [tuple(row) for row in review])
+            evidence = review[0][1]
+            self.assertIn("原始作答 · 编译阶段", evidence)
+            self.assertIn("error:", evidence)
+            self.assertIn("修正版（同一组用例）", evidence)
+            self.assertIn("实际 8", evidence)
+            before_replay = len(runs)
+            replay = api.post("/api/chat/messages", json=request).json()
+            self.assertTrue(replay["replayed"])
+            self.assertEqual(replay["local_source"]["fill_review"], review)
+            self.assertEqual(replay["local_source"]["fill_review_view"], view)
+            self.assertEqual(len(runs), before_replay)
+            viewer.assert_called_once()
+
+    def test_blank_and_uncertain_photo_continue_to_corrected_sandbox(self):
+        for label, answers, uncertain in (("empty", {}, []), ("uncertain", {"1": "&number", "2": "x"}, [2])):
+            with self.subTest(label=label):
+                request = self.photo_request({"language": "c", "template": PHOTO_FILL_TEMPLATE, "answers": answers,
+                                              "uncertain": uncertain, "references": {"2": "number * 2"}})
+                request["request_id"] = "a" * 32 if not uncertain else "b" * 32
+                with (self.api() as api, patch("app.api.routes.chat.is_local_browser", return_value=True),
+                      patch("app.services.local_ide.open_source_editor", return_value=("saved", "已保存")),
+                      patch("app.services.local_ide.show_sandbox_result", return_value=True) as viewer,
+                      patch("app.services.photo_fill.run_c_sandbox", wraps=run_c_sandbox) as tentative):
+                    response = api.post("/api/chat/messages", json=request)
+                    self.assertEqual(response.status_code, 200, response.text)
+                    turn = response.json()
+                    self.assertEqual(turn["local_source"]["python_check"]["status"], "passed")
+                    review = viewer.call_args.kwargs["wrong_explanation"]
+                    if uncertain:
+                        notice = turn["assistant_message"]["content"].splitlines()[0]
+                        self.assertIn("[2]", notice)
+                        self.assertNotIn("[1]", notice)
+                        tentative.assert_called_once()
+                        self.assertIn('scanf("%d", &number)', tentative.call_args.args[1])
+                        self.assertIn('printf("%d\\n", number * 2)', tentative.call_args.args[1])
+                        self.assertIn("原答整体未验证", review[0][1])
+                        self.assertIn("暂定试跑", review[1][1])
+                    else:
+                        tentative.assert_not_called()
+                        self.assertEqual(review[0][0], "待提供作答")
+        self.assertEqual(len(self.calls), 2)
+
+    def test_python_photo_keeps_original_actual_output_and_corrected_result(self):
+        if not (self.settings.python_sandbox_runtime / "python.wasm").is_file():
+            self.skipTest("Python WASI 未安装")
+        code = "[文件名: double.py]\n```python\nnumber = int(input())  # 保存读入的整数\nprint(number * 2)\n```\n"
+        reply = EXPLAIN_SOURCE.split("[文件名:")[0] + code + "```visionsoul-cases" + EXPLAIN_SOURCE.split("```visionsoul-cases")[1]
+        request = self.photo_request({"language": "python", "template": "number = int(input())\nprint(___1___)\n",
+                                      "answers": {"1": "number + 2"}, "uncertain": []}, reply)
+        with (self.api() as api, patch("app.api.routes.chat.is_local_browser", return_value=True),
+              patch("app.services.local_ide.open_source_editor", return_value=("saved", "已保存")),
+              patch("app.services.local_ide.show_sandbox_result", return_value=False)):
+            response = api.post("/api/chat/messages", json=request)
+        self.assertEqual(response.status_code, 200, response.text)
+        source = response.json()["local_source"]
+        self.assertEqual(source["python_check"]["status"], "passed")
+        self.assertFalse(source["desktop_result_opened"])
+        evidence = source["fill_review"][0][1]
+        self.assertRegex(evidence, r"原始作答 · 输出不符\n[^\n]+预期 8｜实际 6")
+        self.assertRegex(evidence, r"修正版（同一组用例） · 通过\n[^\n]+预期 8｜实际 8")
+        self.assertEqual(len(self.calls), 1)
 
     def test_explanation_surfaces_two_prose_only_replies_as_delivery_error(self):
         self.answers.extend(["先把数乘以 2。", "仍然只提供思路。"])

@@ -2,8 +2,9 @@
 import re
 
 
-RUN_LABELS = {"failed": "失败", "mismatch": "输出不符", "passed": "通过", "ran": "已试跑",
-              "awaiting_input": "等待输入", "limit": "资源受限", "busy": "沙箱忙", "unavailable": "沙箱不可用"}
+RUN_LABELS = {"failed": "失败", "mismatch": "输出不符", "passed": "通过", "ran": "仅试跑",
+              "awaiting_input": "缺输入", "limit": "达到资源上限", "busy": "沙箱忙", "unavailable": "沙箱不可用",
+              "awaiting_file": "缺数据文件", "file_unused": "未读取数据文件"}
 SYMBOL = re.compile(r"\b[A-Za-z_]\w*\b", re.ASCII)
 STRUCTURE = {"int", "long", "char", "void", "float", "double", "for", "while", "if", "return", "scanf", "printf",
              "else", "print", "range", "in", "def", "input", "main", "d", "n"}
@@ -30,17 +31,40 @@ def diagnostic_line(diagnostic: str) -> str:
 
 
 def evidence_text(runs: list[dict]) -> str:
+    def result_lines(case: dict) -> str:
+        phase = {"compile": "编译阶段", "run": "运行阶段"}.get(case["phase"], "")
+        exit_code = f'退出码 {case["exit_code"]}' if case["exit_code"] not in {None, 0} else ""
+        facts = [case["name"], *filter(None, (phase, exit_code)), f'输入 {short(case["stdin"])}',
+                 f'预期 {short(case["expected"])}', f'实际 {short(case["actual"])}']
+        if case["diagnostic"]:
+            facts.append(diagnostic_line(case["diagnostic"]))
+        text = "｜".join(facts)
+        if diff := case["difference"]:
+            text += (f'\n首个差异（第 {diff["line"]} 行第 {diff["column"]} 列）'
+                     f'\n预期片段 {diff["expected"]}\n实际片段 {diff["actual"]}')
+        return text
+
     blocks = []
     for run in runs:
         changes = " ".join(f"[{number}]" for number in run["changed"])
-        heading = f'{run["label"]}（替换 {changes}）' if changes else run["label"]
-        if run["phase"] == "compile" and (error := diagnostic_line(run["diagnostic"])):
-            blocks.append(f"{heading}：{error}")
+        heading = f'试跑 {run["number"]} · {run["label"]}'
+        if changes:
+            heading += f"（替换 {changes}）"
+        if run["syntax"]:
+            diagnostics = []
+            for site in run["diagnostics"]:
+                if site["direct"]:
+                    location = f'（对应空位 [{site["blanks"][0]}]）'
+                elif site["blanks"]:
+                    location = "（同一行候选 " + " ".join(f"[{number}]" for number in site["blanks"]) + "）"
+                else:
+                    location = ""
+                diagnostics.append(f'{site["message"]}{location}')
+            detail = "\n".join(diagnostics) or diagnostic_line(run["diagnostic"]) or run["detail"]
+            blocks.append(f"{heading} · 编译阶段\n{detail}")
         elif run["cases"]:
-            cases = [f'{case["name"]}｜输入 {short(case["stdin"])}｜预期 {short(case["expected"])}｜实际 {short(case["actual"])}'
-                     + (f'｜{diagnostic_line(case["diagnostic"])}' if case["diagnostic"] else "")
-                     for case in run["cases"]]
-            blocks.append(f'{heading} · {RUN_LABELS.get(run["status"], run["status"])}\n' + "\n".join(cases))
+            cases = "\n".join(result_lines(case) for case in run["cases"])
+            blocks.append(f'{heading} · {RUN_LABELS.get(run["status"], run["status"])}\n{cases}')
         else:
             blocks.append(f'{heading}：{run["detail"]}')
     return "\n\n".join(blocks)
@@ -82,8 +106,8 @@ def describe_error(lines: list[str], row: dict, answer: str, reference: str, run
     first, last = row["source_line"], row["source_end_line"]
     before, after = neighbors(lines, first, last)
     current = lines[first - 1]
-    comparisons = [runs[index] for index in row["evidence_runs"] if row["id"] in runs[index]["changed"]]
-    probe = comparisons[-1] if comparisons else None
+    supporting_run = row["supporting_run"]
+    probe = runs[supporting_run] if supporting_run is not None else None
     check = ""
     if "requires pointer operand" in compiler and re.search(r'\bscanf\s*\(\s*"%d"\s*,', current):
         kind = "指针解引用与整数下标混淆"
@@ -113,52 +137,73 @@ def describe_error(lines: list[str], row: dict, answer: str, reference: str, run
     elif re.search(r"\b(?:for|while|range)\b", current):
         kind = "循环边界或条件待核对"
         effect = "这一条件控制下文循环体的执行次数。按输入列出首末下标，再核对输出差异能否由漏算或多算解释。"
+    elif row["classification"] == "located" and probe and probe["status"] == "passed":
+        kind = "单空对照定位"
+        effect = "保持同一输入和其余空位，替换这一空后通过本轮断言。可对照前后运算说明这个变化。"
     else:
         kind = "局部数据流待核对"
-        effect = "沿上文的赋值和下文的读取追踪当前值。仅凭输出差异无法认定是哪一条语句改变了值。"
+        effect = "沿上文的赋值和下文的读取追踪当前值。现有证据不足以认定是哪一条语句造成问题。"
 
     context = "\n".join(part for part in (f"上文 {before}。" if before else "",
         f"当前 {shown_line(lines, first)}。 {effect}", f"下文 {after}。" if after else "") if part)
     suggestion = row["hint"]
-    if probe:
+    if probe and probe["status"] == "passed" and len(probe["compared"]) > 1:
+        participants = "、".join(f"[{number}]" for number in probe["compared"])
+        suggestion = f"将 {participants} 作为一组核对。本空可换为 {short(reference)}，两处一同替换后通过所给用例。"
+    elif probe and row["status"] == "suspect":
         if probe["status"] == "passed":
             detail = "该对照在所给用例中通过。"
-        elif runs[0]["phase"] == "compile" and probe["phase"] != "compile":
+        elif runs[0]["syntax"] and not probe["syntax"]:
             detail = "该对照已能运行，其他空位仍按后续输出核对。"
         else:
-            detail = "该对照改善了现有用例，仍需核对其余差异。"
+            detail = "该对照尚未通过全部验收，留意剩余诊断。"
         suggestion = f"{check}将 `{short(answer)}` 换成参考片段 `{short(reference)}`。{detail}"
     return context, kind, suggestion
 
 
-def wrong_explanation(report: dict, source: str, answers: dict[int, str], references: dict[int, str],
-                      line: int | None) -> list[tuple[str, str]]:
+def wrong_explanation(report: dict, source: str, answers: dict[int, str],
+                      references: dict[int, str]) -> list[tuple[str, str]]:
     lines = source.split("\n")
     reviewed = [row for row in report["blanks"] if row["status"] != "matches"]
-    suspects = [row for row in reviewed if row["status"] == "suspect"]
-    candidates = [row for row in reviewed if row["status"] == "coupled"]
+    located_blanks = [row for row in reviewed if row["classification"] == "located"]
+    candidates = [row for row in reviewed if row["classification"] == "candidate"]
+    unverified = [row for row in reviewed if row["classification"] == "unverified"]
     runs = report["runs"]
-    bad = runs[0]["status"] in {"failed", "mismatch", "limit"}
-    aligned = any(row["source_line"] <= line <= row["source_end_line"] for row in reviewed) if line else False
-    located = [f'[{row["id"]}]（第 {row["source_line"]} 行）' for row in suspects]
-    if line and not aligned and 1 <= line <= len(lines):
-        located.append(shown_line(lines, line))
-    locations = ["定位 " + "、".join(located)] if located else []
+    bad = runs[0]["status"] in {"failed", "mismatch"}
+    sites = runs[0]["diagnostics"]
+    outside = list(dict.fromkeys(site["line"] for site in sites if not site["blanks"] and 1 <= site["line"] <= len(lines)))
+    located = [f'[{row["id"]}]（第 {row["source_line"]} 行）' for row in located_blanks]
+    located.extend(shown_line(lines, line) for line in outside)
+    locations = ["已定位 " + "、".join(located)] if located else []
     if bad and candidates:
         locations.append("待核对候选\n" + "\n".join(f'[{row["id"]}]（第 {row["source_line"]} 行）{row["analysis"]}'
                                                        for row in candidates))
+    if unverified:
+        locations.append("未验证\n" + "\n".join(f'[{row["id"]}]（第 {row["source_line"]} 行）{row["analysis"]}'
+                                                    for row in unverified))
+    matched = [f'[{row["id"]}]' for row in report["blanks"] if row["classification"] == "matches"]
+    if matched:
+        locations.append("本轮用例符合预期 " + "、".join(matched))
+    if bad:
+        checked = [f'[{row["id"]}]' for row in reviewed if row["comparison_runs"]]
+        unchecked = [f'[{row["id"]}]' for row in reviewed if not row["comparison_runs"]]
+        if checked:
+            locations.append("已做对照 " + "、".join(checked))
+        if unchecked:
+            locations.append("未做对照 " + "、".join(unchecked))
     contexts, types, suggestions, experiences = [], [], [], {}
     for row in reviewed if bad else ():
+        if row["classification"] == "unverified":
+            continue
         number = row["id"]
-        compiler = (diagnostic_line(runs[0]["diagnostic"]) if row in suspects and line
-                    and runs[0]["phase"] == "compile" and row["source_line"] <= line <= row["source_end_line"] else "")
+        compiler = next((site["message"] for site in sites if runs[0]["syntax"] and number in site["blanks"]), "")
         context, kind, suggestion = describe_error(lines, row, answers[number], references.get(number, ""), runs, compiler)
         contexts.append(f"[{number}]\n{context}")
         types.append(f'[{number}] {kind}。{row["analysis"]}')
         suggestions.append(f"[{number}] {suggestion}")
         for hit in row["experiences"]:
             experiences[hit["id"]] = hit
-    if line and not aligned and 1 <= line <= len(lines):
+    for line in outside:
         before, after = neighbors(lines, line, line)
         contexts.insert(0, "\n".join(part for part in (f"上文 {before}。" if before else "",
                            f"诊断指向 {shown_line(lines, line)}。", f"下文 {after}。" if after else "") if part))
@@ -174,7 +219,7 @@ def wrong_explanation(report: dict, source: str, answers: dict[int, str], refere
     ]
 
 
-def whole_explanation(task: str, source: str, sample: dict) -> list[str]:
+def whole_outline(task: str, source: str) -> list[tuple[str, str]]:
     lines = source.split("\n")
     inputs = [i for i, line in enumerate(lines, 1) if INPUT.search(line)]
     outputs = [i for i, line in enumerate(lines, 1) if OUTPUT.search(line)]
@@ -194,7 +239,7 @@ def whole_explanation(task: str, source: str, sample: dict) -> list[str]:
     if outputs:
         flow.append(f"生成输出\n{shown_line(lines, outputs[0])} 输出计算结果，按题意核对数据、顺序和分隔符。")
     blocks = [f"块 {index}｜{part}" for index, part in enumerate(flow, 1)]
-    return [task.strip() or "模板中的声明、赋值和控制流确定了各空之间的联系。",
-            "\n\n".join(blocks) or "沿左侧源码核对变量初始化、关键计算和结果输出。",
-            evidence_text([sample]),
-            "对照代码先核对变量何时赋值、何时读取，再检查条件和输出。「错题讲解」列出本轮的定位与改法。"]
+    return [
+        ("题意与整体思路", task.strip() or "模板中的声明、赋值和控制流确定了各空之间的联系。"),
+        ("代码流程", "\n\n".join(blocks) or "沿源码核对变量初始化、关键计算和结果输出。"),
+    ]

@@ -1,0 +1,287 @@
+"""Read photo fill evidence from the same model reply as the complete solution."""
+from dataclasses import dataclass
+import json
+import re
+from time import perf_counter
+from typing import Callable, Iterable
+import tokenize
+from io import StringIO
+
+from app.core.config import Settings
+from app.services.c_sandbox import run_c_sandbox
+from app.services.fill_analysis import (
+    Language, MAX_RUNS, TEMPLATE_TOKEN, analyze_fill, filled_source, marker_matches, run_summary, template_blanks,
+)
+from app.services.fill_review import evidence_text, whole_outline
+from app.services.fill_presentation import ReviewSections, compact_review
+from app.services.python_sandbox import PythonCheck, PythonTest, run_python_sandbox
+from app.services.source_files import FENCE_BLOCK, TASK_CHECKLIST_LINE, parse_generated_code_or_infer
+
+
+IMAGE_FILL_TASK = """本轮附有题目图片。若图片是 C 或 Python 代码填空题，仍按完整题规范交付正确源码、中文注释、自测和四段讲解，即使图片只有部分作答或完全空白。
+转写与解题分开处理：先逐字转写骨架，空位外严禁补值、插入分号或改语句。例如 int count = /*[2]*/; 不可变成 int count = 0; /*[2]*/;。图中不完整的学生作答也保留原样。语法错误不等于识读不确定：能读清的 `0 +`、`i < / 3` 或 `*(p + / i)` 均原样放入 answers，不因语法不合法放入 uncertain。实际输出、退出码、试跑结论及错空数量由后端实测填写，不要在讲解里猜测或声称已运行。
+保留原有 [题意核对] 的六个中文键，它是独立清单，不可混入填空字段。无输入题的「字段分隔符」写「无」，「输入样例结构」写「不适用」。在该清单后、文件名之前额外输出一行 [图片填空] 加另一份 JSON。只在图片是填空题时输出，普通完整题不要加此行。示例：[图片填空]{"language":"c","template":"原始代码骨架，含 /*[1]*/ 和 /*[2]*/","answers":{"1":"图片中可确认的作答"},"uncertain":[2],"references":{"1":"参考片段","2":"参考片段"}}
+template 尽量逐字保留空位外的原始代码、换行和缩进，用 JSON 转义换行；C 用 /*[编号]*/，Python 用 ___编号___。保留原有编号，无编号时按顺序编号。answers 只写图中能确认或用户明确补充的原作答，空白用空对象，勿把题目印刷文字、猜测或参考片段当作作答。uncertain 只列需用户确认的编号（字迹或是否填过不清楚），不把明确空白列为存疑；不要为局部存疑停下整题。若用户补充或更正存疑空位，按最新作答重新交付和验证。references 写与本轮修正版一致、可直接代入骨架的最小片段；修正版须只替换空位并加注释，其他语句不改。骨架无法可靠恢复时也输出此标记，可把 template 留空，继续正常交付。已有可读题意就构造最小自测并给出预期，不声称你已实跑。
+JSON 另加 version:2、visible_ids（图中全部空号）和 anchors。anchors 按空号记录从图片独立读到的该行原文，例如 "anchors":{"2":{"line":4,"text":"    int count = /*[2]*/;"}}。不要从修正版反推骨架。输出前核对图中编号、骨架与 anchors 一致，参考片段代入后与完整源码逐语句相同。"""
+PHOTO_FILL_LINE = re.compile(r"^[ \t]*\[图片填空\][ \t]*([^\r\n]*)\r?\n?", re.M)
+MAX_TEMPLATE_LENGTH = 16_000
+MAX_SNIPPET_LENGTH = 1_000
+
+
+def blank_labels(numbers: Iterable[int]) -> str:
+    return "、".join(f"[{number}]" for number in sorted(numbers))
+
+
+@dataclass(frozen=True)
+class PhotoFill:
+    language: Language
+    template: str
+    answers: dict[int, str]
+    uncertain: frozenset[int]
+    references: dict[int, str]
+    numbers: frozenset[int]
+    problem: str | None = None
+
+    @property
+    def missing(self) -> frozenset[int]:
+        return self.numbers - self.answers.keys() - self.uncertain
+
+    @property
+    def notice(self) -> str:
+        if self.problem:
+            return "原答转写待核对：" + self.problem + " 整题解法继续验证。"
+        return f"请核对图片里的空位 {blank_labels(self.uncertain)}。整题解法和自测继续。" if self.uncertain else ""
+
+
+def source_tokens(source: str, language: Language):
+    if language == "c":
+        clean = TEMPLATE_TOKEN["c"].sub(lambda m: " " if m[0].startswith(("//", "/*")) else m[0], source)
+        return re.findall(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[A-Za-z_]\w*|\d+(?:\.\d+)?|==|!=|<=|>=|\+\+|--|&&|\|\||<<|>>|\+=|-=|\S', clean)
+    return [(token.type, token.string) for token in tokenize.generate_tokens(StringIO(source).readline)
+            if token.type not in {tokenize.COMMENT, tokenize.NL, tokenize.ENDMARKER}]
+
+
+def skeleton_problem(data: dict, fill: PhotoFill) -> str | None:
+    if data.get("version") == 2:
+        ids = data.get("visible_ids")
+        if (not isinstance(ids, list) or any(type(number) is not int for number in ids)
+                or len(ids) != len(fill.numbers) or set(ids) != fill.numbers):
+            return "图中空号与骨架空号不一致。"
+        anchors = data.get("anchors")
+        if not isinstance(anchors, dict) or set(anchors) != {str(number) for number in fill.numbers}:
+            return "缺少部分空位的原图行核对记录。"
+        lines = fill.template.splitlines()
+        for blank in template_blanks(fill.template, fill.language):
+            anchor = anchors[str(blank.id)]
+            if (not isinstance(anchor, dict) or type(anchor.get("line")) is not int
+                    or anchor["line"] != blank.line or anchor.get("text") != lines[blank.line - 1]):
+                return f"空位 [{blank.id}] 的行号或行文与原图行记录不一致。"
+    for blank in template_blanks(fill.template, fill.language):
+        prefix = fill.template[:blank.start].rsplit("\n", 1)[-1]
+        if fill.language == "c" and re.search(r"^\s*(?:int|long|float|double|char)\s+\w+\s*=[^;]+;\s*$", prefix):
+            return f"空位 [{blank.id}] 前已出现完整赋值及分号，需核对是否把参考值插入了骨架。"
+    return None
+
+
+def parse_photo_fill(payload: str) -> PhotoFill:
+    data = json.loads(payload)
+    if not isinstance(data, dict):
+        raise ValueError("图片填空数据不是对象")
+    language, template = data.get("language"), data.get("template")
+    if language not in ("c", "python") or not isinstance(template, str) or len(template) > MAX_TEMPLATE_LENGTH:
+        raise ValueError("图片填空的语言或题目骨架无效")
+    template = template.replace("\r\n", "\n").replace("\r", "\n")
+    numbers = frozenset(blank.id for blank in template_blanks(template, language))
+
+    uncertain = data.get("uncertain")
+    if not isinstance(uncertain, list) or any(type(number) is not int or number not in numbers for number in uncertain):
+        raise ValueError("存疑编号与模板不符")
+    doubts = set(uncertain)
+
+    def snippets(key: str) -> dict[int, str]:
+        values = data.get(key) if key == "answers" else data.get(key, {})
+        if not isinstance(values, dict):
+            raise ValueError("片段必须按空位编号提供")
+        checked = {}
+        for number, value in values.items():
+            if not re.fullmatch(r"[1-9][0-9]{0,2}", number) or int(number) not in numbers:
+                raise ValueError("片段编号与模板不符")
+            slot = int(number)
+            if not isinstance(value, str) or not value.strip() or len(value) > MAX_SNIPPET_LENGTH or next(marker_matches(value, language), None):
+                if key == "answers":
+                    doubts.add(slot)
+                continue
+            checked[slot] = value.replace("\r\n", "\n").replace("\r", "\n")
+        return checked
+
+    # A slot marked uncertain stays unconfirmed even if the model also suggested a reading.
+    answers = {number: value for number, value in snippets("answers").items() if number not in doubts}
+    fill = PhotoFill(language, template, answers, frozenset(doubts), snippets("references"), numbers)
+    return PhotoFill(language, template, answers, fill.uncertain, fill.references, numbers, skeleton_problem(data, fill))
+
+
+UNREADABLE = "图片填空骨架未能可靠提取，原答未验证。整题解法和自测继续。"
+
+
+def canonical_no_input_checklist(reply: str) -> str:
+    """Normalize a declared, source-confirmed no-input checklist to its allowed form."""
+    marker = TASK_CHECKLIST_LINE.search(reply)
+    if not marker:
+        return reply
+    tail = reply[marker.end():]
+    payload = tail.lstrip()
+    try:
+        fields, end = json.JSONDecoder().raw_decode(payload)
+        filename, code = parse_generated_code_or_infer(reply)
+    except ValueError:
+        return reply
+    if not isinstance(fields, dict):
+        return reply
+    declared = fields.get("输入来源与字段", "")
+    structure = fields.get("输入样例结构", "")
+    if (not isinstance(declared, str) or not isinstance(structure, str)
+            or not re.search(r"无需|无输入|无外部|不需要|固定|内部", declared)
+            or not re.search(r"无需|无输入|不需要|固定|不适用", structure)):
+        return reply
+    language = "c" if filename.endswith(".c") else "python"
+    try:
+        tokens = source_tokens(code, language)
+    except (SyntaxError, tokenize.TokenError):
+        return reply
+    names = set(tokens if language == "c" else (value for kind, value in tokens if kind == tokenize.NAME))
+    if names.intersection({"scanf", "getchar", "fgets", "gets", "stdin", "fopen", "input", "open", "read", "readline", "argv"}):
+        return reply
+    fields["字段分隔符"], fields["输入样例结构"] = "无", "不适用"
+    start = marker.end() + len(tail) - len(payload)
+    return reply[:start] + json.dumps(fields, ensure_ascii=False) + payload[end:]
+
+
+def extract_photo_fill(reply: str) -> tuple[str, PhotoFill | None, bool]:
+    normalized = reply.replace("\r\n", "\n")
+    start = 0
+    metadata = []
+    prose = []
+
+    def extract(match: re.Match) -> str:
+        metadata.append(match[1])
+        return ""
+
+    for block in FENCE_BLOCK.finditer(normalized):
+        prose.extend((PHOTO_FILL_LINE.sub(extract, normalized[start:block.start()]), block[0]))
+        start = block.end()
+    prose.append(PHOTO_FILL_LINE.sub(extract, normalized[start:]))
+    cleaned = canonical_no_input_checklist("".join(prose)) if metadata else "".join(prose)
+    if not metadata:
+        return reply, None, False
+    try:
+        fill = parse_photo_fill(metadata[0]) if len(metadata) == 1 else None
+    except (ValueError, RecursionError):
+        fill = None
+    if fill and not fill.problem and fill.numbers <= fill.references.keys():
+        try:
+            _, code = parse_generated_code_or_infer(cleaned)
+            reference_source, _ = filled_source(fill.template, template_blanks(fill.template, fill.language), fill.references)
+            problem = ("参考片段代入后与修正版的骨架语句不一致。" if source_tokens(reference_source, fill.language) != source_tokens(code, fill.language) else None)
+        except (ValueError, SyntaxError, tokenize.TokenError):
+            problem = "参考片段无法还原为可核对的完整源码。"
+        if problem:
+            fill = PhotoFill(fill.language, fill.template, fill.answers, fill.uncertain, fill.references, fill.numbers, problem)
+    notice = fill.notice if fill else UNREADABLE
+    return f"{notice}\n\n{cleaned}" if notice else cleaned, fill, True
+
+
+def pending_review(fill: PhotoFill | None) -> list[tuple[str, str]]:
+    if fill is None:
+        return [("题面待核对", UNREADABLE)]
+    if fill.problem:
+        return [("原答转写待核对", fill.notice)]
+    if not fill.answers and not fill.uncertain:
+        return [("待提供作答", "图片中的空位为空白。提交作答后，可在这里查看原答和错题讲解。")]
+    return [("原答未验证", fill.notice or "本轮未取得可用于原答对照的沙箱试跑结果。")]
+
+
+def trial_summary(label: str, check: PythonCheck, start: float, number: int = 1) -> dict:
+    return {**run_summary(label, [], check, round((perf_counter() - start) * 1000)),
+            "number": number, "syntax": check.status == "failed" and check.phase == "compile", "diagnostics": []}
+
+
+def verify_photo_fill(settings: Settings, fill: PhotoFill, test: PythonTest,
+                      run_corrected: Callable[[PythonTest], PythonCheck], task: str
+                      ) -> tuple[PythonCheck, list[tuple[str, str]]]:
+    if fill.problem or (not fill.answers and not fill.uncertain):
+        return run_corrected(test), pending_review(fill)
+
+    incomplete = fill.missing | fill.uncertain
+    if incomplete:
+        facts = []
+        if fill.uncertain:
+            facts.append(fill.notice)
+        if fill.missing:
+            facts.append(f"图片未填写空位 {blank_labels(fill.missing)}。")
+        runs = []
+        if fill.answers and incomplete <= fill.references.keys():
+            values = {**fill.references, **fill.answers}
+            source, _ = filled_source(fill.template, template_blanks(fill.template, fill.language), values)
+            start = perf_counter()
+            trial = (run_c_sandbox(settings, source, "c", test) if fill.language == "c"
+                     else run_python_sandbox(settings, source, test))
+            runs.append(trial_summary("暂定试跑（缺失空位由参考片段补齐）", trial, start))
+            facts.append("使用可确认作答进行暂定试跑，原答整体未验证。暂定结果不用于判定未确认空位。")
+        else:
+            facts.append("未取得可运行的原答，原答未验证。")
+        start = perf_counter()
+        corrected = run_corrected(test)
+        runs.append(trial_summary("修正版", corrected, start, len(runs) + 1))
+        return corrected, [("原答待补齐或核对", "\n".join(facts)), ("实测试跑证据", evidence_text(runs))]
+
+    analysis = analyze_fill(settings, fill.language, fill.template, fill.answers, fill.references, test, task,
+                            max_runs=MAX_RUNS - 1)
+    start = perf_counter()
+    corrected = run_corrected(test)
+    result = trial_summary("修正版（同一组用例）", corrected, start, len(analysis.report["runs"]) + 1)
+    review = analysis.review.copy()
+    heading, evidence = review[0]
+    review[0] = (heading, "原答按图片及用户确认的作答组装。结论以本轮用例为限。\n\n"
+                 + evidence + "\n\n" + evidence_text([result]))
+    return corrected, ReviewSections(review, compact_review(analysis.report, analysis.source, fill.references, corrected=result))
+
+
+def grounded_photo_reply(reply: str, review, check: PythonCheck | None) -> str:
+    """Render result claims solely from the run record, including saved history."""
+    try:
+        filename, code = parse_generated_code_or_infer(reply)
+    except ValueError:
+        return "本轮未取得完整源码，原答和修正版的运行状态请查看沙箱记录。"
+    blocks = list(FENCE_BLOCK.finditer(reply.replace("\r\n", "\n")))
+    cases = next((block[0] for block in blocks if block["language"] == "visionsoul-cases"), "")
+    metadata = "\n".join(line for line in FENCE_BLOCK.sub("", reply).splitlines()
+                         if re.match(r"^\[(?:题意核对|需要数据文件|输出文件|逐行验收)(?:\]|[ :：])", line))
+    language = "c" if filename.endswith(".c") else "python"
+    view = getattr(review, "view", None)
+    if view:
+        facts = view["summary"]
+        evidence = evidence_text([view["evidence"]["runs"][0], view["evidence"]["runs"][-1]])
+        pitfalls = "\n".join(f'空位 [{card["id"]}]：{card["reason"]} 修改建议 `{card["answer"]}` → `{card["replacement"]}`。'
+                              if card["replacement"] is not None else f'空位 [{card["id"]}]：{card["reason"]}' for card in view["cards"])
+    else:
+        facts = "\n".join(title + "。" + body for title, body in review) or "运行状态以本轮沙箱记录为准。"
+        evidence = (evidence_text([trial_summary("修正版", check, perf_counter())]) if check else
+                    "历史记录保留验证状态，本机输入与运行详情请查看当前沙箱窗口。")
+        pitfalls = "先核对输入读取、循环范围与结果输出，存疑作答确认后再做逐空判断。"
+    flow = whole_outline("", code)[1][1]
+    notice = (review[0][1].splitlines()[0] + "\n\n") if review and not view else ""
+    return (f'{notice}{metadata}\n[文件名: {filename}]\n```{language}\n{code.rstrip()}\n```\n{cases}\n'
+            f'一、题意与整体思路\n本轮按下面的代码流程读取、处理并输出数据。\n{facts}\n\n'
+            f'二、分代码块逐段精讲\n{flow}\n\n'
+            f'三、样例执行过程推演\n以下为沙箱实测记录。\n{evidence}\n\n'
+            f'四、初学者易错点拆解\n{pitfalls}')
+
+
+def restored_photo_reply(reply: str, result: dict) -> str:
+    review = result.get("fill_review")
+    if not review:
+        return reply
+    if view := result.get("fill_review_view"):
+        review = ReviewSections(review, view)
+    check = PythonCheck.model_validate(result["python_check"]) if result.get("python_check") else None
+    return grounded_photo_reply(reply, review, check)

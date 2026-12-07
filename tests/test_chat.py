@@ -186,7 +186,7 @@ class ChatTests(unittest.TestCase):
             service = ChatService(self.settings, self.service.client)
         messages, options = payloads[-1]
         prompt = messages[0]["content"]
-        self.assertTrue(prompt.startswith("【本话题首次核对的原题约束】"))
+        self.assertTrue(prompt.startswith("【本话题最新确认的题目约束】"))
         for expected in ("grades.txt", "非法或越界成绩报警继续", "grades_report.txt", "完整单文件源码", "沙箱授权"):
             self.assertIn(expected, prompt)
         self.assertNotIn("标准输入占位", prompt)
@@ -720,7 +720,7 @@ int main() // 定义主函数
             self.assertEqual(rejected["status"], "error")
             self.assertIn("当前版本支持 Python 和 C", rejected["detail"])
             self.assertFalse(self.settings.local_source_workspace.exists())
-            snapshot = ("int main() { return 0; }", root / "main.cpp", "cpp", False, None, None)
+            snapshot = ("int main() { return 0; }", root / "main.cpp", "cpp", False, None, None, (None, None))
             with patch("app.api.routes.chat.source_snapshot", return_value=snapshot):
                 rerun = client.post("/api/chat/sandbox-runs", json={"run_id": "b" * 32})
             self.assertEqual(rerun.status_code, 422, rerun.text)

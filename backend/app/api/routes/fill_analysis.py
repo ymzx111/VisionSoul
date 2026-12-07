@@ -121,11 +121,12 @@ def analyze(body: AnalysisRequest, request: Request, settings: SettingsDep) -> d
         try:
             desktop = open_fill_source(settings, body.language, analysis.source, analysis.original,
                                        origin=f"{request.url.scheme}://{request.url.netloc}",
-                                       explanation=analysis.explanation, review=analysis.review)
+                                       outline=analysis.outline, review=analysis.review)
         except (OSError, ValueError):
             logger.warning("填空解析的桌面交付失败", exc_info=True)
             desktop = {"opened": False}
-        return {**analysis.report, "desktop": desktop, "wrong_explanation": analysis.review}
+        return {**analysis.report, "desktop": desktop, "wrong_explanation": analysis.review,
+                "review_view": analysis.review.view}
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     except OSError as exc:

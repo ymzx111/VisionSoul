@@ -25,12 +25,14 @@ from app.services.python_sandbox import (
     ApprovedFile, PythonCheck, PythonTest, check_python_before_data, debug_python, run_python_sandbox,
 )
 from app.services.sandbox_output import (
-    c_text_output, declared_text_output, python_text_output, save_sandbox_output,
+    c_text_output, declared_text_output, python_text_output, save_sandbox_output, text_output_problem,
 )
 from app.services.source_files import CODE_REQUEST, DELIVERY_LANGUAGE_MESSAGE
 from app.services.sandbox_diagnostics import diagnose_run
+from app.services.photo_fill import grounded_photo_reply, pending_review, restored_photo_reply, verify_photo_fill
 from app.services.file_row_check import requests_row_check
 from app.services.task_experience import ExperienceHit
+from app.services.task_requirements import output_requirements
 
 router = APIRouter(prefix="/api/chat", tags=["伙伴对话"])
 Identifier = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
@@ -68,6 +70,8 @@ class LocalSourceResult(BaseModel):
     python_run_id: Identifier | None = None
     sandbox_run_id: Identifier | None = None
     desktop_result_opened: bool | None = None
+    fill_review: list[tuple[str, str]] | None = None
+    fill_review_view: dict | None = None
 
 
 class ChatMessage(BaseModel):
@@ -157,6 +161,7 @@ def conversation(
             for message in messages:
                 if message["id"] in results:
                     message["local_source"] = results[message["id"]]
+                    message["content"] = restored_photo_reply(message["content"], message["local_source"])
         video_context = item.pop("video_context", None)
         context = json.loads(video_context) if video_context else None
         if context and item.get("video_id"):
@@ -218,6 +223,16 @@ def route_sandbox_input(test: PythonTest, mode: str) -> PythonTest:
     return test
 
 
+def check_output_layout(check: PythonCheck, screen_label: str | None, tail_label: str | None) -> PythonCheck:
+    # 比对沙箱原始输出，保留屏幕与文件内容的边界。
+    if (screen_label or tail_label) and check.status in {"passed", "ran"}:
+        streams = (case.stdout for case in check.case_results) if check.case_results else (check.stdout,)
+        for stream in streams:
+            if problem := text_output_problem(stream, screen_label, tail_label):
+                return check.model_copy(update={"status": "failed", "detail": problem})
+    return check
+
+
 @router.post("/sandbox-runs", response_model=SandboxRerunResult, summary="补充输入并在本机重新试跑源码")
 @router.post("/python-runs", response_model=SandboxRerunResult, include_in_schema=False)
 def rerun_source(body: SandboxRerun, request: Request, settings: Annotated[Settings, Depends(get_settings)]) -> dict:
@@ -226,7 +241,7 @@ def rerun_source(body: SandboxRerun, request: Request, settings: Annotated[Setti
     snapshot = source_snapshot(body.run_id)
     if snapshot is None:
         raise HTTPException(404, "这份源码的试跑入口已失效，请在新的代码回复中试跑。")
-    code, source, language, requires_file, output_name, row_check = snapshot
+    code, source, language, requires_file, output_name, row_check, output_layout = snapshot
     if language not in {"python", "c"}:
         raise HTTPException(422, DELIVERY_LANGUAGE_MESSAGE)
     original_code = code
@@ -247,7 +262,7 @@ def rerun_source(body: SandboxRerun, request: Request, settings: Annotated[Setti
             raise HTTPException(503, "本机 C 沙箱已关闭。")
         code, output_name = c_text_output(code, output_name)
         check = run_c_sandbox(settings, code, language, test)
-    check = save_sandbox_output(settings.local_source_workspace, output_name, check)
+    check = save_sandbox_output(settings.local_source_workspace, output_name, check_output_layout(check, *output_layout))
     check = diagnose_run(check, original_code, language, code)
     check = check.model_copy(update={"input_mode": mode})
     if body.approved_file:
@@ -274,17 +289,23 @@ def send_message(body: SendMessage, request: Request, service: Annotated[ChatSer
                     stored = LocalSourceResult.model_validate(result).model_dump(mode="json", exclude={
                         "sandbox_run_id", "python_run_id", "desktop_result_opened",
                     })
-                    if body.python_test and body.python_test.has_local_data and stored["python_check"]:
-                        check = stored["python_check"]
-                        detail = "已使用本轮提供的数据尝试验证。历史记录保留验证状态。"
-                        stored["python_check"] = {"status": check["status"], "detail": detail,
-                                                  "exit_code": check["exit_code"], "attempts": check["attempts"],
-                                                  "expectation_pending": check["expectation_pending"]}
-                        if stored["status"] == "error":
-                            stored["detail"] = detail
-                    service.store.save_explanation_result(body.request_id, stored)
+                    if body.python_test and body.python_test.has_local_data:
+                        stored["fill_review"] = None
+                        stored["fill_review_view"] = None
+                        if check := stored["python_check"]:
+                            detail = "已使用本轮提供的数据尝试验证。历史记录保留验证状态。"
+                            stored["python_check"] = {"status": check["status"], "detail": detail,
+                                                      "exit_code": check["exit_code"], "attempts": check["attempts"],
+                                                      "expectation_pending": check["expectation_pending"]}
+                            if stored["status"] == "error":
+                                stored["detail"] = detail
+                    grounded_content = turn["assistant_message"]["content"] if turn.get("_photo_fill_detected") else None
+                    if grounded_content is not None and body.python_test and body.python_test.has_local_data:
+                        grounded_content = grounded_photo_reply(grounded_content, [], None)
+                    service.store.save_explanation_result(body.request_id, stored, content=grounded_content)
                 else:
                     stored = result
+                    turn["assistant_message"]["content"] = restored_photo_reply(turn["assistant_message"]["content"], stored)
                 turn["assistant_message"]["local_source"] = stored
             return turn
     except DeepSeekError as exc:
@@ -331,6 +352,8 @@ def deliver_message(body: SendMessage, request: Request, service: ChatService) -
                             or (requires_file and (requests_row_check(reply) or requests_row_check("", task))))
         row_check, row_problem = row_acceptance(reply, model_test, required=row_required or turn.get("_source_input_mode") in {"file", "both"}) if not stdin_only or row_required else (None, None)
         active_anchor = json.loads(turn["_task_anchor"]) if turn.get("_task_anchor") else {}
+        required_output, screen_label, tail_label = output_requirements(active_anchor)
+        output_name = required_output or output_name
         if row_required and row_check and row_check.bad_row is None:
             row_problem = "逐行自测缺少坏行位置、警告与后续合法结果。"
         if row_check and not row_problem:
@@ -338,6 +361,20 @@ def deliver_message(body: SendMessage, request: Request, service: ChatService) -
         require_row_acceptance = row_required or row_check is not None or row_problem is not None
         requires_file |= require_row_acceptance
         sample_has_stdin = any(case.stdin.strip() for case in model_test.cases)
+        photo_fill = turn.get("_photo_fill")
+        photo_review = pending_review(photo_fill) if turn.get("_photo_fill_detected") else None
+        photo_compared = False
+
+        def verify_with_photo(run, test: PythonTest, language: str) -> PythonCheck:
+            nonlocal photo_compared, photo_review
+            if photo_fill is None or photo_compared:
+                return run(test)
+            if photo_fill.language != language:
+                photo_review = [("原答未验证", "图片骨架与修正版的语言不一致，修正版仍会试跑。")]
+                return run(test)
+            photo_compared = True
+            check, photo_review = verify_photo_fill(service.settings, photo_fill, test, run, task)
+            return check
 
         def show_approved_file(check: PythonCheck, mode: str) -> PythonCheck:
             if not approved:
@@ -355,7 +392,8 @@ def deliver_message(body: SendMessage, request: Request, service: ChatService) -
                                    detail=f"逐行自测未通过。{row_problem}")
             sample_available = bool(model_test.approved_file) if needs_file else bool(model_test.cases)
             if sample_available:
-                sample = save_sandbox_output(workspace, result_name, run(model_test), persist=False)
+                sample = check_output_layout(run(model_test), screen_label, tail_label)
+                sample = save_sandbox_output(workspace, result_name, sample, persist=False)
                 sample = diagnose_run(sample, code, language, runtime_code)
                 reused = turn.get("_reused_expectation") and sample.status in {"ran", "passed", "mismatch"}
                 has_reference = re.search(r"参考输出|样例输出|预期输出为|独立核算", original_task + "\n" + repair_task)
@@ -398,7 +436,8 @@ def deliver_message(body: SendMessage, request: Request, service: ChatService) -
                 if file_problem:
                     return show_approved_file(PythonCheck(status="file_unused", detail=file_problem, attempts=0), mode)
             if sample_available or approved or result_name:
-                formal = save_sandbox_output(workspace, result_name, run(formal_test))
+                formal = check_output_layout(run(formal_test), screen_label, tail_label)
+                formal = save_sandbox_output(workspace, result_name, formal)
                 return show_approved_file(diagnose_run(formal, code, language, runtime_code), mode)
             return None
 
@@ -418,15 +457,16 @@ def deliver_message(body: SendMessage, request: Request, service: ChatService) -
                 return PythonCheck(status="awaiting_input", phase="compile", attempts=0,
                                    input_mode=mode,
                                    detail="语法检查通过，但未取得非空自测输入。可重新生成代码和样例，或填写输入和参考输出试跑。")
-            check = verify_delivery(
-                lambda test: run_python_sandbox(service.settings, runtime_code, test),
-                result_name, mode, formal_test, code, runtime_code, "python")
+            def run(test: PythonTest) -> PythonCheck:
+                return verify_with_photo(lambda case: run_python_sandbox(service.settings, runtime_code, case),
+                                         test, "python")
+
+            check = verify_delivery(run, result_name, mode, formal_test, code, runtime_code, "python")
             if check is None:
                 if mode in {"file", "both"}:
                     check = diagnose_run(check_python_before_data(code), code, "python")
                 elif explain:
-                    check = diagnose_run(run_python_sandbox(service.settings, runtime_code, formal_test),
-                                         code, "python", runtime_code)
+                    check = diagnose_run(run(formal_test), code, "python", runtime_code)
                 else:
                     check = diagnose_run(debug_python(service.settings, service.client, repair_task,
                                                       code, formal_test), code, "python")
@@ -466,12 +506,15 @@ def deliver_message(body: SendMessage, request: Request, service: ChatService) -
                     repaired_source, runtime_code = candidate, candidate_runtime
                 return verified
 
-            check = verify_delivery(run, result_name, mode, formal_test, code, runtime_code, language)
+            def run_case(test: PythonTest) -> PythonCheck:
+                return verify_with_photo(run, test, language)
+
+            check = verify_delivery(run_case, result_name, mode, formal_test, code, runtime_code, language)
             if check is None:
                 if mode in {"file", "both"}:
                     check = run(PythonTest(), compile_only=True)
                 else:
-                    check = run(formal_test)
+                    check = run_case(formal_test)
                     if not explain and not compile_repair_attempted:
                         check = debug_c(service.settings, service.client, repair_task, code,
                                         language, formal_test, initial_check=check)
@@ -491,5 +534,9 @@ def deliver_message(body: SendMessage, request: Request, service: ChatService) -
             verify_python if service.settings.python_sandbox_enabled else None,
             verify_c if service.settings.c_sandbox_enabled else None,
             origin=f"{request.url.scheme}://{request.url.netloc}", requires_file=requires_file, output_name=output_name,
-            row_check=row_check, require_row_acceptance=require_row_acceptance)
+            row_check=row_check, require_row_acceptance=require_row_acceptance, output_layout=(screen_label, tail_label),
+            fill_review=(lambda: photo_review) if photo_review is not None else None)
+        if turn["local_source"] is not None and photo_review is not None:
+            turn["local_source"]["fill_review"] = photo_review
+            turn["local_source"]["fill_review_view"] = getattr(photo_review, "view", None)
     return turn

@@ -169,7 +169,7 @@ def show_result(text, result):
     text.configure(state="disabled")
 
 
-def add_report_tab(tabs, label, sections, empty):
+def add_report_tab(tabs, label, sections, empty, *, outline=()):
     page = ttk.Frame(tabs, padding=8)
     tabs.add(page, text=label)
     if not sections:
@@ -180,21 +180,81 @@ def add_report_tab(tabs, label, sections, empty):
         text.clipboard_clear()
         text.clipboard_append(text.get("1.0", "end-1c"))
 
-    ttk.Button(page, text="复制讲解", command=copy_explanation).pack(anchor="e", pady=(0, 6))
+    controls = ttk.Frame(page)
+    controls.pack(fill="x", pady=(0, 6))
+    ttk.Button(controls, text="复制讲解", command=copy_explanation).pack(side="right")
     family = font.nametofont("TkDefaultFont").actual("family")
     text = output_panel(page, family)
     text.configure(state="normal", font=(family, 11), foreground="#25332d", padx=16, pady=10, spacing2=4)
     text.tag_configure("section", font=(family, 12, "bold"), foreground="#214e3a", spacing3=6)
     text.tag_configure("block", font=(family, 11, "bold"), foreground="#334e40", spacing1=6)
-    for heading, body in sections:
-        if text.index("end-1c") != "1.0":
-            text.insert("end", "\n\n")
-        text.insert("end", heading + "\n", "section")
-        body = re.sub(r"`([^`\n]+)`|\*\*([^*\n]+)\*\*", lambda m: m[1] or m[2], body or "本轮讲解未包含这一部分。")
-        for line in body.splitlines(keepends=True):
-            tag = "block" if re.match(r"^\s*(?:块\s*\d+\s*[｜|]|第\s*[12一二]\s*步|\[\d+\]\s*$)", line) else ()
-            text.insert("end", line, tag)
+    def append_sections(items):
+        for heading, body in items:
+            if text.index("end-1c") != "1.0":
+                text.insert("end", "\n\n")
+            text.insert("end", heading + "\n", "section")
+            body = re.sub(r"`([^`\n]+)`|\*\*([^*\n]+)\*\*", lambda m: m[1] or m[2], body or "本轮讲解未包含这一部分。")
+            for line in body.splitlines(keepends=True):
+                tag = "block" if re.match(r"^\s*(?:块\s*\d+\s*[｜|]|第\s*[12一二]\s*步|\[\d+\]\s*$)", line) else ()
+                text.insert("end", line, tag)
+
+    append_sections(sections)
     text.configure(state="disabled")
+    if outline:
+        outline_start = text.index("end-1c")
+        expanded = tk.BooleanVar(value=False)
+
+        def toggle_outline():
+            text.configure(state="normal")
+            if expanded.get():
+                append_sections(outline)
+                text.yview(f"{outline_start} +2c")
+            else:
+                text.delete(outline_start, "end-1c")
+            text.configure(state="disabled")
+
+        ttk.Checkbutton(controls, text="整题脉络", variable=expanded, command=toggle_outline).pack(side="left")
+    return page
+
+
+def add_compact_review(tabs, view, *, outline=()):
+    page = ttk.Frame(tabs, padding=8)
+    tabs.add(page, text="错题讲解")
+    controls = ttk.Frame(page)
+    controls.pack(fill="x", pady=(0, 6))
+    footer = ttk.Frame(page)
+    footer.pack(side="bottom", fill="x", pady=(6, 0))
+    family = font.nametofont("TkDefaultFont").actual("family")
+    text = output_panel(page, family)
+    text.configure(state="normal", font=(family, 11), foreground="#25332d", padx=16, pady=12, spacing2=5)
+    text.tag_configure("heading", font=(family, 12, "bold"), foreground="#214e3a", spacing1=12, spacing3=8)
+    text.tag_configure("detail", elide=True)
+    text.insert("end", view["summary"] + "\n", "heading")
+    for card in view["cards"]:
+        status = {"located": "需修改", "candidate": "待核对", "unverified": "未验证"}[card["classification"]]
+        text.insert("end", f'\n空位 [{card["id"]}] · 第 {card["line"]} 行 · {status}\n', "heading")
+        text.insert("end", f'原答  {card["answer"]}\n\n{card["reason"]}\n')
+        suggestion = (f'{card["answer"]} → {card["replacement"]}' if card["replacement"] is not None
+                      else "待补充可核对的参考片段后复验。")
+        text.insert("end", "\n修改建议  " + suggestion + "\n")
+        if card["reminder"]:
+            text.insert("end", "\n避坑提醒  " + card["reminder"] + "\n")
+    details = view["details"]
+    if outline:
+        details += "\n\n整题脉络\n" + "\n\n".join(title + "\n" + body for title, body in outline)
+    text.insert("end", "\n\n沙箱对照与试跑详情\n" + details, "detail")
+    text.configure(state="disabled")
+    expanded = tk.BooleanVar(value=False)
+
+    def toggle():
+        text.tag_configure("detail", elide=not expanded.get())
+
+    def copy_review():
+        text.clipboard_clear()
+        text.clipboard_append(text.get("1.0", "end-1c"))
+
+    ttk.Checkbutton(footer, text="查看沙箱对照与试跑详情", variable=expanded, command=toggle).pack(side="left")
+    ttk.Button(controls, text="复制讲解", command=copy_review).pack(side="right")
     return page
 
 
@@ -359,24 +419,30 @@ def main():
     tabs.pack(fill="both", expand=True, padx=6, pady=(0, 6))
     automatic = ttk.Frame(tabs)
     review = result.get("wrong_explanation") or []
+    sections = result.get("explanation") or []
     automatic_label = "AI 自测" if review or result.get("case_source") == "model" else "我的数据" if result.get("data_file") else "首次运行"
     tabs.add(automatic, text=automatic_label)
     if review:
-        ttk.Label(automatic, text="原始作答 · 使用本轮提供的用例", padding=(8, 6)).pack(anchor="w")
+        description = "修正版 · 沙箱验收" if sections else "原始作答 · 使用本轮提供的用例"
+        ttk.Label(automatic, text=description, padding=(8, 6)).pack(anchor="w")
     if result.get("data_file"):
         ttk.Label(automatic, text=f"实际读取：{result['data_file']}", padding=(8, 6)).pack(anchor="w")
     ttk.Label(automatic, text=status_text(result), padding=(8, 6), wraplength=475).pack(anchor="w")
     show_result(output_panel(automatic, mono), result)
     if result.get("origin") and result.get("run_id"):
         add_manual_run(root, tabs, result, mono)
-    sections = result.get("explanation") or []
-    explanation = add_explanation_tab(tabs, sections)
-    wrong = add_report_tab(tabs, "错题讲解", review, "提交填空或局部作答后，可在这里查看错题讲解。")
-    if review:
+    explanation = (add_explanation_tab(tabs, sections) if sections else
+                   add_report_tab(tabs, "代码讲解", result.get("fill_outline") or [], "本次运行没有代码讲解。"))
+    wrong = (add_compact_review(tabs, result["review_view"]) if result.get("review_view") else
+             add_report_tab(tabs, "错题讲解", review, "提交填空或局部作答后，可在这里查看错题讲解。"))
+    if review and review[0][0] != "待提供作答":
         tabs.select(wrong)
     elif sections and result["status"] in {"passed", "ran"} and not result.get("expectation_pending"):
         tabs.select(explanation)
     arrange(root, result["editor_path"], language)
+    if sys.stdout:
+        sys.stdout.buffer.write(b"visionsoul-ready\n")
+        sys.stdout.buffer.flush()
     root.mainloop()
 
 

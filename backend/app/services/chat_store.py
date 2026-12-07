@@ -96,10 +96,15 @@ class ChatStore:
             row = conn.execute("SELECT * FROM completed_requests WHERE request_id=?", (request_id,)).fetchone()
             return dict(row) if row else None
 
-    def save_explanation_result(self, request_id: str, result: dict) -> None:
+    def save_explanation_result(self, request_id: str, result: dict, *, content: str | None = None) -> None:
         with self.connection() as conn:
             conn.execute("UPDATE completed_requests SET response_json=json_set(response_json, '$.local_source', json(?)) "
                          "WHERE request_id=?", (json.dumps(result, ensure_ascii=False), request_id))
+            if content is not None:
+                conn.execute("UPDATE messages SET content=? WHERE id=(SELECT json_extract(response_json, '$.assistant_message.id') "
+                             "FROM completed_requests WHERE request_id=?) AND role='assistant'", (content, request_id))
+                conn.execute("UPDATE completed_requests SET response_json=json_set(response_json, '$.assistant_message.content', ?) "
+                             "WHERE request_id=?", (content, request_id))
 
     def explanation_results(self, conversation_id: str) -> dict[int, dict]:
         with self.connection() as conn:
@@ -154,6 +159,17 @@ class ChatStore:
                 "SELECT c.*, (SELECT count(*) FROM messages m WHERE m.conversation_id=c.id) AS message_count "
                 f"FROM conversations c {condition} ORDER BY updated_at DESC LIMIT ?", params
             ).fetchall()]
+
+    def save_task_anchor(self, conversation: dict, anchor: str) -> dict:
+        """先保存用户明确修订，模型失败时仍不写入半轮消息。"""
+        with self.connection() as conn:
+            changed = conn.execute(
+                "UPDATE conversations SET task_anchor=?,revision=revision+1 WHERE id=? AND revision=?",
+                (anchor, conversation["id"], conversation["revision"]),
+            ).rowcount
+            if not changed:
+                raise ChatConflict("对话已发生变化，请刷新后重试。")
+        return {**conversation, "task_anchor": anchor, "revision": conversation["revision"] + 1}
 
     def finish_turn(self, *, conversation: dict | None, conversation_id: str, image_id: str | None,
                     message: str, model_reply: dict, request_id: str, fingerprint: str,

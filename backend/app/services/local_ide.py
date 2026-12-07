@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tokenize
 from tempfile import TemporaryFile
-from threading import Thread
+from threading import Event, Thread
 from uuid import NAMESPACE_URL, uuid4, uuid5
 from xml.sax.saxutils import escape
 
@@ -24,7 +24,7 @@ from app.services.file_row_check import FileRowCheck, requests_row_check
 from app.services.code_reruns import remember_source
 from app.services.source_files import (
     CODE_REQUEST, FENCE_BLOCK, FILE_DECLARATION, parse_generated_code, parse_generated_code_or_infer, parse_task_checklist,
-    save_dated_source, source_directory, UnsupportedDeliveryLanguage, write_source,
+    save_dated_source, source_directory, UnsupportedDeliveryLanguage, validate_task_checklist, write_source,
 )
 
 logger = logging.getLogger(__name__)
@@ -133,9 +133,32 @@ def launch_ide(args: list[str], folder: Path) -> None:
     )
 
 
+def viewer_started(viewer: subprocess.Popen, timeout: float = 5.0) -> bool:
+    ready = Event()
+    acknowledged = False
+
+    def receive():
+        nonlocal acknowledged
+        try:
+            with viewer.stdout as stream:
+                acknowledged = stream.readline(32) == b"visionsoul-ready\n"
+        except OSError:
+            logger.warning("读取桌面窗口启动确认失败", exc_info=True)
+        finally:
+            ready.set()
+
+    Thread(target=receive, daemon=True).start()
+    if ready.wait(timeout) and acknowledged and viewer.poll() is None:
+        return True
+    if viewer.poll() is None:
+        viewer.terminate()
+    return False
+
+
 def show_sandbox_result(source: Path, check: PythonCheck, *, run_id: str | None = None,
                         origin: str | None = None, explanation: list[str] | None = None,
-                        wrong_explanation: list[tuple[str, str]] | None = None) -> bool:
+                        wrong_explanation: list[tuple[str, str]] | None = None,
+                        fill_outline: list[tuple[str, str]] | None = None) -> bool:
     """Send rendered data over stdin to the trusted desktop viewer."""
     launcher = Path(sys.executable).with_name("pythonw.exe")
     if os.name != "nt" or not launcher.is_file() or not find_spec("tkinter"):
@@ -153,6 +176,10 @@ def show_sandbox_result(source: Path, check: PythonCheck, *, run_id: str | None 
         result["explanation"] = explanation
     if wrong_explanation:
         result["wrong_explanation"] = wrong_explanation
+        if view := getattr(wrong_explanation, "view", None):
+            result["review_view"] = view
+    if fill_outline:
+        result["fill_outline"] = fill_outline
     script = Path(__file__).with_name("python_result_window.py")
     env = {key: value for key, value in os.environ.items() if key.upper() != "DEEPSEEK_API_KEY"}
     try:
@@ -160,13 +187,13 @@ def show_sandbox_result(source: Path, check: PythonCheck, *, run_id: str | None 
             payload.write(json.dumps(result).encode("ascii"))
             payload.seek(0)
             viewer = subprocess.Popen([str(launcher), "-I", "-B", str(script)], stdin=payload,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                              cwd=script.parent, env=env, creationflags=subprocess.CREATE_NO_WINDOW)
         Thread(target=viewer.wait, daemon=True).start()
+        return viewer_started(viewer)
     except (OSError, subprocess.SubprocessError):
         logger.warning("桌面结果窗口启动失败", exc_info=True)
         return False
-    return True
 
 
 def editor_for(settings: Settings, language: str) -> tuple[Path | None, str]:
@@ -198,7 +225,7 @@ def open_source_editor(settings: Settings, target: Path, launcher: Path | None, 
 
 
 def open_fill_source(settings: Settings, language: str, source: str, check: PythonCheck, *, origin: str,
-                     explanation: list[str], review: list[tuple[str, str]]) -> dict:
+                     outline: list[tuple[str, str]], review: list[tuple[str, str]]) -> dict:
     """Deliver the original answer and existing WASI evidence to the local reader."""
     root = settings.local_source_workspace
     workspace = source_directory(root.parent.resolve(), root.name)
@@ -210,7 +237,7 @@ def open_fill_source(settings: Settings, language: str, source: str, check: Pyth
     run_id = remember_source(source, target, language, mode in {"file", "both"})
     open_source_editor(settings, target, launcher, ide, f"fill-{uuid4().hex}")
     opened = show_sandbox_result(target, check.model_copy(update={"input_mode": mode}), run_id=run_id, origin=origin,
-                                 explanation=explanation, wrong_explanation=review)
+                                 wrong_explanation=review, fill_outline=outline)
     return {"opened": opened, "source_path": str(target)}
 
 
@@ -385,8 +412,10 @@ def explanation_delivery_problem(reply: str, task: str = "", *, allow_followup: 
         filename, code = parse_generated_code_or_infer(source_reply)
     except ValueError:
         return "缺少可提取的完整 C 或 Python 源码。"
-    if not parse_task_checklist(source_reply):
-        return "缺少有效的六项 [题意核对] 清单。"
+    try:
+        validate_task_checklist(source_reply)
+    except ValueError as exc:
+        return f"题意核对清单未通过：{exc}"
     if filename.endswith(".c"):
         if not C_MAIN.search(C_LEXICAL_NOISE.sub(" ", code)):
             return "C 源码缺少完整的 main 函数。"
@@ -444,7 +473,9 @@ def open_generated_source(settings: Settings, turn: dict,
                           verify_c: Callable[[str, str], PythonCheck] | None = None, *,
                           origin: str | None = None, requires_file: bool = False,
                           output_name: str | None = None, row_check: FileRowCheck | None = None,
-                          require_row_acceptance: bool = False) -> dict | None:
+                          require_row_acceptance: bool = False,
+                          output_layout: tuple[str | None, str | None] = (None, None),
+                          fill_review: Callable[[], list[tuple[str, str]]] | None = None) -> dict | None:
     reply = turn["assistant_message"]["content"]
     try:
         check_code_output(reply, truncated=turn.get("truncated", False))
@@ -487,8 +518,13 @@ def open_generated_source(settings: Settings, turn: dict,
 
         def verify():
             if language == "python":
-                return verify_python(code) if verify_python else None
-            return verify_c(code, language) if verify_c else None
+                checked = verify_python(code) if verify_python else None
+            else:
+                checked = verify_c(code, language) if verify_c else None
+            if fill_review:
+                from app.services.photo_fill import grounded_photo_reply
+                turn["assistant_message"]["content"] = grounded_photo_reply(reply, fill_review(), checked)
+            return checked
 
         preflight = require_row_acceptance or (language == "c" and verify_c is not None)
         check = verify() if preflight else None
@@ -529,7 +565,7 @@ def open_generated_source(settings: Settings, turn: dict,
     if check is not None:
         run_id = remember_source(code, target, language,
                                  requires_file or check.input_mode in {"file", "both"} or check.status == "awaiting_file",
-                                 output_name, row_check)
+                                 output_name, row_check, output_layout)
         result["sandbox_run_id"] = run_id
         if language == "python":
             result["python_run_id"] = run_id
@@ -538,7 +574,9 @@ def open_generated_source(settings: Settings, turn: dict,
         if check is not None:
             window_context = {"run_id": run_id, "origin": origin}
             if turn.get("space") == "explain":
-                window_context["explanation"] = explanation_sections(reply)
+                window_context["explanation"] = explanation_sections(turn["assistant_message"]["content"])
+                if fill_review:
+                    window_context["wrong_explanation"] = fill_review()
             result["desktop_result_opened"] = show_sandbox_result(target, check, **window_context)
         return {**result, "status": status, "detail": detail}
 

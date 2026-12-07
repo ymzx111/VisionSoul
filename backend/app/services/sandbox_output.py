@@ -166,6 +166,20 @@ def valid_text_artifact(raw: str) -> bool:
     return len(list(CONTENT.finditer(raw))) == 1 and len(MARKERS.findall(raw)) == 2
 
 
+def text_output_problem(raw: str, screen_label: str | None, tail_label: str | None) -> str | None:
+    """核对用户明确规定的屏幕行和 TXT 尾行。"""
+    if screen_label:
+        lines = visible_output(raw).splitlines()
+        if len(lines) != 1 or not lines[0].startswith(screen_label + " "):
+            return f"屏幕按最新要求应只输出 {screen_label} 行。"
+    if tail_label:
+        block = CONTENT.search(raw)
+        lines = block[1].removesuffix("\n").splitlines() if block else []
+        if not lines or not lines[-1].startswith(tail_label + " "):
+            return f"TXT 最后应按最新要求输出 {tail_label} 行。"
+    return None
+
+
 def save_sandbox_output(workspace: Path, filename: str | None, check: PythonCheck, *,
                         persist: bool = True) -> PythonCheck:
     raw = check.stdout

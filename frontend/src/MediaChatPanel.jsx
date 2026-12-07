@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { IMAGE_ACCEPT } from './media-workflow.mjs';
 import { MAX_CHAT_IMAGES } from './workflow.mjs';
+import WrongReview from './WrongReview.jsx';
 
 const topicDateFormat = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric' });
 const SHORT_VIDEO_SECONDS = 12;
@@ -279,6 +280,11 @@ export default function MediaChatPanel({ workflow, state, draft, setDraft, activ
           {content && <p data-testid={item.role === 'assistant' ? 'media-analysis-message' : undefined}>{content}</p>}
           {teaching?.code && <details className="python-check explanation-code">
             <summary>查看带中文注释的代码</summary><pre><code>{teaching.code}</code></pre>
+          </details>}
+          {!!source?.fill_review?.length && <details className="python-check" open={current && !source.desktop_result_opened}>
+            <summary>错题讲解 · 本轮沙箱证据</summary>
+            {source.fill_review_view ? <WrongReview view={source.fill_review_view} />
+              : source.fill_review.map(([title, body]) => <section key={title}><h4>{title}</h4><pre>{body}</pre></section>)}
           </details>}
           {!companion && item.role === 'assistant' && Array.isArray(item.experience_hits) && item.experience_hits.length > 0 &&
             <details className="chat-history-note">
