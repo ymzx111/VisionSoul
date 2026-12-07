@@ -1,6 +1,7 @@
 """用隔离数据库和模拟模型验证空间边界，不使用用户资料或外部 API。"""
 from io import BytesIO
 from contextlib import closing
+import gc
 import json
 from pathlib import Path
 import sqlite3
@@ -22,7 +23,7 @@ from app.main import app
 from app.services.chat import ChatService
 from app.services.chat_store import ChatStore, ChatConflict
 from app.services.c_sandbox import run_c_sandbox
-from app.services.deepseek import DeepSeekClient, DeepSeekError, ModelReply
+from app.services.deepseek import DeepSeekClient, DeepSeekError, ModelReply, TokenUsage
 from app.services.images import save_image
 from app.services.local_ide import explanation_sections
 from app.services.photo_fill import canonical_no_input_checklist, extract_photo_fill, parse_photo_fill, source_tokens
@@ -128,6 +129,8 @@ class ChatSpaceTests(unittest.TestCase):
                         self.assertFalse(review)
                 finally:
                     root.destroy()
+                    # Release Tk callback cycles on their owning thread before the next API worker starts.
+                    gc.collect()
         self.assertEqual(len(self.calls), 3)
 
     def test_photo_skeleton_rejects_inserted_initialization_and_anchor_drift(self):
@@ -174,7 +177,7 @@ class ChatSpaceTests(unittest.TestCase):
         self.assertEqual(fill.answers, {8: "1"})
         self.assertEqual(fill.uncertain, {2})
 
-    def test_explanation_images_use_high_detail_and_preserve_original(self):
+    def test_explanation_images_keep_configured_detail_and_only_enhance_high_review(self):
         from app.services.deepseek import image_part
         from app.services.images import find_image
         buffer = BytesIO()
@@ -182,7 +185,9 @@ class ChatSpaceTests(unittest.TestCase):
         image_id = save_image(buffer.getvalue(), self.settings).image_id
         path, _ = find_image(image_id, self.settings)
         original = path.read_bytes()
-        part = image_part(image_id, self.settings, code_reading=True)
+        low = image_part(image_id, self.settings, code_reading=True)
+        self.assertEqual(low["image_url"]["detail"], "low")
+        part = image_part(image_id, self.settings, code_reading=True, high_detail=True)
         self.assertEqual(part["image_url"]["detail"], "high")
         import base64
         view = Image.open(BytesIO(base64.b64decode(part["image_url"]["url"].split(",", 1)[1])))
@@ -190,6 +195,93 @@ class ChatSpaceTests(unittest.TestCase):
         self.assertEqual(view.getpixel((0, 0)), (255, 255, 255))
         self.assertEqual(path.read_bytes(), original)
         self.assertEqual(image_part(image_id, self.settings)["image_url"]["detail"], self.settings.deepseek_image_detail)
+
+    def test_uncertain_photo_upgrades_once_and_keeps_real_sandbox_and_replay(self):
+        data = {"language": "c", "template": PHOTO_FILL_TEMPLATE, "answers": {"1": "&number"},
+                "uncertain": [2], "references": {"1": "&number", "2": "number * 2"}}
+        request = self.photo_request(data)
+        self.answers.append("[图片填空]" + json.dumps({**data, "answers": {"1": "&number", "2": "number"},
+                                                     "uncertain": []}) + "\n" + EXPLAIN_SOURCE)
+        with (self.api() as api, patch("app.api.routes.chat.is_local_browser", return_value=True),
+              patch("app.services.local_ide.open_source_editor", return_value=("saved", "已保存")),
+              patch("app.services.local_ide.show_sandbox_result", return_value=True)):
+            response = api.post("/api/chat/messages", json=request)
+            self.assertEqual(response.status_code, 200, response.text)
+            source = response.json()["local_source"]
+            self.assertEqual(source["python_check"]["status"], "passed")
+            self.assertEqual(source["fill_review_view"]["evidence"]["runs"][0]["cases"][0]["actual"].strip(), "4")
+            replay = api.post("/api/chat/messages", json=request).json()
+            self.assertTrue(replay["replayed"])
+        self.assertEqual(len(self.calls), 2)
+        for call, detail in zip(self.calls, ("low", "high")):
+            images = [part for part in call["messages"][-1]["content"] if part["type"] == "image_url"]
+            self.assertEqual(len(images), 1)
+            self.assertEqual(images[0]["image_url"]["detail"], detail)
+        self.assertIn("唯一一次按需高清复核", self.calls[1]["messages"][0]["content"])
+
+    def test_clear_photo_uses_one_low_request_and_format_repair_does_not_upgrade(self):
+        buffer = BytesIO()
+        Image.new("RGB", (24, 24), "white").save(buffer, "PNG")
+        image = save_image(buffer.getvalue(), self.settings).image_id
+        self.answers.extend([EXPLAIN_SOURCE, "先把这个数乘以 2。", EXPLAIN_SOURCE])
+        self.send(space="explain", image_id=image)
+        self.assertEqual(len(self.calls), 1)
+        self.send(space="explain", image_id=image)
+        self.assertEqual(len(self.calls), 3)
+        self.assertEqual([call["messages"][-1]["content"][-1]["image_url"]["detail"] for call in self.calls],
+                         ["low", "low", "low"])
+
+    def test_complete_photo_visual_blocker_reviews_but_semantic_question_does_not(self):
+        buffer = BytesIO()
+        Image.new("RGB", (24, 24), "white").save(buffer, "PNG")
+        image = save_image(buffer.getvalue(), self.settings).image_id
+        self.answers.extend(["[需确认题意]\n[需看清画面]\n右下角题面输入上限看不清。", EXPLAIN_SOURCE,
+                             "[需确认题意]\n两条清晰规则相互冲突，应该大于还是大于等于？"])
+        result = self.send(space="explain", image_id=image)
+        self.assertIn("[文件名:", result["assistant_message"]["content"])
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(self.calls[0]["messages"][-1]["content"][-1]["image_url"]["detail"], "low")
+        self.assertEqual(self.calls[1]["messages"][-1]["content"][-1]["image_url"]["detail"], "high")
+        self.send(space="explain", image_id=image)
+        self.assertEqual(len(self.calls), 3)
+
+    def test_configured_high_photo_does_not_repeat_visual_review(self):
+        self.settings.deepseek_image_detail = "high"
+        request = self.photo_request({"language": "c", "template": PHOTO_FILL_TEMPLATE, "answers": {},
+                                      "uncertain": [2], "references": {"1": "&number", "2": "number * 2"}})
+        result = self.send(space="explain", image_ids=request["image_ids"])
+        self.assertIn("[2]", result["assistant_message"]["content"])
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.calls[0]["messages"][-1]["content"][-1]["image_url"]["detail"], "high")
+
+    def test_high_review_failure_preserves_low_result_without_another_call(self):
+        request = self.photo_request({"language": "c", "template": PHOTO_FILL_TEMPLATE, "answers": {"1": "&number"},
+                                      "uncertain": [2], "references": {"1": "&number", "2": "number * 2"}})
+        with patch.object(self.client, "complete", side_effect=[ModelReply(
+                answer=self.answers[0], model="deepseek-flash"), DeepSeekError("网络暂时不可用", 503)]) as model:
+            result = self.send(space="explain", image_ids=request["image_ids"])
+        self.assertEqual(model.call_count, 2)
+        self.assertIn("[2]", result["assistant_message"]["content"])
+        self.assertIn("完整", model.call_args_list[1].args[0][0]["content"])
+
+    def test_remembered_photo_starts_low_and_review_usage_is_combined(self):
+        data = {"language": "c", "template": PHOTO_FILL_TEMPLATE, "answers": {"1": "&number"},
+                "uncertain": [2], "references": {"1": "&number", "2": "number * 2"}}
+        request = self.photo_request(data)
+        image = request["image_ids"][0]
+        self.answers[:] = [EXPLAIN_SOURCE]
+        first = self.send(space="explain", image_ids=[image])
+        partial = "[图片填空]" + json.dumps(data) + "\n" + EXPLAIN_SOURCE
+        usage = TokenUsage(prompt_tokens=10, completion_tokens=5, total_tokens=15)
+        with patch.object(self.client, "complete", side_effect=[ModelReply(answer=partial, model="deepseek-flash", usage=usage),
+                ModelReply(answer=EXPLAIN_SOURCE, model="deepseek-flash", usage=usage)]) as model:
+            second = self.send(space="explain", conversation=first["conversation_id"], message="继续核对手写作答")
+        self.assertEqual(model.call_count, 2)
+        self.assertEqual(second["usage"]["total_tokens"], 30)
+        for call, detail in zip(model.call_args_list, ("low", "high")):
+            images = [part for part in call.args[0][-1]["content"] if part["type"] == "image_url"]
+            self.assertEqual(len(images), 1)
+            self.assertEqual(images[0]["image_url"]["detail"], detail)
 
     def test_no_input_photo_checklist_normalizes_wording_without_touching_stdin(self):
         fields = {"输入来源与字段": "程序内固定数组", "字段分隔符": "空白", "输入样例结构": "固定数组，无需输入",
@@ -468,6 +560,8 @@ class ChatSpaceTests(unittest.TestCase):
             with self.subTest(label=label):
                 request = self.photo_request({"language": "c", "template": PHOTO_FILL_TEMPLATE, "answers": answers,
                                               "uncertain": uncertain, "references": {"2": "number * 2"}})
+                if uncertain:
+                    self.answers.append(self.answers[-1])  # Still unclear after the single high-detail review.
                 request["request_id"] = "a" * 32 if not uncertain else "b" * 32
                 with (self.api() as api, patch("app.api.routes.chat.is_local_browser", return_value=True),
                       patch("app.services.local_ide.open_source_editor", return_value=("saved", "已保存")),
@@ -490,7 +584,7 @@ class ChatSpaceTests(unittest.TestCase):
                     else:
                         tentative.assert_not_called()
                         self.assertEqual(review[0][0], "待提供作答")
-        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(len(self.calls), 3)
 
     def test_python_photo_keeps_original_actual_output_and_corrected_result(self):
         if not (self.settings.python_sandbox_runtime / "python.wasm").is_file():

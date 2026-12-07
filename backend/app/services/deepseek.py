@@ -68,7 +68,7 @@ def has_api_key(settings: Settings) -> bool:
     return bool(settings.deepseek_api_key.get_secret_value().strip())
 
 
-def image_part(image_id: str, settings: Settings, *, code_reading: bool = False) -> dict:
+def image_part(image_id: str, settings: Settings, *, code_reading: bool = False, high_detail: bool = False) -> dict:
     found = find_image(image_id, settings)
     if found is None:
         message = "图片编号未找到，请从上传结果复制 image_id，或在工作台重新选择图片。"
@@ -83,7 +83,8 @@ def image_part(image_id: str, settings: Settings, *, code_reading: bool = False)
         raise DeepSeekError("图片暂时无法读取，请重新上传。", 500) from exc
     if not data or len(data) > settings.upload_max_bytes:
         raise DeepSeekError("已保存的图片内容异常，请重新上传。", 400)
-    if code_reading:
+    detail = "high" if high_detail else settings.deepseek_image_detail
+    if code_reading and detail == "high":
         from app.services.images import code_image_bytes
         try:
             prepared = code_image_bytes(data)
@@ -93,7 +94,7 @@ def image_part(image_id: str, settings: Settings, *, code_reading: bool = False)
             data, media_type = prepared, "image/png"
     encoded = base64.b64encode(data).decode("ascii")
     return {"type": "image_url", "image_url": {
-        "url": f"data:{media_type};base64,{encoded}", "detail": "high" if code_reading else settings.deepseek_image_detail,
+        "url": f"data:{media_type};base64,{encoded}", "detail": detail,
     }}
 
 
