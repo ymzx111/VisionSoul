@@ -233,8 +233,10 @@ def add_compact_review(tabs, view, *, outline=()):
     for card in view["cards"]:
         status = card.get("verdict") or {"located": "需修改", "candidate": "待核对", "unverified": "未验证"}[card["classification"]]
         text.insert("end", f'\n空位 [{card["id"]}] · 第 {card["line"]} 行 · {status}\n', "heading")
-        text.insert("end", f'原答  {card["answer"]}\n\n{card["reason"]}\n')
-        suggestion = (f'{card["answer"]} → {card["replacement"]}' if card["replacement"] is not None
+        shown_answer = card.get("display_answer") or card["answer"]
+        text.insert("end", f'原答  {shown_answer}\n\n{card["reason"]}\n')
+        suggestion = (card.get("display_change") or f'{card["answer"]} → {card["replacement"]}'
+                      if card["replacement"] is not None
                       else "待补充可核对的参考片段后复验。")
         text.insert("end", "\n修改建议  " + suggestion + "\n")
         if card["reminder"]:
@@ -433,7 +435,9 @@ def main():
         add_manual_run(root, tabs, result, mono)
     explanation = (add_explanation_tab(tabs, sections) if sections else
                    add_report_tab(tabs, "整题讲解", result.get("fill_outline") or [], "本次运行没有整题讲解。"))
-    wrong = (add_compact_review(tabs, result["review_view"]) if result.get("review_view") else
+    view = result.get("review_view")
+    # 优先以极简卡片模式（add_compact_review）展示错题摘要与逐空修改建议。
+    wrong = (add_compact_review(tabs, view) if view else
              add_report_tab(tabs, "错题讲解", review, "提交填空或局部作答后，可在这里查看错题讲解。"))
     if review and review[0][0] != "待提供作答":
         tabs.select(wrong)

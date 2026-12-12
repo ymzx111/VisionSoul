@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import json
 import re
 from time import perf_counter
-from typing import Literal
+from typing import Callable, Literal
 from uuid import uuid4
 
 from app.core.config import Settings
@@ -209,7 +209,9 @@ def run_summary(label: str, changes: list[int], result: PythonCheck, elapsed_ms:
 
 
 def analyze_fill(settings: Settings, language: Language, template: str, answers: dict[int, str],
-                 references: dict[int, str], test: PythonTest, task: str = "", *, max_runs: int = MAX_RUNS) -> FillAnalysis:
+                 references: dict[int, str], test: PythonTest, task: str = "", *, max_runs: int = MAX_RUNS,
+                 prepare_c: Callable[[str], str] | None = None,
+                 provisional_run: Callable[[str], PythonCheck] | None = None) -> FillAnalysis:
     started = perf_counter()
     template = template.replace("\r\n", "\n").replace("\r", "\n")
     blanks = template_blanks(template, language)
@@ -228,8 +230,13 @@ def analyze_fill(settings: Settings, language: Language, template: str, answers:
     def run(values, label, compared):
         source, spans = filled_source(template, blanks, values)
         start = perf_counter()
-        result = (run_c_sandbox(settings, source, "c", test) if language == "c"
-                  else run_python_sandbox(settings, source, test))
+        executable = prepare_c(source) if language == "c" and prepare_c else source
+        if not runs and provisional_run:
+            label = "暂定试跑"
+            result = provisional_run(executable)
+        else:
+            result = (run_c_sandbox(settings, executable, "c", test) if language == "c"
+                      else run_python_sandbox(settings, executable, test))
         changes = sorted(number for number in values if values[number] != answers[number])
         summary = run_summary(label, changes, result, round((perf_counter() - start) * 1000))
         sites, syntax = diagnosis_sites(result, source, language)
@@ -249,14 +256,22 @@ def analyze_fill(settings: Settings, language: Language, template: str, answers:
     base = dict(answers)
     baseline_index = 0
     compile_probes = {}
+    references = dict(references)
     if syntax:
         pending = dict.fromkeys(site["blanks"][0] for site in sites if len(site["blanks"]) == 1)
         for number in pending:
             if len(runs) >= max_runs:
                 break
-            if number not in references or references[number] == answers[number]:
+            site_msg = next((site["message"] for site in sites if site["blanks"] == [number]), "")
+            replacement = references.get(number)
+            if (language == "c" and "expected ';'" in site_msg
+                    and (not replacement or replacement.strip() == answers[number].strip() or not replacement.strip().endswith(";"))):
+                # 编译明确报缺分号、但参考片段也未带分号时，自动补分号以打通后续逻辑归因。
+                replacement = (replacement or answers[number]).rstrip() + ";"
+                references[number] = replacement
+            if not replacement or replacement == answers[number]:
                 continue
-            candidate, _, _ = run({**base, number: references[number]}, "单空编译对照", [number])
+            candidate, _, _ = run({**base, number: replacement}, "单空编译对照", [number])
             trial = runs[-1]
             remaining = {item for site in trial["diagnostics"] for item in site["blanks"]}
             compiled = not trial["syntax"] and candidate.status in {"passed", "mismatch", "ran", "awaiting_input", "failed"}
@@ -264,7 +279,7 @@ def analyze_fill(settings: Settings, language: Language, template: str, answers:
                 baseline_index = len(runs) - 1
                 compile_probes[number] = baseline_index
                 active = candidate
-                base[number] = references[number]
+                base[number] = replacement
                 if compiled:
                     break
 

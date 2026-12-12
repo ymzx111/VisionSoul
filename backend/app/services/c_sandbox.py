@@ -193,6 +193,26 @@ def _run_once(settings: Settings, code: str, language: str, stdin: str, expected
     return PythonCheck(status="mismatch", detail="程序已运行，输出与预期不一致。", **data)
 
 
+_CHAR_ARRAY_DECL = re.compile(r"\bchar\s+([A-Za-z_]\w*)\s*\[\s*[1-9]\d*\s*\]\s*;")
+
+
+def _compat_c_gets(code: str) -> str:
+    """在 WASI C 编译副本中将固定字符数组的独立 gets(buf); 单行兼容为 fgets+去换行，保留原始行号。"""
+    if "gets" not in code or "vs_gets_i" in code:
+        return code
+    arrays = set(_CHAR_ARRAY_DECL.findall(code))
+    if not arrays:
+        return code
+    for name in arrays:
+        pat = re.compile(rf"(?m)^([ \t]*)gets[ \t]*\([ \t]*{re.escape(name)}[ \t]*\)[ \t]*;")
+        if pat.search(code):
+            stmt = (f"do {{ if (!fgets({name}, sizeof({name}), stdin)) return 1; "
+                    f"for (size_t vs_gets_i = 0; {name}[vs_gets_i]; ++vs_gets_i) "
+                    rf"if ({name}[vs_gets_i] == '\n') {{ {name}[vs_gets_i] = '\0'; break; }} }} while (0);")
+            code = pat.sub(lambda m, s=stmt: m.group(1) + s, code)
+    return code
+
+
 def run_c_sandbox(settings: Settings, code: str, language: str, test: PythonTest,
                   *, compile_only: bool = False) -> PythonCheck:
     """同一轮同一份源码只编译一次，每组用例使用同一份临时 Wasm。"""
@@ -201,12 +221,13 @@ def run_c_sandbox(settings: Settings, code: str, language: str, test: PythonTest
     compiler = settings.c_sandbox_compiler
     if not compiler.is_file():
         return PythonCheck(status="unavailable", detail="本机 C/C++ 编译工具未安装，本轮已停止。请运行 tools/install_c_sandbox.py。", attempts=0)
+    compiled_code = _compat_c_gets(code) if language == "c" else code
     root = settings.local_source_workspace
     workspace = source_directory(root.parent.resolve(), root.name)
     jobs = source_directory(workspace, ".sandbox-jobs")
     with TemporaryDirectory(prefix="c-cache-", dir=jobs) as cache:
         return run_case_matrix(
-            lambda stdin, expected: _run_once(settings, code, language, stdin, expected,
+            lambda stdin, expected: _run_once(settings, compiled_code, language, stdin, expected,
                                               test.approved_file, Path(cache), compile_only=compile_only), test)
 
 

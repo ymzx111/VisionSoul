@@ -1,3 +1,4 @@
+import gc
 from io import BytesIO
 import json
 from pathlib import Path
@@ -52,7 +53,217 @@ REQUEST = {
 }
 
 
+def analyze_sign_counts(settings):
+    from app.services.fill_analysis import analyze_fill
+    from app.services.photo_fill import extract_photo_fill
+    from app.services.python_sandbox import PythonTest
+
+    template = r"""#include <stdio.h>
+int main(void) {
+    int n, i, x, neg = 0, zero = 0, pos = 0;
+    scanf("%d", &n);
+    for (i = 0; /*[1]*/; ++i) {
+        scanf("%d", /*[2]*/);
+        if (/*[3]*/) ++neg;
+        else if (x == 0) zero += /*[4]*/;
+        else if (/*[5]*/) ++pos;
+    }
+    printf("%d %d %d\n", neg, zero, pos);
+    return 0;
+}
+"""
+    answers = {1: "i<n", 2: "&x", 3: "x<-1", 4: "2", 5: "x>1"}
+    references = {**answers, 3: "x<0", 4: "1", 5: "x>0"}
+    code = template
+    for number, value in references.items():
+        code = code.replace(f"/*[{number}]*/", value)
+    data = dict(language="c", template=template, answers=answers, references=references, uncertain=[])
+    _, fill, found = extract_photo_fill("[图片填空]" + json.dumps(data) + "\n[文件名: main.c]\n```c\n" + code + "```")
+    assert found and fill and not fill.problem and not fill.uncertain
+    assert fill.answers == answers and fill.references == references
+    cases = [("neg", "1 -1", "1 0 0"), ("zero", "1 0", "0 1 0"), ("pos", "1 1", "0 0 1"),
+             ("mix", "5 -2 -1 0 1 2", "2 1 2"), ("control", "2 -2 2", "1 0 1")]
+    test = PythonTest(cases=[dict(name=k, stdin=x + "\n", expected=y + "\n") for k, x, y in cases])
+    return analyze_fill(settings, fill.language, fill.template, fill.answers, fill.references, test,
+                        "统计 n 个整数中负数、零、正数个数")
+
+
 class FillAnalysisTests(unittest.TestCase):
+    def test_photo_prompt_requires_discriminating_cases_and_verbatim_syntax(self):
+        from app.services.photo_fill import IMAGE_FILL_TASK
+
+        for phrase in ("visionsoul-cases 必须至少包含一组", "非对称区分用例", "大写数 != 小写数",
+                       "a < b 与 a > b", "严禁在 answers 中补全漏写的分号", "原答必须保留 i++"):
+            self.assertIn(phrase, IMAGE_FILL_TASK)
+
+    def test_passed_review_lists_only_differing_supplied_references(self):
+        from app.services.fill_presentation import compact_review
+        from app.services.fill_analysis import analyze_fill, PythonCheck, PythonTest
+
+        answers = {2: "1", 4: "2", 7: "3", 9: "4"}
+        refs = {2: "1", 4: "1+1", 9: "2+2"}
+        with patch("app.services.fill_analysis.run_python_sandbox",
+                   return_value=PythonCheck(status="passed", detail="通过", stdout="10", exit_code=0)) as run:
+            analysis = analyze_fill(self.settings, "python", "print(___2___+___4___+___7___+___9___)",
+                                    answers, refs, PythonTest(expected="10"))
+        run.assert_called_once()
+        view = analysis.review.view
+        self.assertIn("第 [4][9] 空原答与参考答案不同", view["summary"])
+        self.assertNotIn("对照修正后用例通过", view["summary"])
+        self.assertEqual(view["cards"], [])
+        for references in ({}, answers, {2: "1"}):
+            summary = compact_review(analysis.report, analysis.source, references)["summary"]
+            self.assertNotIn("未能区分", summary)
+            self.assertNotIn("对照修正后用例通过", summary)
+
+    def test_photo_anchor_variants_preserve_only_confirmed_answers(self):
+        from app.services.photo_fill import parse_photo_fill
+
+        answers = {1: "lower++;", 2: "digit++;", 3: "other++;", 4: "i++;"}
+        template = "if (a) lower++;\nelse if (b) digit++;\nelse other++;\ni++;\n"
+        labels = "".join(f"{s} // 填空题{i}\n" for i, s in enumerate(template.splitlines(), 1))
+        data = dict(language="c", version=2, visible_ids=list(answers), answers=answers, references=answers,
+                    anchors={"1": {"text": "if(a) /* 填空题① */;"},
+                             "2": {"text": "else if ( b ) _____; // 填空题②"},
+                             "3": {"line": 3, "text": "___3___;"},
+                             "4": {"text": " i ++ ; // 空4"}})
+        for source in (template, labels):
+            with self.subTest(source=source):
+                fill = parse_photo_fill(json.dumps(dict(data, template=source)))
+                self.assertEqual(fill.answers, answers)
+                self.assertFalse(fill.uncertain)
+        data["anchors"]["1"]["text"] = "if (!a) /*[1]*/;"
+        data["anchors"]["2"]["text"] = "else if (b) /*[3]*/;"
+        fill = parse_photo_fill(json.dumps(dict(data, template=labels, uncertain=[4])))
+        self.assertEqual(fill.uncertain, {1, 2, 4})
+        self.assertEqual(fill.answers, {3: "other++;"})
+
+    def test_partial_photo_four_sections_for_confirmed_error(self):
+        self._check_upper_lower_photo(partial=True)
+
+    def test_photo_upper_lower_symmetry_warning_and_asymmetric_detection(self):
+        self._check_upper_lower_photo(partial=False)
+
+    def _check_upper_lower_photo(self, *, partial):
+        from app.services.c_sandbox import run_c_sandbox
+        from app.services.photo_fill import PhotoFill, verify_photo_fill
+        from app.services.python_sandbox import PythonTest
+
+        if not self.settings.c_sandbox_compiler.is_file():
+            self.skipTest("WASM compiler is optional on this machine")
+        template = r"""#include <stdio.h>
+int main(void) {
+    char s[64];
+    int i=0, upper=0, lower=0, digit=0, other=0;
+    if (!fgets(s, sizeof(s), stdin)) return 1;
+    while (s[i] && s[i]!='\n') {
+        if (s[i]>='A' && s[i]<='Z') upper++;
+        else if (s[i]>='a' && s[i]<='z') /*[1]*/
+        else if (s[i]>='0' && s[i]<='9') /*[2]*/
+        else /*[3]*/
+        /*[4]*/
+    }
+    printf("upper=%d\n", upper);
+    /*[5]*/
+    return 0;
+}"""
+        answers = {1: "lower++;", 2: "digit++;", 3: "other++;", 4: "i++;", 5: r'printf("lower=%d\n", upper);'}
+        refs = {**answers, 5: r'printf("lower=%d\n", lower);'}
+        fill = PhotoFill("c", template, answers, frozenset(), refs, frozenset(answers))
+        code, _ = filled_source(template, template_blanks(template, "c"), refs)
+        if partial:
+            from app.services.photo_fill import extract_photo_fill
+            data = dict(language="c", template=template, answers=answers, references=refs,
+                        uncertain=[1, 2, 3, 4])
+            reply = "[图片填空]" + json.dumps(data) + "\n[文件名: main.c]\n```c\n" + code + "\n```"
+            _, fill, _ = extract_photo_fill(reply)
+            self.assertIsNone(fill.problem)
+            self.assertEqual(fill.answers, {5: answers[5]})
+            test = PythonTest(cases=[dict(name="区分大小写", stdin="Ab3!c\n", expected="upper=1\nlower=2\n")])
+            with patch("app.services.photo_fill.run_c_sandbox", wraps=run_c_sandbox) as first, \
+                 patch("app.services.fill_analysis.run_c_sandbox", wraps=run_c_sandbox) as probes:
+                check, review = verify_photo_fill(self.settings, fill, test,
+                    lambda t: run_c_sandbox(self.settings, code, "c", t), "统计大小写字母")
+            self.assertEqual(check.status, "passed")
+            first.assert_called_once()
+            probes.assert_called_once()
+            self.assertEqual([title for title, _ in review], ["一、错误定位与实测证据", "二、上下端代码联系分析",
+                                                           "三、核心错误点定性", "四、更正思路与修改建议"])
+            self.assertTrue(review[0][1].startswith("第 [1]、[2]、[3]、[4] 空暂用参考补齐"))
+            self.assertIn("已定位 [5]", review[0][1])
+            self.assertIn("Ab3!c", review[1][1])
+            self.assertIn("输出变量选错", review[2][1])
+            self.assertIn(refs[5], review[3][1])
+            self.assertEqual(review.view["provisional_ids"], [1, 2, 3, 4])
+            self.assertEqual(review.view["passed"], [])
+            self.assertNotIn("lower++;", review.view["summary"])
+            self.assertEqual([(c["id"], c["attribution"]) for c in review.view["cards"]], [(5, "single")])
+            runs = review.view["evidence"]["runs"]
+            self.assertEqual([r["status"] for r in runs], ["mismatch", "passed", "passed"])
+            self.assertEqual(runs[0]["cases"][0]["actual"].strip(), "upper=1\nlower=1")
+            self.assertEqual(runs[1]["changed"], [5])
+            return
+        equal = dict(name="equal", stdin="Ab1!\n", expected="upper=1\nlower=1\n")
+        unequal = dict(name="unequal", stdin="Abb1!\n", expected="upper=1\nlower=2\n")
+
+        def review_for(cases):
+            check, review = verify_photo_fill(self.settings, fill, PythonTest(cases=cases),
+                lambda test: run_c_sandbox(self.settings, code, "c", test), "统计大小写字母")
+            self.assertEqual(check.status, "passed")
+            return review.view
+
+        symmetric = review_for([equal])
+        self.assertEqual([r["status"] for r in symmetric["evidence"]["runs"]], ["passed", "passed"])
+        self.assertEqual(symmetric["cards"], [])
+        self.assertIn("第 [5] 空原答与参考答案不同，但本轮用例未能区分输出差异（可能用例过于对称），建议补充区分性用例复验。",
+                      symmetric["summary"])
+        self.assertIn("[5] " + answers[5], symmetric["summary"])
+        distinct = review_for([equal, unequal])
+        self.assertEqual([r["status"] for r in distinct["evidence"]["runs"]], ["mismatch", "passed", "passed"])
+        self.assertNotIn("未能区分", distinct["summary"])
+        self.assertEqual([(c["id"], c["attribution"]) for c in distinct["cards"]], [(5, "single")])
+
+    def test_sign_counts_explain_single_recoveries_and_joint_pass(self):
+        if not self.settings.c_sandbox_compiler.is_file():
+            self.skipTest("WASM compiler is optional on this machine")
+        analysis = analyze_sign_counts(self.settings)
+        runs = analysis.report["runs"]
+        self.assertEqual([run["changed"] for run in runs], [[], [3], [4], [5], [3, 4, 5]])
+        self.assertEqual([run["status"] for run in runs], ["mismatch"] * 4 + ["passed"])
+        self.assertEqual([row["attribution"] for row in analysis.report["blanks"]], ["matches"] * 2 + ["single"] * 3)
+        context, advice = analysis.review[1][1], analysis.review[3][1]
+        self.assertNotIn("现有证据不足", context)
+        self.assertNotIn("该对照尚未通过全部验收", advice)
+        self.assertIn("同时替换 [3]、[4]、[5] 后，全部 5 组用例通过", advice)
+        for card, name, cause, delta in zip(analysis.review.view["cards"], ("neg", "zero", "pos"),
+                ("x = -1", "多加了 1", "x = 1"),
+                ("`0 0 0` 变为 `1 0 0`", "`0 2 0` 变为 `0 1 0`", "`0 0 0` 变为 `0 0 1`"), strict=True):
+            self.assertIn(f"用例 {name} 恢复通过", advice)
+            for text in (card["reason"], context):
+                self.assertIn(cause, text)
+                self.assertIn(delta, text)
+
+    def test_photo_advice_distinguishes_corrected_result_from_single_probe(self):
+        from app.services.photo_fill import PhotoFill, verify_photo_fill
+        from app.services.python_sandbox import PythonTest, PythonCheck, CaseResult
+
+        fill = PhotoFill("c", "int x = /*[1]*/ + /*[2]*/;", {1: "0", 2: "0"}, frozenset(),
+                         {1: "1", 2: "1"}, frozenset({1, 2}))
+
+        def result(values):
+            cases = [CaseResult(name=name, status="passed" if value == "1" else "mismatch",
+                                stdout=value, expected="1", exit_code=0) for name, value in zip("ab", values)]
+            return PythonCheck(status="passed" if values == "11" else "mismatch", case_results=cases, detail="")
+
+        for final in ("11", "10"):
+            with self.subTest(final=final), patch("app.services.fill_analysis.run_c_sandbox",
+                                                  side_effect=[result(v) for v in ("00", "10", "01", "00")]):
+                _, review = verify_photo_fill(self.settings, fill, PythonTest(), lambda _: result(final), "")
+                advice = review[3][1]
+                self.assertIn("用例 a 恢复通过", advice)
+                self.assertNotIn("联合修正结果", advice)
+                self.assertEqual("修正版复验（试跑 5）：全部 2 组用例通过" in advice, final == "11")
+
     def test_alternative_single_fixes_do_not_claim_a_unique_wrong_blank(self):
         if not (self.settings.python_sandbox_runtime / "python.wasm").is_file():
             self.skipTest("Python WASI is optional")
@@ -103,7 +314,7 @@ class FillAnalysisTests(unittest.TestCase):
         self.assertEqual([row["attribution"] for row in result["blanks"]],
                          ["single", "unverified", "unverified"])
         self.assertEqual([card["verdict"] for card in result["review_view"]["cards"]],
-                         ["已定位单空", "未验证", "未验证"])
+                         ["逻辑错", "未验证", "未验证"])
 
     def test_mixed_single_and_coupled_logic_blanks_stay_distinct_within_budget(self):
         if not (self.settings.python_sandbox_runtime / "python.wasm").is_file():
@@ -124,7 +335,7 @@ class FillAnalysisTests(unittest.TestCase):
         self.assertEqual([row["attribution"] for row in result["blanks"]],
                          ["single", "combination", "combination"])
         self.assertEqual([card["verdict"] for card in result["review_view"]["cards"]],
-                         ["已定位单空", "组合候选", "组合候选"])
+                         ["逻辑错", "组合候选", "组合候选"])
 
     def test_c_five_blank_demo_three_right_two_wrong_locates_both_logic_errors(self):
         if not self.settings.c_sandbox_compiler.is_file():
@@ -173,7 +384,7 @@ class FillAnalysisTests(unittest.TestCase):
         view = result["review_view"]
         self.assertEqual(view["passed"], [1, 2, 3])
         self.assertEqual([(card["id"], card["verdict"]) for card in view["cards"]],
-                         [(4, "已定位单空"), (5, "已定位单空")])
+                         [(4, "逻辑错"), (5, "逻辑错")])
 
     def test_extract_photo_fill_accepts_colon_multiline_json_uppercase_lang_and_omitted_uncertain(self):
         from app.services.photo_fill import extract_photo_fill
@@ -239,7 +450,7 @@ class FillAnalysisTests(unittest.TestCase):
         self.assertEqual([row["classification"] for row in result["blanks"]], ["located", "located"])
         self.assertEqual([row["attribution"] for row in result["blanks"]], ["single", "single"])
         self.assertEqual([row["recovered_cases"] for row in result["blanks"]], [[0], [1]])
-        self.assertTrue(all(card["verdict"] == "已定位单空" for card in result["review_view"]["cards"]))
+        self.assertTrue(all(card["verdict"] == "逻辑错" for card in result["review_view"]["cards"]))
 
     def test_logic_three_blank_combination_is_candidate_not_three_unique_errors(self):
         if not (self.settings.python_sandbox_runtime / "python.wasm").is_file():
@@ -288,6 +499,7 @@ class FillAnalysisTests(unittest.TestCase):
         from app.services import python_result_window as window
         import tkinter as tk
         from tkinter import ttk
+        self.addCleanup(gc.collect)
         root = tk.Tk()
         root.withdraw()
         try:
@@ -493,6 +705,8 @@ class FillAnalysisTests(unittest.TestCase):
             self.assertEqual(viewer.wait(), 7)
 
     def test_tk_fill_and_complete_explanation_keep_four_ordered_tabs(self):
+        # Release Tk cycles on the test thread before the next TestClient starts a worker.
+        self.addCleanup(gc.collect)
         try:
             import tkinter as tk
             from tkinter import ttk
@@ -503,8 +717,8 @@ class FillAnalysisTests(unittest.TestCase):
         common = {"name": "sample.c", "language": "C", "editor_path": "sample.c",
                   "status": "passed", "case_source": "model", "detail": "",
                   "stdout": "", "stderr": "", "case_results": [], "run_id": "test", "origin": self.origin}
-        for fill in (True, False):
-            with self.subTest(fill=fill):
+        for fill, partial in ((True, False), (True, True), (False, False)):
+            with self.subTest(fill=fill, partial=partial):
                 try:
                     root = tk.Tk()
                 except tk.TclError:
@@ -513,6 +727,14 @@ class FillAnalysisTests(unittest.TestCase):
                 extra = ({"wrong_explanation": [("实测", "试跑 1 · 通过")],
                           "fill_outline": [("代码流程", "输入、计算、输出")]}
                          if fill else {"explanation": ["思路", "代码", "样例", "易错点"]})
+                if partial:
+                    extra["review_view"] = {"provisional_ids": [1, 2, 3, 4]}
+                    extra["wrong_explanation"] = [
+                        ("一、错误定位与实测证据", "第 [1]、[2]、[3]、[4] 空暂用参考补齐。"),
+                        ("二、上下端代码联系分析", "Ab3!c"),
+                        ("三、核心错误点定性", "输出变量选错"),
+                        ("四、更正思路与修改建议", "将 upper 改为 lower"),
+                    ]
                 payload = BytesIO(json.dumps({**common, **extra}).encode())
                 try:
                     with (patch.object(window.tk, "Tk", return_value=root), patch.object(window, "arrange"),
@@ -528,6 +750,10 @@ class FillAnalysisTests(unittest.TestCase):
                         toolbar, content = selected.winfo_children()
                         report = next(child for child in content.winfo_children() if isinstance(child, tk.Text))
                         self.assertNotIn("代码流程", report.get("1.0", "end"))
+                        if partial:
+                            for heading, body in extra["wrong_explanation"]:
+                                self.assertIn(heading, report.get("1.0", "end"))
+                                self.assertIn(body, report.get("1.0", "end"))
                         explanation = root.nametowidget(tabs.tabs()[2])
                         panel = explanation.winfo_children()[1]
                         outline = next(child for child in panel.winfo_children() if isinstance(child, tk.Text))
@@ -552,6 +778,272 @@ class FillAnalysisTests(unittest.TestCase):
         self.assertEqual(rejected.status_code, 403)
         model.return_value.complete.assert_called_once()
 
+
+    def test_unmarked_c_recover_missing_semicolon_and_wrong_counter(self):
+        self._check_counter_photo(unmarked=True)
+
+    def test_end_labels_c_recover_missing_semicolon_and_wrong_counter(self):
+        self._check_counter_photo(unmarked=False)
+
+    def test_gets_photo_with_guard_and_newline_loop_runs_original_and_corrected(self):
+        self._check_counter_photo(unmarked=True, legacy_input=True)
+
+    def test_input_guards_preserve_skeleton_and_reject_other_edits(self):
+        from app.services.photo_fill import _same_solution, extract_photo_fill
+
+        original = 'int main(void){int a,b; scanf("%d%d",&a,&b); return a+b;}'
+        safe = original.replace('scanf("%d%d",&a,&b);', 'if(scanf("%d%d",&a,&b)!=2) return 1;')
+        data = dict(language="c", template=original.replace("&b", "/*[1]*/"),
+                    answers={1: "b"}, references={1: "&b"})
+        for solution, allowed in ((safe, True), (safe.replace("return 1;", "{return 0;}"), True),
+                                  (safe.replace("!=2", "!=1"), False), (safe.replace("&b", "&a"), False),
+                                  (safe.replace("int a,b", "int a=0,b"), False),
+                                  (safe.replace("return 1;", "{b=0;return 1;}"), False),
+                                  (safe.replace("a+b", "a-b"), False)):
+            with self.subTest(solution=solution):
+                reply = "[图片填空]" + json.dumps(data) + "\n[文件名: main.c]\n```c\n" + solution + "\n```"
+                _, fill, _ = extract_photo_fill(reply)
+                self.assertEqual(fill.problem is None, allowed)
+
+        original = "#include <stdio.h>\nint main(void){char str[100]; gets(str); puts(str); return 0;}"
+        read = "if(fgets(str,sizeof(str),stdin)==NULL){return 1;}"
+        trim = r"size_t len=strlen(str); if(len>0 && str[len-1]=='\n'){str[len-1]='\0';}"
+        safe = "#include <string.h>\n" + original.replace("gets(str);", read + trim)
+        self.assertTrue(_same_solution(original, safe, "c"))
+        self.assertTrue(_same_solution(original, safe.replace(trim, r"""str[strcspn(str,"\n")]='\0';"""), "c"))
+        loop = r"int j=0; while(str[j] && str[j]!='\n') ++j; str[j]='\0';"
+        self.assertTrue(_same_solution(original, original.replace("gets(str);",
+            "if(!fgets(str,100,stdin)) return 1;" + loop), "c"))
+        self.assertFalse(_same_solution(original.replace("char str[100]", "char *str"),
+                                        safe.replace("char str[100]", "char *str"), "c"))
+        for changed in (safe.replace("sizeof(str)", "101"), safe.replace("fgets(str", "fgets(other"),
+                        safe.replace("stdin", "other"), safe.replace("len>0", "len>1"),
+                        safe.replace("puts(str)", "puts(other)"), safe.replace(trim, ""),
+                        safe.replace("return 1;", "str[0]=0; return 1;"), safe.replace("puts", "len++;puts")):
+            with self.subTest(changed=changed):
+                self.assertFalse(_same_solution(original, changed, "c"))
+
+    def _check_counter_photo(self, *, unmarked, legacy_input=False):
+        from app.services.c_sandbox import run_c_sandbox
+        from app.services.photo_fill import extract_photo_fill, verify_photo_fill
+        from app.services.python_sandbox import PythonTest
+
+        template = r"""#include <stdio.h>
+int main(void) {
+    char s[64];
+    int i = 0, upper = 0, lower = 0;
+    scanf("%63s", s);
+    while (s[i] != '\0') { // 填空题①
+        if (s[i] >= 'A' && s[i] <= 'Z') upper++; // 填空题②
+        if (s[i] >= 'a' && s[i] <= 'z') lower++; // 填空题③
+        i++ // 填空题④
+    }
+    printf("upper=%d\n", upper);
+    printf("lower=%d\n", upper); // 填空题⑤
+    return 0;
+}"""
+        if legacy_input:
+            template = template.replace('scanf("%63s", s);', 'gets(str);').replace("s[", "str[")
+        answers = {"①": r"s[i] != '\0'", "②": "upper++", "③": "lower++", "④": "i++", "⑤": "upper"}
+        if legacy_input:
+            answers["①"] = r"str[i] != '\0'"
+        refs = {**answers, "④": "i++;", "⑤": "lower"}
+        anchors = {line[-1]: {"text": line} for line in template.splitlines() if "// 填空题" in line}
+        anchors["④"]["text"] = "i++"
+        data = dict(version=2, language="c", template=template, answers=answers, references=refs,
+                    anchors=anchors, visible_ids=list(answers), uncertain=[])
+        code = "\n".join(line.split(" //")[0] for line in template.splitlines())
+        if unmarked:
+            data["template"] = code
+            data["anchors"] = {key: {"line": str(n), "text": code.splitlines()[n - 1]}
+                               for key, n in zip(answers, (6, 7, 8, 9, 12))}
+            data["anchors"]["⑤"]["text"] = r'printf("lower=%d\n", /*[5]*/);'
+        code = code.replace("    i++\n", "    i++;\n").replace(r'"lower=%d\n", upper', r'"lower=%d\n", lower')
+        if legacy_input:
+            code = code.replace("gets(str);", r"""if (fgets(str, sizeof(str), stdin) == NULL) { return 1; }
+    int k = 0;
+    while (str[k] != '\0') {
+        if (str[k] == '\n') { str[k] = '\0'; break; }
+        k++;
+    }""")
+        reply = "[图片填空]" + json.dumps(data) + "\n[文件名: main.c]\n```c\n" + code + "\n```"
+        _, fill, detected = extract_photo_fill(reply)
+        self.assertTrue(detected)
+        self.assertIsNotNone(fill)
+        self.assertIsNone(fill.problem)
+        self.assertFalse(fill.uncertain)
+        self.assertEqual(fill.numbers, frozenset(range(1, 6)))
+        self.assertEqual(fill.answers[4], "i++")
+        self.assertEqual(fill.references[4], "i++;")
+        self.assertEqual(fill.answers[5], "upper")
+        self.assertNotIn("// 填空题", fill.template)
+        self.assertIn("    /*[4]*/\n", fill.template)
+        self.assertIn(r'printf("lower=%d\n", /*[5]*/);', fill.template)
+        original, _ = filled_source(fill.template, template_blanks(fill.template, "c"), fill.answers)
+        self.assertEqual(original, "\n".join(line.split(" //")[0] for line in template.splitlines()))
+        if not self.settings.c_sandbox_compiler.is_file():
+            self.skipTest("WASM compiler is optional on this machine")
+        test = PythonTest(cases=[dict(name="mixed", stdin="Abb", expected="upper=1\nlower=2\n"),
+                                 dict(name="equal", stdin="Ab", expected="upper=1\nlower=1\n")])
+        if legacy_input:
+            test = PythonTest(cases=[*test.cases, dict(name="spaces", stdin="A bbc\n", expected="upper=1\nlower=3\n")])
+        corrected, review = verify_photo_fill(self.settings, fill, test,
+            lambda cases: run_c_sandbox(self.settings, code, "c", cases), "统计大小写字母")
+        self.assertEqual(corrected.status, "passed")
+        runs = review.view["evidence"]["runs"]
+        if legacy_input:
+            self.assertIn("gets(str);", review.view["evidence"]["source"])
+            self.assertIn("WASI 不支持 gets", review.view["details"])
+            self.assertNotIn("undeclared function 'gets'", runs[0]["diagnostic"])
+            self.assertEqual(runs[0]["diagnostics"][0]["blanks"], [4])
+        self.assertEqual([r["status"] for r in runs], ["failed", "mismatch", "passed", "passed"])
+        self.assertTrue(runs[0]["syntax"])
+        self.assertEqual(runs[1]["cases"][0]["actual"].strip(), "upper=1\nlower=1")
+        self.assertEqual([(c["id"], c["classification"]) for c in review.view["cards"]],
+                         [(4, "located"), (5, "located")])
+
+    def test_unmarked_unique_answers_and_anchor_disambiguation(self):
+        from app.services.photo_fill import parse_photo_fill
+
+        code = 'int upper = 0;\nprintf("upper", upper);\nprintf("lower", upper);'
+        data = dict(language="c", template=code, answers={"⑤": "upper"}, references={"⑤": "lower"})
+        for anchor in ({"line": 3}, {"line": 3, "text": "upper"}, {"text": 'printf("lower", upper);'},
+                       {"line": "3", "text": 'printf("lower", /*[5]*/);'}):
+            with self.subTest(anchor=anchor):
+                fill = parse_photo_fill(json.dumps({**data, "anchors": {"⑤": anchor}}))
+                self.assertEqual(fill.template, 'int upper = 0;\nprintf("upper", upper);\nprintf("lower", /*[5]*/);')
+        data = dict(language="c", template='// i++\nprintf("upper");\ni++\nshow(upper); /* upper */',
+                    answers={"④": "i++", "⑤": "upper"}, references={"④": "i++;", "⑤": "lower"})
+        fill = parse_photo_fill(json.dumps(data))
+        self.assertEqual(fill.template, '// i++\nprintf("upper");\n/*[4]*/\nshow(/*[5]*/); /* upper */')
+        py = dict(language="python", template='x = 13\nprint("x", x)', version=2, visible_ids=[2, 8],
+                  answers={"②": 13, "⑧": "x"}, anchors={"⑧": {"line": 2, "text": 'print("x", x)'}})
+        fill = parse_photo_fill(json.dumps(py))
+        self.assertEqual(fill.template, 'x = ___2___\nprint("x", ___8___)')
+        self.assertFalse(fill.uncertain)
+
+    def test_unmarked_rejects_ambiguity_overlaps_and_anchor_drift(self):
+        from app.services.photo_fill import parse_photo_fill
+
+        data = dict(language="c", template="int upper;\nshow(upper);", answers={"1": "upper"})
+        for changes in ({}, {"anchors": {"1": {"line": 9}}},
+                        {"anchors": {"1": {"line": 1, "text": "show(upper);"}}},
+                        {"template": "show(upper, upper);", "anchors": {"1": {"line": 1}}},
+                        {"template": "upper++;", "answers": {"1": "upper++", "2": "upper"}},
+                        {"template": "i++;", "answers": {"1": "i+"}},
+                        {"template": "x = 0.5;", "answers": {"1": "0"}},
+                        {"template": "show(uppercase); // upper"}, {"template": 'puts("upper");'},
+                        {"template": "show(lower);", "references": {"1": "lower"}}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                parse_photo_fill(json.dumps({**data, **changes}))
+
+    def test_unmarked_failure_preview_is_bounded_and_actionable(self):
+        from app.services.photo_fill import extract_photo_fill
+
+        data = dict(language="c", template="int x;\n" * 200 + "upper++;\nshow(upper);",
+                    answers={"5": "upper"}, references={"5": "lower"}, unrelated="private-value")
+        with self.assertLogs("app.services.photo_fill", level="WARNING") as logs, patch("builtins.print") as terminal:
+            _, fill, detected = extract_photo_fill("[图片填空]" + json.dumps(data))
+        self.assertTrue(detected)
+        self.assertIsNone(fill)
+        for message in (logs.output[0], terminal.call_args.args[0]):
+            self.assertIn("空位 [5] 原答匹配多处", message)
+            self.assertNotIn("private-value", message)
+            preview = json.loads(message.split("preview=", 1)[1])
+            self.assertIn("template", preview["keys"])
+            self.assertEqual(preview["answers"], {"5": "upper"})
+            self.assertEqual(preview["references"], {"5": "lower"})
+            self.assertIn("show(upper);", preview["template_tail"])
+            self.assertIn("int x;", preview["template_middle"])
+            self.assertLess(len(message), len(data["template"]))
+
+    def test_end_labels_variants_and_ambiguous_matches(self):
+        from app.services.photo_fill import parse_photo_fill
+
+        for lang, comment, marker in (("c", "//", "/*[10]*/"), ("python", "#", "___10___")):
+            for label in ("填空题⑩", "填空10", "空10", "(10)", "（10）"):
+                with self.subTest(lang=lang, label=label):
+                    data = dict(language=lang, template=f'print("upper", upper) {comment} {label}',
+                                answers={"⑩": "upper"}, references={"填空题⑩": "lower"})
+                    fill = parse_photo_fill(json.dumps(data))
+                    self.assertEqual(fill.template, f'print("upper", {marker})')
+                    self.assertEqual(fill.references, {10: "lower"})
+        for text in ('printf("upper // 填空题①");', 'uppercase++; // 空1', 'upper += upper; // (1)',
+                     'printf("upper"); // 填空1', '/* upper // 空1\n */', 'lower++; // 空1'):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                parse_photo_fill(json.dumps(dict(language="c", template=text, answers={"①": "upper"})))
+        data = dict(language="python", template="x = 0 # 填空题①", answers={"①": 0}, uncertain=["①"])
+        fill = parse_photo_fill(json.dumps(data))
+        self.assertEqual(fill.uncertain, {1})
+        self.assertFalse(fill.answers)
+        with self.assertRaises(ValueError):
+            parse_photo_fill(json.dumps(dict(language="python", template="x = n // 2", answers={"2": "n"})))
+        data = dict(language="c", template="i++ // 空4", answers={"④": "i++"}, version=2,
+                    visible_ids=["④"], anchors={"④": {"text": "j++ // 空4"}})
+        self.assertEqual(parse_photo_fill(json.dumps(data)).uncertain, {4})
+
+    def test_max_photo_preserves_slot_order_and_printf_newline(self):
+        from app.services.c_sandbox import run_c_sandbox
+        from app.services.photo_fill import extract_photo_fill, verify_photo_fill
+        from app.services.python_sandbox import PythonTest
+
+        template = r"""#include <stdio.h>
+int main(void) {
+    int a, b;
+    scanf("%d%d", &a, &b);
+    if (/*[1]*/) printf("%d\n", /*[2]*/);
+    else if (/*[3]*/) printf("%d\n", /*[4]*/);
+    else printf("/*[5]*/\n");
+    return 0;
+}"""
+        code = r"""#include <stdio.h>
+int main(void) {
+    int a, b;
+    scanf("%d%d", &a, &b);
+    if (a > b) { printf("%d\n", a); }
+    else if (a < b) { printf("%d\n", b); }
+    else { printf("相等\n"); }
+    return 0;
+}"""
+
+        def parse(fragment, value, solution=code):
+            text = template.replace(r'"/*[5]*/\n"', fragment)
+            refs = {1: "a < b", 2: "b", 3: "a > b", 4: "a", 5: value}
+            data = dict(language="c", version=2, template=text, references=refs, answers={**refs, 2: "a"},
+                        visible_ids=list(refs))
+            data["anchors"] = {i: {"text": text.splitlines()[line]} for i, line in enumerate((4, 4, 5, 5, 6), 1)}
+            reply = "[图片填空]" + json.dumps(data) + "\n[文件名: main.c]\n```c\n" + solution + "\n```"
+            _, fill, detected = extract_photo_fill(reply)
+            self.assertTrue(detected)
+            self.assertIsNotNone(fill)
+            return fill
+
+        for fragment in (r'"/*[5]*/\n"', r'/*[5]*/\n', r'_________\n'):
+            for value in ("相等", '"相等"', r"相等\n", r'"相等\n"', "相等\n"):
+                with self.subTest(fragment=fragment, value=value):
+                    fill = parse(fragment, value)
+                    self.assertIsNone(fill.problem)
+                    self.assertFalse(fill.uncertain)
+                    self.assertEqual(fill.answers[5], r'"相等\n"')
+                    self.assertEqual(fill.references[5], r'"相等\n"')
+                    self.assertEqual(fill.answers[2], "a")
+                    self.assertEqual(fill.references[2], "b")
+
+        for changed in (code.replace("a > b", "a >= b"), code.replace("a > b", "a++ > b"),
+                        code.replace("a > b", "a < b"), code.replace("a > b", "a > c"),
+                        code.replace(", a);", ", b);"), code.replace("相等", "相 等"),
+                        code.replace(r"相等\n", "相等"), code.replace("int a, b;", "int a = 0, b;")):
+            with self.subTest(changed=changed):
+                self.assertIn("骨架语句不一致", parse(r'"/*[5]*/\n"', "相等", changed).problem)
+
+        if self.settings.c_sandbox_compiler.is_file():
+            fill = parse(r"_________\n", '"相等"')
+            test = PythonTest(cases=[dict(name=k, stdin=x, expected=y) for k, x, y in
+                                     (("lt", "3 8", "8"), ("gt", "10 4", "10"), ("eq", "5 5", "相等"))])
+            corrected, review = verify_photo_fill(self.settings, fill, test,
+                lambda cases: run_c_sandbox(self.settings, code, "c", cases), "求两个整数较大值")
+            self.assertEqual(corrected.status, "passed")
+            self.assertEqual([(card["id"], card["attribution"]) for card in review.view["cards"]], [(2, "single")])
 
     def test_c_five_blank_photo_fill_and_missing_signal(self):
         """验证 5 空 C 题（含字符串参数空位）解析与归因，以及漏标检测生效。"""

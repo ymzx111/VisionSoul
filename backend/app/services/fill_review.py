@@ -102,12 +102,56 @@ def loop_change(line: str, answer: str, reference: str) -> tuple[str, str, str] 
     return counter, "循环上界偏大", f"{counter} 从 0 递增。到 {difference} 时，原条件仍为真，对照条件已经为假。"
 
 
+def single_change(line: str, answer: str, reference: str) -> tuple[str, str] | None:
+    """Explain simple changes without inferring a trace from stdin."""
+    output = r'printf\s*\(\s*("(?:\\.|[^"\\])*")\s*,\s*([A-Za-z_]\w*)\s*\)\s*;?'
+    old_print = re.fullmatch(output, answer.strip())
+    new_print = re.fullmatch(output, reference.strip())
+    if old_print and new_print and old_print[1] == new_print[1] and old_print[2] != new_print[2]:
+        return "输出变量选错", (f"这条 printf 读取的是 `{old_print[2]}` 的值。"
+                               f"保持输出格式不变，将参数换成 `{new_print[2]}` 才能输出对应的值。")
+    condition = r"([A-Za-z_]\w*)\s*([<>])\s*(-?(?:0|[1-9]\d{0,8}))"
+    old = re.fullmatch(condition, answer.strip())
+    new = re.fullmatch(condition, reference.strip())
+    if (old and new and old.groups()[:2] == new.groups()[:2]
+            and re.search(rf"\bif\s*\(\s*{re.escape(answer.strip())}\s*\)", line)):
+        name, op, bound = old.groups()
+        if (op == "<" and int(new[3]) > int(bound)) or (op == ">" and int(new[3]) < int(bound)):
+            increment = re.search(rf"\bif\s*\(\s*{re.escape(answer.strip())}\s*\)\s*\+\+(\w+)\s*;", line)
+            action = f"`{increment[1]}` 不会加 1" if increment else "程序会跳过这个分支"
+            return "判断条件漏掉边界值", (
+                f"当 {name} = {bound} 时，`{answer.strip()}` 不成立，{action}。"
+                f"改为 `{reference.strip()}` 后，该值满足条件。")
+    update = re.search(rf"\b(\w+)\s*\+=\s*{re.escape(answer.strip())}\s*;", line)
+    if update and reference.strip() == "1" and re.fullmatch(r"[2-9]|[1-9]\d{1,8}", answer.strip()):
+        return "累加步长过大", (
+            f"每执行一次这条语句，`{update[1]}` 就增加 {answer.strip()}，"
+            f"比参考写法多加了 {int(answer) - 1}。改为 `{update[1]} += 1` 后每次只加 1。")
+    return None
+
+
+def recovery_text(row: dict, runs: list[dict]) -> str:
+    index = row["supporting_run"]
+    probe = runs[index]
+    # A logic probe may start from an already repaired compilation baseline.
+    base_changes = set(probe["changed"]) - {row["id"]}
+    base = next(run for run in reversed(runs[:index]) if set(run["changed"]) == base_changes)
+    changes = []
+    for i in row["recovered_cases"]:
+        before, after = base["cases"][i], probe["cases"][i]
+        old, new = short(before["actual"], 60), short(after["actual"], 60)
+        change = f"输出从 `{old}` 变为 `{new}`，" if old != new else ""
+        changes.append(f'用例 {after["name"]}（输入 `{short(after["stdin"], 60)}`）{change}由失败变为通过。')
+    return f'与试跑 {base["number"]} 相比，试跑 {probe["number"]} 只改了本空。' + "".join(changes)
+
+
 def describe_error(lines: list[str], row: dict, answer: str, reference: str, runs: list[dict], compiler: str) -> tuple[str, str, str]:
     first, last = row["source_line"], row["source_end_line"]
     before, after = neighbors(lines, first, last)
     current = lines[first - 1]
     supporting_run = row["supporting_run"]
     probe = runs[supporting_run] if supporting_run is not None else None
+    single = row.get("attribution") == "single" and probe is not None
     check = ""
     if "requires pointer operand" in compiler and re.search(r'\bscanf\s*\(\s*"%d"\s*,', current):
         kind = "指针解引用与整数下标混淆"
@@ -118,6 +162,11 @@ def describe_error(lines: list[str], row: dict, answer: str, reference: str, run
             "读入语句编译失败，后续计算也无法执行。"
         )
         check = "先确认下标是整数，再检查传给 scanf 的参数是否为要写入的元素地址。"
+    elif compiler and "expected ';'" in compiler and answer.strip() and not answer.strip().endswith(";"):
+        kind = "语句末尾缺少分号"
+        fixed = reference.strip() if reference.strip().endswith(";") else (answer.strip() + ";")
+        effect = f"当前语句 `{short(answer)}` 缺少末尾分号 `;`，导致编译中断，后面的统计与输出都无法执行。"
+        check = f"将 `{short(answer)}` 改为 `{short(fixed)}`（补上语句末尾的分号 `;`）。"
     elif compiler:
         kind = "编译诊断指向的局部表达式"
         effect = "这一语句未能通过编译，后面的处理与输出尚未执行。"
@@ -134,30 +183,41 @@ def describe_error(lines: list[str], row: dict, answer: str, reference: str, run
         else:
             effect += " 核对上下界差异如何改变下文的更新或比较。"
         check = "先列出应该访问的首末下标，再把最后一个合法下标代入循环条件。"
+    elif single:
+        kind, effect = single_change(current, answer, reference) or ("单空对照定位", "")
     elif re.search(r"\b(?:for|while|range)\b", current):
         kind = "循环边界或条件待核对"
         effect = "这一条件控制下文循环体的执行次数。按输入列出首末下标，再核对输出差异能否由漏算或多算解释。"
-    elif row["classification"] == "located" and probe and probe["status"] == "passed":
+    elif row["classification"] == "located":
         kind = "单空对照定位"
-        effect = "保持同一输入和其余空位，替换这一空后通过本轮断言。可对照前后运算说明这个变化。"
+        effect = row["analysis"]
     else:
         kind = "局部数据流待核对"
         effect = "沿上文的赋值和下文的读取追踪当前值。现有证据不足以认定是哪一条语句造成问题。"
 
+    if single:
+        effect += recovery_text(row, runs)
     context = "\n".join(part for part in (f"上文 {before}。" if before else "",
         f"当前 {shown_line(lines, first)}。 {effect}", f"下文 {after}。" if after else "") if part)
     suggestion = row["hint"]
     if probe and probe["status"] == "passed" and len(probe["compared"]) > 1:
         participants = "、".join(f"[{number}]" for number in probe["compared"])
-        suggestion = f"将 {participants} 作为一组核对。本空可换为 {short(reference)}，两处一同替换后通过所给用例。"
+        suggestion = f"将 {participants} 作为一组核对。本空可换为 {short(reference)}，一起替换后通过所给用例。"
     elif probe and row["status"] == "suspect":
         if probe["status"] == "passed":
             detail = "该对照在所给用例中通过。"
+        elif single and probe["status"] in {"mismatch", "failed"}:
+            names = "、".join(probe["cases"][i]["name"] for i in row["recovered_cases"])
+            detail = f"单独替换本空后，用例 {names} 恢复通过，仍有其他用例未通过。"
+        elif single:
+            detail = "单空对照恢复了部分用例，其他用例尚未全部验证。"
         elif runs[0]["syntax"] and not probe["syntax"]:
             detail = "该对照已能运行，其他空位仍按后续输出核对。"
         else:
             detail = "该对照尚未通过全部验收，留意剩余诊断。"
         suggestion = f"{check}将 `{short(answer)}` 换成参考片段 `{short(reference)}`。{detail}"
+    elif check and not probe:
+        suggestion = check
     return context, kind, suggestion
 
 
@@ -179,8 +239,9 @@ def wrong_explanation(report: dict, source: str, answers: dict[int, str],
         locations.append("待核对候选\n" + "\n".join(f'[{row["id"]}]（第 {row["source_line"]} 行）{row["analysis"]}'
                                                        for row in candidates))
     if unverified:
-        locations.append("未验证\n" + "\n".join(f'[{row["id"]}]（第 {row["source_line"]} 行）{row["analysis"]}'
-                                                    for row in unverified))
+        unverified_ids = "、".join(f'[{row["id"]}]' for row in unverified)
+        reason_hint = "（因前面编译未通过，暂未运行到这些空位）" if runs[0]["syntax"] else ""
+        locations.append(f"未验证 {unverified_ids}{reason_hint}")
     matched = [f'[{row["id"]}]' for row in report["blanks"] if row["classification"] == "matches"]
     if matched:
         locations.append("本轮用例符合预期 " + "、".join(matched))
@@ -193,9 +254,12 @@ def wrong_explanation(report: dict, source: str, answers: dict[int, str],
             locations.append("未做对照 " + "、".join(unchecked))
     contexts, types, suggestions, experiences = [], [], [], {}
     for row in reviewed if bad else ():
-        if row["classification"] == "unverified":
-            continue
         number = row["id"]
+        if row["classification"] == "unverified":
+            ref = references.get(number, "")
+            if ref and answers[number].strip() != ref.strip():
+                suggestions.append(f"[{number}]（第 {row['source_line']} 行）当前填写为 `{short(answers[number])}`，建议改为 `{short(ref)}`（修正编译错误后一并生效）。")
+            continue
         compiler = next((site["message"] for site in sites if runs[0]["syntax"] and number in site["blanks"]), "")
         context, kind, suggestion = describe_error(lines, row, answers[number], references.get(number, ""), runs, compiler)
         contexts.append(f"[{number}]\n{context}")
@@ -203,6 +267,10 @@ def wrong_explanation(report: dict, source: str, answers: dict[int, str],
         suggestions.append(f"[{number}] {suggestion}")
         for hit in row["experiences"]:
             experiences[hit["id"]] = hit
+    for run in runs:
+        if run["status"] == "passed" and len(run["compared"]) > 1:
+            group = "、".join(f"[{n}]" for n in run["compared"])
+            suggestions.append(f'联合修正结果（试跑 {run["number"]}）：同时替换 {group} 后，全部 {len(run["cases"])} 组用例通过。')
     for line in outside:
         before, after = neighbors(lines, line, line)
         contexts.insert(0, "\n".join(part for part in (f"上文 {before}。" if before else "",
