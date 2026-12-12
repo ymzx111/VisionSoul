@@ -65,6 +65,66 @@ class FillAnalysisTests(unittest.TestCase):
         self.assertEqual([row["classification"] for row in result["blanks"]], ["candidate", "candidate"])
         self.assertEqual([row["attribution"] for row in result["blanks"]], ["candidate", "candidate"])
         self.assertTrue(all(card["verdict"] == "待核对候选" for card in result["review_view"]["cards"]))
+        self.assertTrue(all("无法唯一归因" in card["reason"] for card in result["review_view"]["cards"]))
+
+    def test_four_coupled_logic_blanks_stay_conservative_within_five_run_budget(self):
+        if not (self.settings.python_sandbox_runtime / "python.wasm").is_file():
+            self.skipTest("Python WASI is optional")
+        request = {"language": "python", "template": "print(___1___ + ___2___ + ___3___ + ___4___)\n",
+                   "answers": {1: "0", 2: "0", 3: "0", 4: "0"},
+                   "references": {1: "1", 2: "1", 3: "1", 4: "1"},
+                   "cases": [{"stdin": "", "expected": "4"}]}
+        with self.http() as client:
+            response = client.post("/api/fill-analysis/run", json=request)
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()
+        self.assertEqual(len(result["runs"]), 5)
+        self.assertEqual([row["classification"] for row in result["blanks"]],
+                         ["candidate", "candidate", "candidate", "unverified"])
+        self.assertEqual([row["attribution"] for row in result["blanks"]],
+                         ["candidate", "candidate", "candidate", "unverified"])
+        self.assertEqual([card["verdict"] for card in result["review_view"]["cards"]],
+                         ["待核对候选", "待核对候选", "待核对候选", "未验证"])
+
+    def test_partial_references_keep_unreferenced_blanks_unverified(self):
+        if not (self.settings.python_sandbox_runtime / "python.wasm").is_file():
+            self.skipTest("Python WASI is optional")
+        request = {"language": "python", "template": "print(___1___ + ___2___ + ___3___)\n",
+                   "answers": {1: "0", 2: "0", 3: "0"},
+                   "references": {1: "1"},
+                   "cases": [{"stdin": "", "expected": "1"}]}
+        with self.http() as client:
+            response = client.post("/api/fill-analysis/run", json=request)
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()
+        self.assertEqual(len(result["runs"]), 2)
+        self.assertEqual([row["classification"] for row in result["blanks"]],
+                         ["located", "unverified", "unverified"])
+        self.assertEqual([row["attribution"] for row in result["blanks"]],
+                         ["single", "unverified", "unverified"])
+        self.assertEqual([card["verdict"] for card in result["review_view"]["cards"]],
+                         ["已定位单空", "未验证", "未验证"])
+
+    def test_mixed_single_and_coupled_logic_blanks_stay_distinct_within_budget(self):
+        if not (self.settings.python_sandbox_runtime / "python.wasm").is_file():
+            self.skipTest("Python WASI is optional")
+        template = "n = int(input())\nif n < 0:\n    print(___1___)\nelse:\n    print(___2___ + ___3___)\n"
+        request = {"language": "python", "template": template,
+                   "answers": {1: "0", 2: "0", 3: "0"},
+                   "references": {1: "-1", 2: "1", 3: "2"},
+                   "cases": [{"name": "负数分支", "stdin": "-2", "expected": "-1"},
+                             {"name": "正数分支", "stdin": "2", "expected": "3"}]}
+        with self.http() as client:
+            response = client.post("/api/fill-analysis/run", json=request)
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()
+        self.assertLessEqual(len(result["runs"]), 5)
+        self.assertEqual([row["classification"] for row in result["blanks"]],
+                         ["located", "candidate", "candidate"])
+        self.assertEqual([row["attribution"] for row in result["blanks"]],
+                         ["single", "combination", "combination"])
+        self.assertEqual([card["verdict"] for card in result["review_view"]["cards"]],
+                         ["已定位单空", "组合候选", "组合候选"])
 
     def test_logic_blanks_locate_independent_case_effects_within_budget(self):
         if not (self.settings.python_sandbox_runtime / "python.wasm").is_file():

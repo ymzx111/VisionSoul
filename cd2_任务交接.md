@@ -1,55 +1,80 @@
-# VisionSoul · cd2 任务交接
+# VisionSoul 项目交接给 Gemini
 
-交接日期 **2026-12-06**。项目根目录 **`G:\VisionSoul`**。进入目录后先读本文件、[AGENTS.md](AGENTS.md) 和 [开发便签.md](开发便签.md)，再用 `git status -sb` 核对现场。Antigravity 的调度要求见 [GEMINI.md](GEMINI.md)。
+更新日期：2026-12-12。项目根目录：`G:\VisionSoul`。本文件替代旧版交接状态；接手前请先读本文件、`AGENTS.md`、`GEMINI.md` 和 `开发便签.md`，再核对 `git status -sb` 与当前源码。项目规则以根目录当前 `AGENTS.md` 为准。
 
-## 1. 项目目标与当前进度
+## 项目目标
 
-VisionSoul 是面向编程学习的 Windows 本机工作台。用户可用文字、题面照片或短视频输入题目，生成 Python 或 C 源码后，用本机 WASI 沙箱验证，再在编辑器里对照代码、运行结果和讲解。
+VisionSoul 是面向编程学习的 Windows 本机工作台。用户可以通过文字、照片或短视频提交题目，在网页工作台中生成 Python/C 代码并自动进行 WASI 编译运行；桌面端并排查看源码和结果，支持手动试跑、完整题讲解和填空错题讲解。
 
-| 已完成模块 | 当前行为 |
+核心约束：开发必须延续现有实现；图片、视频工作先查现有代码、配置、`prompts/`、Git 和测试，优先复用既有识读、按需高清、缓存与沙箱流程。保护用户未提交数据。未经明确授权不推送 Git。不得自动使用 GPT 充值卡；GPT 额度耗尽即停工，不得由 Gemini 额度接管写代码或跑测试。
+
+## 当前 Git 与工作区
+
+- 当前分支 `master`，HEAD：`bbd5aba Restore low-detail photo explanations with bounded high-detail review`。
+- 上一项主要提交 `53f3399` 完成图片识读增强、纯逻辑多空归因和三类题桌面验收；`bbd5aba` 在其基础上恢复讲解图片低细节优先及一次按需高清复核。
+- 最近核对的 Git 状态中只有两个原有无关未跟踪项：`is and companion conversations` 与 `材料提交/`。不要将它们加入提交或擅自清理。接手时重新检查状态，勿假设状态未变化。
+- 当前没有已知的已授权后台 Codex 作业。Antigravity 与本机 Codex CLI 的后台派单流程见 `GEMINI.md`；开始派发前确认当前环境实际提供的 runner 和额度，不能因为旧交接记录写过 CLI 可用就假定仍可用。
+
+## 已完成能力与最近几轮对话
+
+1. **图片讲解及填空骨架自检（P129）**：上传照片后在讲解模式下读取题面、空位与作答，保留原答和修正版的分步 WASI 证据。展示中的实际输出、退出码、错空编号以结构化沙箱记录为准。对骨架编号、行记录、参考片段还原进行核对，局部存疑应只标相关空位。
+2. **识图、逻辑归因及三类桌面验收（P130，提交 `53f3399`）**：增加讲解题图预处理、多栏阅读提示及锚点局部核对；纯逻辑多空按单空恢复用例、组合验证、不可唯一归因区分。预算仍最多五次运行。填错填空、空白填空、普通完整题三类均检查「AI 自测」「手动试跑」「整题讲解」「错题讲解」四页签及手动输入。验收后，网页顶部独立填空入口被收进讲解页的折叠本机复验区，直接粘贴模板仍为 0 次模型调用。
+3. **图片精度策略回接原项目（P131，提交 `bbd5aba`）**：上一轮曾令讲解图片首次请求直接使用 `high`，用户指出应沿用已有低细节优先策略。本轮改成默认 `DEEPSEEK_IMAGE_DETAIL`（当前本机配置为 `low`）；识读发现题面关键位置不清、骨架无法核对或填空局部存疑时，合用现有一次交付重试做一次 `high` 复核。复核后仍存疑则提示具体位置，不无限重试。原答沙箱证据与代码生成、修正版验证链路继续运行。清晰照片只发低细节请求；模糊照片可能增加一次模型调用和图像用量。
+4. **新加长期协作约定**：用户明确要求所有图片/视频相关工作衔接已有项目基础，已记入 `AGENTS.md` 及用户长期便签。不要另建平行工作流，也不要无说明覆盖既有策略。
+
+详细实现、测试结果和限制分别见：
+
+- `prompts/P129_图片填空转写自检与实测事实对齐.md`
+- `prompts/P130_图片识读与逻辑归因及三类题验收.md`
+- `prompts/P131_讲解图片低细节优先与按需高清复核.md`
+- `开发便签.md` 的图片识别、界面与工程分组
+
+## 代码入口
+
+| 路径 | 用途 |
 | --- | --- |
-| 图片与视频读题 | 图片及短视频读题、按需高清补帧、可选本地对白转写。模型调用由明确的分析或转录动作触发。 |
-| 做题工作台 | 默认入口。生成完整源码，自动运行可用的自测用例，支持标准输入以及授权单个本机文件进行补跑。 |
-| 讲解模式 | 独立话题、草稿和历史。完整题同轮交付带中文注释的源码和四部分讲解，复用普通做题的 WASI 验证与桌面交付。输出仍留在网页聊天，桌面跑通后默认选中「代码讲解」。 |
-| 填空／错题解析 | 支持 C 和 Python 编号模板。保留并运行原作答，使用可选可信参考做单空对照。报告保留实际／预期和编译错误，证据不足时列候选，命中本地错题经验时标出编号。贴模板直接验证消耗 0 次模型调用。 |
-| 桌面沙箱窗口 | 「AI 自测」「手动试跑」「代码讲解」「错题讲解」可切换。填空提交默认跳到「错题讲解」，同时能看整题逻辑。普通完整题的「错题讲解」显示空状态。两个讲解页可滚动、复制。 |
-| 话题与历史经验 | SQLite 保存本机话题。工作、讲解、角色空间隔离。编程经验库本地检索。角色功能暂停迭代，当前主线是编程工作台。 |
+| `frontend/src/main.jsx` | 做题工作台与讲解模式入口；讲解内含折叠的本机模板复验区。 |
+| `frontend/src/MediaWorkspace.jsx`、`MediaChatPanel.jsx`、`chat-workflow.mjs` | 图片/视频选择、素材上传、对话提交及话题状态。 |
+| `frontend/src/FillAnalysisPanel.jsx`、`WrongReview.jsx`、`fill-analysis.css` | 直接粘贴填空模板、本机验证结果和逐空错题卡片。 |
+| `backend/app/services/chat.py` | 做题/讲解主链路、图片首轮低细节与按需高清复核，以及源码、原答和修正版交付。 |
+| `backend/app/services/deepseek.py`、`images.py` | DeepSeek 请求、图片精度配置和讲解高清读取视图。 |
+| `backend/app/services/photo_fill.py` | 照片填空结构解析、空号/锚点完整性自检、局部存疑标记。 |
+| `backend/app/services/fill_analysis.py`、`fill_presentation.py` | WASI 原答/逐空/有限组合验证、证据归因与网页结构化展示。 |
+| `backend/app/services/python_result_window.py` | 桌面沙箱四页签、默认页签、复制和手动试跑。 |
+| `backend/app/services/c_sandbox.py`、`python_sandbox.py` | C 与 Python 的 WASI 编译运行及输出校验。 |
+| `backend/app/services/videos.py`、`video_reading.py`、`video_extract.py`、`video_selection.py` | 视频采样、关键画面选择、长视频按需局部高清复核。 |
+| `backend/app/core/config.py`、`backend/.env.example` | 应用配置定义与安全示例；密钥仅留在本机 `backend/.env`，严禁输出或提交。 |
+| `tests/`、`frontend/src/*.test.mjs` | 后端和前端回归测试。 |
 
-**cd2 已交付的重点**见 [开发便签 P115–P120](开发便签.md#界面与工程)。P116–P117 核对并修复了两类交付问题：回答漏掉完整源码时按原规则补全，以及沙箱已有运行结果但讲解分支此前跳过了桌面交付。P118–P119 加入可复制的整题讲解和四板块细化。P120 加入独立的错题讲解和逐空证据展示。
+## 技术栈与运行约定
 
-**已有验收证据**见 [P117](prompts/P117_讲解模式桌面沙箱交付.md)、[P119](prompts/P119_代码讲解四部分精讲.md) 和 [P120](prompts/P120_桌面错题讲解页签.md)。P120 五空 C 题用 `p + *i` 与 `i < 4` 模拟两处错误。输入 `1 2 3 4 5`，原答编译失败，只改指针后得到 `10`，再改循环上界后得到预期 `15`。桌面自动打开第 4 页并展示四段分析。该轮记录有 79 项前端测试、80 项后端相关测试、前端构建和 Tk 页签检查通过。
+- Windows / PowerShell；后端 FastAPI、Pydantic、SQLite；前端 React、Vite；桌面结果窗口 Tk。
+- 本机 Python 虚拟环境 `.venv`；C 使用 WASI 编译器与 Wasmtime，Python 使用 Python WASI。实际版本和路径接手时重新检查。
+- 开发预览地址通常为 `http://127.0.0.1:8765/app/`，健康检查 `/health`。检查占用端口和现存进程后再启动，避免误杀或重复启动。
+- 完整题做题/讲解使用 `POST /api/chat/messages`，模式分别为 `space=work` 与 `space=explain`；填空逐空使用 `POST /api/fill-analysis/run`；桌面手动试跑使用已有 sandbox-runs 接口。
+- 模板本机验证不请求模型。上传素材不自动调用模型；显式提交才分析。聊天请求重放须命中缓存，不重复付费调用。
+- 图片：默认精度是配置值，当前本机 `.env` 为 `low`；讲解发现可定位的图像证据缺项时最多补一次 `high`。高细节增加单次图像用量的可能性应向用户如实说明。
+- 视频：沿用已有长短视频时长分界、采样与按需局部高清策略，不把静态照片逻辑机械替换视频策略。查看 `P093`、`P099`、`P019`、`P031` 等记录及 `videos.py`。
+- 识图不确定时标具体空位/画面区域；有限组合验证未覆盖的情况显示候选或未验证，不能把推测写成确定结论。聊天文字、桌面解释与真实运行数据必须一致。
 
-**Git 基线与当前待办**。交接时本地 `master` 的 HEAD 为 `9e4a4ea`，较本机 `origin/master` 跟踪引用领先 9 个提交。`16510e8` 已收录 P116–P120，`9e4a4ea` 收录历史错题档案。本轮接入文件单独留在工作区。旧版 `docs/项目交接.md`、`材料提交/` 和已有杂项为交接前留存。当前待验证的是 Antigravity 后台派单和新签出目录的演示复现。
+## 当前待办
 
-## 2. 当前项目目录与核心文件说明
+按优先级推进，先做只读摸底再由用户当前任务决定是否改代码：
 
-下表路径均相对于项目根目录。
+1. **重点抽查真实照片识读**：真实手写、重度模糊、倾斜、多栏和跨栏代码。现有演示只覆盖双栏、轻度模糊及模拟手写字体，不能宣称真实手写准确率已通过。记录能识稳的部分和存疑位置，不为达成通过率而猜测。
+2. **抽查纯逻辑多空候选边界**：五次沙箱预算内，核对不同错误组合是否保守标为「已定位单空」「组合候选」或「无法唯一归因」。没有可信参考或没有运行的空位保持未验证。
+3. **视频主线按开发便签继续**：视频识别红字目标为不同滚动速度实拍题面，检查局部补帧是否覆盖输入、排序与输出规则。先检查现有自动高清、采样和缓存实现，再设计最小补强。
+4. **复杂题多轮改码回归**：对照开发便签中对话与记忆目标，选择既有错误案例，核对新约束更新、自测预期刷新、TXT 文件与屏幕输出。
 
-| 路径 | 职责 |
-| --- | --- |
-| `frontend/src/main.jsx`、`MediaWorkspace.jsx` | 工作台入口及三种模式切换，素材选择和上传。 |
-| `frontend/src/MediaChatPanel.jsx`、`chat-workflow.mjs` | 文字／媒体对话、各空间话题状态、源码与运行结果展示。 |
-| `frontend/src/FillAnalysisPanel.jsx` | 编号模板、原作答、参考片段与用例表单，提交本地验证并展示证据。 |
-| `backend/app/main.py`、`backend/app/api/routes/workspace.py` | FastAPI 应用、路由与 `/app/` 前端页面。 |
-| `backend/app/api/routes/chat.py`、`backend/app/services/chat.py`、`chat_store.py` | 做题与讲解请求、模型和沙箱交付、SQLite 话题存取。 |
-| `backend/app/prompts/code_explanation.md`、`fill_template.md` | 完整题四板块讲解和媒体题面转录的提示词。 |
-| `backend/app/api/routes/fill_analysis.py`、`backend/app/services/fill_analysis.py`、`fill_review.py` | 填空入口、WASI 逐空验证、错题四板块与整题说明。 |
-| `backend/app/services/local_ide.py`、`python_result_window.py` | 保存源码、交付编辑器、显示 Tk 沙箱窗口及四个页签。 |
-| `backend/app/services/python_sandbox.py`、`c_sandbox.py`、`sandbox_file_access.py` | 两种语言的沙箱、独立预期比较、文件授权。 |
-| `backend/app/services/videos.py`、`video_extract.py`、`vision.py`、`deepseek.py` | 视频采样、图片理解、云端模型接入。 |
-| `backend/app/core/config.py`、`backend/.env.example`、`backend/requirements*.txt`、`frontend/package*.json` | 配置默认值、环境变量模板与依赖入口。实际密钥位于本机 `backend/.env`。 |
-| `backend/app/data/task_experiences.json`、`docs/error_cases/` | 本地经验检索条目与可复现错题档案。 |
-| `tests/`、`frontend/src/*.test.mjs`、`tools/` | 回归测试、沙箱安装和演示工具。 |
+这些项目尚未在本轮执行；交接文档只列当前方向，不代表待办已开始。
 
-## 3. 技术栈与环境约束
+## 测试证据与限制
 
-- **本机环境。** Windows + PowerShell。本次核对到项目虚拟环境 Python 3.13.7、Node.js 24.21.0、npm 11.19.0。前端用 React／Vite，后端用 FastAPI／Pydantic／Uvicorn，存储用 SQLite，桌面结果用 Tk。C 工具链使用 WebAssembly 编译器与 Wasmtime，Python 使用 Python WASI。视频用 PyAV，可选本机 faster-whisper。DeepSeek、Whisper 和沙箱工具链是第三方组件，来源见 [第三方模型与数据使用说明](docs/第三方模型与数据使用说明.md)。
-- **本机运行。** 已检查到 `frontend/dist/index.html`、本机配置文件以及两套启用的 WASI 运行时。交接时 `8765` 未监听。先查看 [Windows 复现指南](README.md#10-分钟复现指南windows)，缺依赖时按文档安装。C 自动打开 Visual Studio 取决于 `LOCAL_VISUAL_STUDIO` 配置，Python 有 IDLE 等现有交付路径。
-- **接口约定。** 完整做题和讲解使用 `POST /api/chat/messages`，分别使用 `space=work`、`space=explain`。已有结果补跑走 `POST /api/chat/sandbox-runs`。填空用 `POST /api/fill-analysis/run`，媒体转录是独立的 `POST /api/fill-analysis/template`。本机交付、填空和补跑有环回及同源检查，应从 `http://127.0.0.1:8765/app/` 发起。填空模板支持 C 的 `/*[1]*/` 或 Python 的 `___1___`。
-- **易踩问题。** 讲解任务应分别确认源码、沙箱和桌面显示，浏览器已有输出时仍可核对桌面交付分支。模型自测和独立预期要分别核对。编译失败时依然需要保存原作答并展示诊断。DeepSeek 顶部「已配置」只表示本机填了密钥字段。遇到无法连接先检查 `/health`、实际服务进程和网络环境，再用最小授权样例核对模型连通性。
-- **数据与 Git。** 保护现有 Git 历史和用户改动。密钥、SQLite、运行时、权重、生成源码和本机素材保留在本地。每个实际项目改动按 [AGENTS.md](AGENTS.md) 更新开发便签和对应 P 记录。用户负责提交，未经确认禁止推送。
+P131 记录的专项回归为后端 216 项（对话相关 63、填空 15、图片上传 11、源码交付 9、视频相关 118），前端 81 项通过；使用模拟模型，不代表真实 API 模糊图片评估。P130 记录三类题的桌面实测和手动 WASI 输入。接手后任何新改动须按实际变更跑相关测试，报告准确的范围与结果，不要把专项通过写成全项目全量通过。
 
-从 PowerShell 启动本机工作台：
+## Windows 启动参考
+
+启动前先核对工作区状态、端口、Python/Node 位置和现有服务。常见构建/服务命令：
 
 ```powershell
 Set-Location 'G:\VisionSoul'
@@ -58,24 +83,4 @@ Set-Location .\backend
 ..\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8765
 ```
 
-启动后访问 [健康检查](http://127.0.0.1:8765/health) 和 [工作台](http://127.0.0.1:8765/app/)。以下回归命令从仓库根目录执行，可作为 Antigravity 派给本地 Codex 的验收命令：
-
-```powershell
-.\.venv\Scripts\python.exe -m unittest discover -s tests -p 'test_fill_analysis.py' -v
-.\.venv\Scripts\python.exe -m unittest discover -s tests -p 'test_chat*.py' -v
-.\.venv\Scripts\python.exe -m unittest discover -s tests -p 'test_*sandbox.py' -v
-npm.cmd --prefix .\frontend test
-npm.cmd --prefix .\frontend run build
-```
-
-## 4. 下一步待办任务清单（按优先级排序）
-
-1. **P0 · 接通 Antigravity → 本地 Codex CLI。** 在 Antigravity 中打开 `G:\VisionSoul`，确认其能读取 `GEMINI.md`，并通过当前环境提供的 `background` 或 `codex-runner.mjs` 启动本机 `codex`。本机已能执行 `codex --version`（`0.167.0-alpha.3.2`）和 `codex exec --help`，帮助确认支持 `-C`、`--sandbox` 和 `--json`。仓库内未找到 `codex-runner.mjs`，外部运行器、CLI 鉴权及 Job ID 回传有待实测。先派一个只读任务，要求读取本文件和 `AGENTS.md`，回报仓库根目录及 HEAD。**验收**：前台立即收到运行器的 Job ID，同一编号可查状态和最终结果，返回正确工作目录和提交，Git 工作区状态保持一致。如果派发入口缺失，先解决运行器接入，再派开发任务。
-
-   交给 Antigravity 的首条任务可直接使用：**「读取根目录的 GEMINI.md、cd2_任务交接.md 和 AGENTS.md。按 P0 提交一个后台只读 Codex 作业，立即返回 Job ID。作业核对 `git rev-parse --show-toplevel`、`git rev-parse --short HEAD` 和 `git status -sb`，完成后回报结果。」**
-
-2. **P1 · 在新签出目录验收三种工作台模式和素材授权。** 以当前本地提交为基线复现 [README 演示](README.md#4-验收照片和视频两条流程)。先用测试和合成样例跑通，再按需要做真实模型联调。**验收**：普通模式可生成、自动验收和补跑。完整题讲解具备中文注释与四部分讲解，切换模式后草稿和历史独立。五空错答能够复现原答编译失败、只改一空输出 `10`、两处修正输出 `15`，默认打开「错题讲解」，四页签可切换，讲解可复制。文件题只读取本轮选中的测试文件，取消授权后保持未授权状态。
-
-3. **P2 · 按实测问题修复复杂题多轮改码。** 从 [错题索引](docs/error_cases/README.md) 选取输入方式、分隔符、排序或 TXT 输出变化的案例。用同一份独立期望比对各轮结果，把发现的问题交给 Codex 做最小修复。**验收**：改动后的输入和输出约束进入后续轮次，原本仍适用的边界规则保留，TXT 结果和屏幕输出均符合题意，有针对性的回归证据。
-
-4. **P3 · 补齐多图和低清视频读题的复核。** 分别用合成或已授权样例核对多图题干、表格、样例合并，以及长视频局部补帧和对白对规则的补充。**验收**：指出判定依据来自哪张图、哪段画面或转写，样例能复现输入、排序和输出规则。材料模糊或规则冲突时明确追问。
+测试只在明确要求验证或代码改动需要验收时运行，并按 `AGENTS.md`/`GEMINI.md` 的后台派发要求执行。禁止自动使用 GPT 充值卡；GPT 额度不足立即停止，不能改用 Gemini 额度继续执行。

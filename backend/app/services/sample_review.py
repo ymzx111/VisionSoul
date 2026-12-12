@@ -46,6 +46,36 @@ def with_file_example(answer, data, anchor, *, bad_required):
     return None
 
 
+def extract_user_file_examples(texts: list[str]) -> list[dict]:
+    """从用户原话中提取显式提供的文件验收样例 JSON 对象（不额外调用模型）。"""
+    decoder = json.JSONDecoder()
+    allowed = {"sample_file", "stdin", "expected", "row_check", "checks"}
+    found = []
+    for text in texts:
+        if not text or '"sample_file"' not in text:
+            continue
+        pos = 0
+        while (start := text.find("{", pos)) != -1:
+            try:
+                obj, end = decoder.raw_decode(text, start)
+            except ValueError:
+                pos = start + 1
+                continue
+            pos = end
+            if isinstance(obj, dict) and {"sample_file", "row_check", "expected"} <= set(obj) and set(obj) <= allowed:
+                found.append(obj)
+    return found
+
+
+def apply_user_file_example(answer: str, texts: list[str], anchor: dict, *, bad_required: bool) -> str | None:
+    """优先采用本轮或已声明沿用的用户核对样例，并复用与交付一致的校验门槛。"""
+    for data in extract_user_file_examples(texts):
+        candidate = with_file_example(answer, data, anchor, bad_required=bad_required)
+        if candidate:
+            return candidate
+    return None
+
+
 def repair_file_example(client, result, task, anchor, bad_required):
     _, old_test = split_model_cases(result.answer)
     _, problem = row_acceptance(result.answer, old_test, required=True)

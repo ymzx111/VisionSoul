@@ -60,6 +60,8 @@ def compact_review(report, source, references, *, corrected=None):
         elif row.get("attribution") == "single":
             names = "、".join(runs[support]["cases"][index]["name"] for index in row["recovered_cases"])
             reason += f" 只改本空后，{names} 从失败变为通过；其他原已通过的用例保持通过。"
+        elif row.get("recovered_cases") and row.get("attribution") != "single":
+            reason += " 单独替换本空可使失败用例通过，但其他被测空位也能修复相同用例，当前无法唯一归因。"
         elif support is not None and runs[support]["status"] == "passed":
             reason += " 对照修改后，本轮用例通过。"
         elif support is not None and runs[0]["syntax"] and not runs[support]["syntax"]:

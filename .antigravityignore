@@ -1,0 +1,88 @@
+# Antigravity 上下文忽略规则（保留核心源码、配置与文档，排除依赖、缓存、构建产物与大体积非代码资源）
+
+# 版本控制与 IDE 配置
+.git/
+.idea/
+.vscode/
+
+# 依赖包与 Python 虚拟环境
+node_modules/
+.venv/
+venv/
+
+# Python 与测试缓存
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+.tmp_*/
+
+# 构建产物与前端运行时目录
+dist/
+build/
+.next/
+/frontend/.sites-runtime/
+
+# 本机缓存与模型权重缓存（含 HuggingFace / Whisper 等）
+/.cache/
+
+# 本机运行时存储、数据库与大体积沙盒输出（放开 /workspace/ 便于读取沙盒目录与测试日志）
+/backend/storage/
+/database/
+/workspace/outputs/
+*.db
+*.sqlite
+*.sqlite3
+
+# 敏感环境变量（保留示例模板）
+.env
+.env.*
+!backend/.env.example
+
+# 评测数据集中的大体积媒体与运行时目录（保留脚本、标注与说明文档）
+/datasets/video_eval/raw/
+/datasets/video_eval/dev/
+/datasets/video_eval/test/
+/datasets/video_eval/runtime/
+/datasets/video_eval/previews/
+/datasets/video_eval_v2/raw/
+/datasets/video_eval_v2/test/
+/datasets/video_eval_v2/runtime/
+/datasets/video_eval_v2/previews/
+/datasets/code_debug_eval/media/
+/datasets/code_debug_eval/runtime/
+
+# 演示与提交材料目录（含大体积演示视频与历史快照）
+/材料提交/
+
+# 日志、临时文件与压缩包
+*.log
+*.tmp
+*.zip
+*.tar
+*.gz
+*.7z
+*.rar
+
+# 大体积音视频与图片素材
+*.mp4
+*.mov
+*.avi
+*.mkv
+*.webm
+*.mp3
+*.wav
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.webp
+*.bmp
+*.ico
+
+# 模型权重与编译产物
+*.wasm
+*.bin
+*.onnx
+*.pt
+*.safetensors

@@ -21,13 +21,13 @@ from app.services.task_requirements import (
     output_requirements, revised_anchor,
 )
 from app.services.videos import VideoError, VideoService
-from app.services.sample_review import file_example_needed, repair_file_example
+from app.services.sample_review import apply_user_file_example, file_example_needed, repair_file_example
 from app.services.role_store import RoleStore
 from app.services.audio_evidence import AudioTranscript, AudioLink, add_time_citations, current_context, model_context
 from app.services.video_reading import needs_text_refresh, parse_focus_range, points_to_visible_task, visual_review_request
 from app.services.local_ide import (
     CODE_DELIVERY_TASK, CODE_EXPLANATION_TASK, INPUT_SAMPLE_RETRY, LEGACY_C_INPUT_RETRY, REQUIRES_DATA_FILE, has_legacy_c_input,
-    explanation_delivery_problem, explanation_reply_only, explanation_retry,
+    explanation_delivery_problem, explanation_reply_only, explanation_retry, incomplete_code_reply,
     missing_input_sample, model_case_block, reuses_model_expectations, needs_task_clarification, sandbox_input_mode, split_model_cases,
 )
 from app.services.source_files import (
@@ -474,6 +474,9 @@ class ChatService:
                             if not parse_task_checklist(result.answer) and last_delivered_source([result.answer])[0]:
                                 reminder = ("上次源码前缺有效的 [题意核对] 清单。先用指定的六个键输出一行 JSON，"
                                             "输入样例结构须填「题干：每行 N 列、表头约定」或相应依据。然后再写文件声明、完整源码和验收块。" + (reminder or ""))
+                            elif not reminder and not last_delivered_source([result.answer])[0] and incomplete_code_reply(result.answer, message):
+                                reminder = ("上次回复未按交付协议给出完整 C 或 Python 源码。先用指定的六个键输出一行 [题意核对] JSON，"
+                                            "再输出 [文件名: ...]、完整单文件源码和 visionsoul-cases 验收块，不要省略代码。")
                         else:
                             reminder = None
                         if reminder == INPUT_SAMPLE_RETRY and file_example_needed(result.answer):
@@ -499,21 +502,29 @@ class ChatService:
                             except DeepSeekError:
                                 candidate = None
                             if candidate is not None:
-                                check_code_output(candidate.answer, truncated=candidate.truncated)
                                 usage = add_usage(result.usage, candidate.usage)
-                                if explain_code or (parse_task_checklist(candidate.answer) and
-                                        last_delivered_source([candidate.answer])[0]
-                                        and (file_example_needed(candidate.answer) or
-                                             not missing_input_sample(candidate.answer, sample_task, row_required=inherited_row_check))
-                                        and (attached_video or not has_legacy_c_input(candidate.answer))):
-                                    if photo_explanation:
-                                        answer, photo_fill, detected = extract_photo_fill(candidate.answer)
-                                        if photo_fill_detected and not detected:
-                                            answer = UNREADABLE + "\n\n" + answer
-                                        photo_fill_detected |= detected
-                                        candidate = candidate.model_copy(update={"answer": answer})
-                                    result = candidate
-                                result = result.model_copy(update={"usage": usage})
+                                first_has_source = bool(not explain_code and parse_task_checklist(result.answer) and last_delivered_source([result.answer])[0])
+                                try:
+                                    check_code_output(candidate.answer, truncated=candidate.truncated)
+                                except DeepSeekError:
+                                    if not first_has_source:
+                                        raise
+                                    # 首答已有完整源码、重试仅补元数据却截断时，保留首答并累计用量。
+                                    result = result.model_copy(update={"usage": usage})
+                                else:
+                                    if explain_code or (parse_task_checklist(candidate.answer) and
+                                            last_delivered_source([candidate.answer])[0]
+                                            and (file_example_needed(candidate.answer) or
+                                                 not missing_input_sample(candidate.answer, sample_task, row_required=inherited_row_check))
+                                            and (attached_video or not has_legacy_c_input(candidate.answer))):
+                                        if photo_explanation:
+                                            answer, photo_fill, detected = extract_photo_fill(candidate.answer)
+                                            if photo_fill_detected and not detected:
+                                                answer = UNREADABLE + "\n\n" + answer
+                                            photo_fill_detected |= detected
+                                            candidate = candidate.model_copy(update={"answer": answer})
+                                        result = candidate
+                                    result = result.model_copy(update={"usage": usage})
                         if saved_audio:
                             result = result.model_copy(update={"answer": add_time_citations(result.answer, message,
                                 saved_audio, saved_links)})
@@ -578,6 +589,15 @@ class ChatService:
                                 if to_stdin and source_input_mode != "stdin":
                                     raise DeepSeekError("源码未按本轮要求切换为标准输入，已拦截旧输入版本。", 502)
                                 row_required |= source_input_mode in {"file", "both"} and (row_task or requests_row_check(result.answer))
+                                if source_input_mode in {"file", "both"} and missing_input_sample(result.answer, sample_task, row_required=row_required):
+                                    # 优先复用用户本轮或显式声明沿用的已核对样例（0 次模型调用）。
+                                    example_sources = [message]
+                                    if re.search(r"原(?:文件)?自测样例|原样例|沿用.{0,6}样例", message):
+                                        example_sources.extend(item["content"] for item in reversed(history) if item["role"] == "user")
+                                    adopted = apply_user_file_example(
+                                        result.answer, example_sources, task_checklist, bad_required=row_required)
+                                    if adopted:
+                                        result = result.model_copy(update={"answer": adopted})
                                 if (auto_sample_retry and source_input_mode in {"file", "both"}
                                         and missing_input_sample(result.answer, sample_task, row_required=row_required)):
                                     visual_task = (video_context or {}).get("summary", "")
