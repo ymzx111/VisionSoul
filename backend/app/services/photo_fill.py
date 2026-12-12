@@ -23,23 +23,33 @@ IMAGE_FILL_TASK = """本轮附有题目图片。若图片是 C 或 Python 代码
 先用当前精度读图，读清就直接交付，不主动要求高清。若普通完整题缺少会改变答案的题面字符，先写 [需确认题意]，再单独一行写 [需看清画面] 并指出具体位置，系统会按需复核一次；纯语义歧义不写画面标记。填空题的局部存疑仍只记入 uncertain，已读清的骨架、作答和整题解法照常输出，不因一空阻断整题。
 先判断版面，再读代码。双栏或多栏题面按每栏从上到下分别读取，结合函数、缩进和原空号连接代码；不要把同一高度的左右两行拼成一行。学生手写作答与印刷骨架分开识读，0/O、1/l、负号、星号、&、< 与 <= 重点核对。保留非连续和乱序编号，不按视觉位置擅自重编号。局部读不清时仅将该空加入 uncertain，其余清晰作答继续保留。anchors 可加 region（例如左栏中部、右下手写作答区），便于只定位存疑处。anchors.line 如填写，应使用合并后完整代码的行号；页面或栏内的位置只写入 region。
 转写与解题分开处理：先逐字转写骨架，空位外严禁补值、插入分号或改语句。例如 int count = /*[2]*/; 不可变成 int count = 0; /*[2]*/;。图中不完整的学生作答也保留原样。语法错误不等于识读不确定：能读清的 `0 +`、`i < / 3` 或 `*(p + / i)` 均原样放入 answers，不因语法不合法放入 uncertain。实际输出、退出码、试跑结论及错空数量由后端实测填写，不要在讲解里猜测或声称已运行。
-保留原有 [题意核对] 的六个中文键，它是独立清单，不可混入填空字段。无输入题的「字段分隔符」写「无」，「输入样例结构」写「不适用」。在该清单后、文件名之前额外输出一行 [图片填空] 加另一份 JSON。只在图片是填空题时输出，普通完整题不要加此行。示例：[图片填空]{"language":"c","template":"原始代码骨架，含 /*[1]*/ 和 /*[2]*/","answers":{"1":"图片中可确认的作答"},"uncertain":[2],"references":{"1":"参考片段","2":"参考片段"}}
-template 尽量逐字保留空位外的原始代码、换行和缩进，用 JSON 转义换行；C 用 /*[编号]*/，Python 用 ___编号___。保留原有编号，无编号时按顺序编号。answers 只写图中能确认或用户明确补充的原作答，空白用空对象，勿把题目印刷文字、猜测或参考片段当作作答。uncertain 只列需用户确认的编号（字迹或是否填过不清楚），不把明确空白列为存疑；不要为局部存疑停下整题。若用户补充或更正存疑空位，按最新作答重新交付和验证。references 写与本轮修正版一致、可直接代入骨架的最小片段；修正版须只替换空位并加注释，其他语句不改。骨架无法可靠恢复时也输出此标记，可把 template 留空，继续正常交付。已有可读题意就构造最小自测并给出预期，不声称你已实跑。
+保留原有 [题意核对] 的六个中文键，它是独立清单，不可混入填空字段。无输入题的「字段分隔符」写「无」，「输入样例结构」写「不适用」。在该清单后、文件名之前额外输出一行 [图片填空] 加另一份 JSON。只在图片是填空题时输出，普通完整题不要加此行。若同时上传了空白题图与另一张作答/错码图，也属于代码填空题，必须输出 [图片填空]，将题图骨架写入 template、将作答/错码图对应各空的填写内容写入 answers。示例：[图片填空]{"language":"c","template":"原始代码骨架，含 /*[1]*/ 和 /*[2]*/","answers":{"1":"图片中可确认的作答"},"uncertain":[2],"references":{"1":"参考片段","2":"参考片段"}}
+template 尽量逐字保留空位外的原始代码、换行和缩进，用 JSON 转义换行；C 用 /*[编号]*/，Python 用 ___编号___。空位不可写在引号内：若题图空位位于字符串内部（如 printf("_____\n");），应将整个字符串参数设为该空位（如 printf(/*[5]*/);），并在 answers/references 中填写带引号的完整字符串（如 "\"相等\\n\""）。保留原有编号，无编号时按顺序编号。answers 只写图中能确认或用户明确补充的原作答，必须逐字照抄图片里的真实写法（包括写反的 < / >、写错的变量名 a / b、语法错误等），严禁把修正版或正确答案抄进 answers；空白用空对象，勿把题目印刷文字、猜测或参考片段当作作答。uncertain 只列需用户确认的编号（字迹或是否填过不清楚），不把明确空白列为存疑；不要为局部存疑停下整题。若用户补充或更正存疑空位，按最新作答重新交付和验证。references 写与本轮修正版一致、可直接代入骨架的最小片段；修正版须只替换空位并加注释，其他语句不改。骨架无法可靠恢复时也输出此标记，可把 template 留空，继续正常交付。已有可读题意就构造最小自测并给出预期，不声称你已实跑。
 JSON 另加 version:2、visible_ids（图中全部空号）和 anchors。anchors 按空号记录从图片独立读到的该行原文，例如 "anchors":{"2":{"line":4,"text":"    int count = /*[2]*/;"}}。不要从修正版反推骨架。输出前核对图中编号、骨架与 anchors 一致，参考片段代入后与完整源码逐语句相同。"""
 PHOTO_FILL_LINE = re.compile(r"^[ \t]*\[图片填空\][ \t]*[:：]?[ \t]*", re.M)
 _SPACED_C_MARKER = re.compile(r"/\*\s*\[\s*([1-9]\d{0,2})\s*\]\s*\*/", re.ASCII)
 _ALT_BLANK_MARKERS = (
-    re.compile(r"/\*\s*(?:空位?\s*)?[\[(（]?\s*([1-9]\d{0,2})\s*[\])）]?\s*\*/"),
-    re.compile(r"_{2,}\s*(?:空位?\s*)?[\[(（]?\s*([1-9]\d{0,2})\s*[\])）]?\s*_{2,}"),
-    re.compile(r"_{3,}\s*(?:空位?\s*)?[\[(（]\s*([1-9]\d{0,2})\s*[\])）]"),
-    re.compile(r"(?:空位?\s*)?[\[(（]\s*([1-9]\d{0,2})\s*[\])）]\s*_{3,}"),
+    re.compile(r"/\*\s*(?:填空|空位?|第)?\s*[\[(（]?\s*([1-9]\d{0,2})\s*[\])）]?\s*空?\s*\*/"),
+    re.compile(r"_{2,}\s*(?:填空|空位?|第)?\s*[\[(（]?\s*([1-9]\d{0,2})\s*[\])）]?\s*空?\s*_{2,}"),
+    re.compile(r"_{3,}\s*(?:填空|空位?|第)?\s*[\[(（]\s*([1-9]\d{0,2})\s*[\])）]\s*空?"),
+    re.compile(r"(?:填空|空位?|第)?\s*[\[(（]\s*([1-9]\d{0,2})\s*[\])）]\s*空?\s*_{3,}"),
 )
+_BARE_UNDERLINE = re.compile(r"(?<![A-Za-z0-9_])_{3,}(?![A-Za-z0-9_])")
+_SLOT_KEY = re.compile(r"(?:填空|空位?|第|\[)?\s*([1-9][0-9]{0,2})\s*(?:空|\])?")
 _FENCED_PHOTO_FILL = re.compile(r"^[ \t]*\[图片填空\][ \t]*[:：]?[ \t]*\r?\n[ \t]*```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```[ \t]*\r?\n?", re.M | re.I)
+_MISSING_FILL_SIGNAL = re.compile(
+    r"(?://|#)\s*(?:填空|填|空位?)\s*[1-9]|填空题|补全程序|(?:题面|程序中)的?\s*\d+\s*个空|第\s*[1-9]\s*空"
+)
 logger = logging.getLogger(__name__)
 
 
+def looks_like_missing_photo_fill(reply: str, message: str = "") -> bool:
+    """判断讲解回复或提问是否明显指向代码填空题，但模型漏输出了 [图片填空]。"""
+    return bool(_MISSING_FILL_SIGNAL.search(reply) or _MISSING_FILL_SIGNAL.search(message or ""))
+
+
 def _normalize_blank_markers(text: str, language: Language) -> str:
-    """将常见题图空位写法（如 /*(1)*/、____(1)____、(1)____）规范为标准占位符。"""
+    """将常见题图空位写法（如 /*(1)*/、/* 填空1 */、____(1)____、裸下划线等）规范为标准占位符。"""
     if language == "c":
         text = _SPACED_C_MARKER.sub(r"/*[\1]*/", text)
     if next(marker_matches(text, language), None):
@@ -47,7 +57,86 @@ def _normalize_blank_markers(text: str, language: Language) -> str:
     replacement = r"/*[\1]*/" if language == "c" else r"___\1___"
     for pattern in _ALT_BLANK_MARKERS:
         text = pattern.sub(replacement, text)
+    if not next(marker_matches(text, language), None) and _BARE_UNDERLINE.search(text):
+        counter = 0
+
+        def _number_bare(_: re.Match) -> str:
+            nonlocal counter
+            counter += 1
+            return f"/*[{counter}]*/" if language == "c" else f"___{counter}___"
+
+        text = _BARE_UNDERLINE.sub(_number_bare, text)
     return text
+
+
+def _lift_quoted_blanks(template: str, language: Language, data: dict) -> tuple[str, dict]:
+    """当模型将空位写在字符串字面量内（如 printf("/*[5]*/\\n");）且该空号在答案/参考/visible_ids 中声明时，自动提升为整串空位。"""
+    existing = {int(m[1] or m[2]) for m in marker_matches(template, language)}
+    declared: set[int] = set()
+    raw_ids = data.get("visible_ids")
+    if isinstance(raw_ids, list):
+        for n in raw_ids:
+            if type(n) is int:
+                declared.add(n)
+            elif isinstance(n, str) and n.isdecimal():
+                declared.add(int(n))
+    for field_name in ("answers", "references"):
+        mapping = data.get(field_name)
+        if isinstance(mapping, dict):
+            for raw_key in mapping:
+                m = _SLOT_KEY.fullmatch(str(raw_key).strip())
+                if m:
+                    declared.add(int(m[1]))
+    missing = declared - existing
+    if not missing:
+        return template, data
+
+    marker_pat = re.compile(r"/\*\[([1-9]\d{0,2})\]\*/" if language == "c" else r"___([1-9]\d{0,2})___", re.ASCII)
+    lifted: dict[int, tuple[str, str, str]] = {}
+
+    def _replace_quoted(tok: re.Match) -> str:
+        raw = tok[0]
+        if len(raw) < 2 or raw[0] not in ('"', "'") or raw[-1] != raw[0]:
+            return raw
+        inner_matches = list(marker_pat.finditer(raw, 1, len(raw) - 1))
+        if len(inner_matches) != 1:
+            return raw
+        slot = int(inner_matches[0][1])
+        if slot not in missing:
+            return raw
+        quote = raw[0]
+        prefix = raw[1:inner_matches[0].start()]
+        suffix = raw[inner_matches[0].end():-1]
+        lifted[slot] = (quote, prefix, suffix)
+        return f"/*[{slot}]*/" if language == "c" else f"___{slot}___"
+
+    new_template = TEMPLATE_TOKEN[language].sub(_replace_quoted, template)
+    if not lifted:
+        return template, data
+
+    updated = dict(data)
+    for field_name in ("answers", "references"):
+        mapping = updated.get(field_name)
+        if isinstance(mapping, dict):
+            new_map = dict(mapping)
+            for raw_key, val in mapping.items():
+                m = _SLOT_KEY.fullmatch(str(raw_key).strip())
+                if m and int(m[1]) in lifted and isinstance(val, str) and val.strip():
+                    quote, prefix, suffix = lifted[int(m[1])]
+                    stripped = val.strip()
+                    if not (len(stripped) >= 2 and stripped[0] == quote and stripped[-1] == quote):
+                        new_map[raw_key] = f"{quote}{prefix}{val}{suffix}{quote}"
+            updated[field_name] = new_map
+    anchors = updated.get("anchors")
+    if isinstance(anchors, dict):
+        new_anchors = {}
+        for k, v in anchors.items():
+            if isinstance(k, str) and k.isdecimal() and int(k) in lifted and isinstance(v, dict) and isinstance(v.get("text"), str):
+                new_anchors[k] = {**v, "text": TEMPLATE_TOKEN[language].sub(_replace_quoted, v["text"])}
+            else:
+                new_anchors[k] = v
+        updated["anchors"] = new_anchors
+    return new_template, updated
 MAX_TEMPLATE_LENGTH = 16_000
 MAX_SNIPPET_LENGTH = 1_000
 
@@ -124,7 +213,7 @@ def skeleton_problem(data: dict, fill: PhotoFill, doubts: set[int]) -> str | Non
 
 
 def parse_photo_fill(payload: str) -> PhotoFill:
-    data = json.loads(payload)
+    data = json.loads(payload, strict=False)
     if not isinstance(data, dict):
         raise ValueError("图片填空数据不是对象")
     language = data.get("language").strip().lower() if isinstance(data.get("language"), str) else None
@@ -132,6 +221,7 @@ def parse_photo_fill(payload: str) -> PhotoFill:
     if language not in ("c", "python") or not isinstance(template, str) or len(template) > MAX_TEMPLATE_LENGTH:
         raise ValueError("图片填空的语言或题目骨架无效")
     template = _normalize_blank_markers(template.replace("\r\n", "\n").replace("\r", "\n"), language)
+    template, data = _lift_quoted_blanks(template, language, data)
     numbers = frozenset(blank.id for blank in template_blanks(template, language))
 
     raw_uncertain = data.get("uncertain")
@@ -154,7 +244,7 @@ def parse_photo_fill(payload: str) -> PhotoFill:
         checked = {}
         for raw_key, value in values.items():
             key_text = str(raw_key).strip()
-            key_match = re.fullmatch(r"(?:空位?|\[)?\s*([1-9][0-9]{0,2})\s*\]?", key_text)
+            key_match = _SLOT_KEY.fullmatch(key_text)
             if not key_match or int(key_match[1]) not in numbers:
                 raise ValueError("片段编号与模板不符")
             slot = int(key_match[1])
@@ -217,7 +307,7 @@ def canonical_no_input_checklist(reply: str) -> str:
 
 def _strip_photo_fill_segments(text: str, metadata: list[str]) -> str:
     """提取非代码块区域中的 [图片填空] JSON（兼容冒号、换行与多行格式化 JSON）。"""
-    decoder = json.JSONDecoder()
+    decoder = json.JSONDecoder(strict=False)
     out = []
     pos = 0
     while (match := PHOTO_FILL_LINE.search(text, pos)) is not None:
@@ -265,8 +355,10 @@ def extract_photo_fill(reply: str) -> tuple[str, PhotoFill | None, bool]:
         fill = parse_photo_fill(metadata[0]) if len(metadata) == 1 else None
         if len(metadata) != 1:
             logger.warning("图片填空解析失败 reason=multiple_blocks count=%d", len(metadata))
+            print(f"[photo_fill] 图片填空解析失败 reason=multiple_blocks count={len(metadata)}", flush=True)
     except (ValueError, RecursionError) as exc:
         logger.warning("图片填空解析失败 reason=%s preview=%r", exc, metadata[0][:220])
+        print(f"[photo_fill] 图片填空解析失败 reason={exc} preview={metadata[0][:220]!r}", flush=True)
         fill = None
     if fill and not fill.problem and fill.numbers <= fill.references.keys():
         try:

@@ -553,5 +553,99 @@ class FillAnalysisTests(unittest.TestCase):
         model.return_value.complete.assert_called_once()
 
 
+    def test_c_five_blank_photo_fill_and_missing_signal(self):
+        """验证 5 空 C 题（含字符串参数空位）解析与归因，以及漏标检测生效。"""
+        from app.services.fill_analysis import analyze_fill
+        from app.services.photo_fill import extract_photo_fill, looks_like_missing_photo_fill
+
+        template = (
+            "#include <stdio.h>\n"
+            "int main(void)\n"
+            "{\n"
+            "    int a, b;\n"
+            '    scanf("%d%d", &a, &b);\n'
+            "    if (/*[1]*/)\n"
+            "    {\n"
+            '        printf("%d\\n", /*[2]*/);\n'
+            "    }\n"
+            "    else if (/*[3]*/)\n"
+            "    {\n"
+            '        printf("%d\\n", /*[4]*/);\n'
+            "    }\n"
+            "    else\n"
+            "    {\n"
+            '        printf("/*[5]*/\\n");\n'
+            "    }\n"
+            "    return 0;\n"
+            "}\n"
+        )
+        answers = {1: "a < b", 2: "a", 3: "a > b", 4: "a", 5: "相等"}
+        references = {1: "a < b", 2: "b", 3: "a > b", 4: "a", 5: "相等"}
+        payload = json.dumps({
+            "version": 2,
+            "language": "c",
+            "template": template,
+            "visible_ids": [1, 2, 3, 4, 5],
+            "answers": {str(k): v for k, v in answers.items()},
+            "uncertain": [],
+            "references": {str(k): v for k, v in references.items()},
+            "anchors": {
+                "1": {"line": 6, "text": "    if (/*[1]*/)"},
+                "2": {"line": 8, "text": '        printf("%d\\n", /*[2]*/);'},
+                "3": {"line": 10, "text": "    else if (/*[3]*/)"},
+                "4": {"line": 12, "text": '        printf("%d\\n", /*[4]*/);'},
+                "5": {"line": 16, "text": '        printf("/*[5]*/\\n");'},
+            },
+        }, ensure_ascii=False)
+        reply = (
+            "[图片填空]" + payload + "\n[文件名: main.c]\n```c\n"
+            "#include <stdio.h>\nint main(void)\n{\n    int a, b;\n"
+            '    scanf("%d%d", &a, &b);\n    if (a < b)\n    {\n        printf("%d\\n", b);\n    }\n'
+            '    else if (a > b)\n    {\n        printf("%d\\n", a);\n    }\n'
+            '    else\n    {\n        printf("相等\\n");\n    }\n    return 0;\n}\n```'
+        )
+        _, fill, detected = extract_photo_fill(reply)
+        self.assertTrue(detected)
+        self.assertIsNotNone(fill)
+        self.assertIsNone(fill.problem)
+        self.assertEqual(fill.numbers, frozenset({1, 2, 3, 4, 5}))
+        self.assertEqual(fill.answers[5], '"相等\\n"')
+
+        from app.services.python_sandbox import PythonTest
+        analysis = analyze_fill(
+            self.settings,
+            "c",
+            fill.template,
+            fill.answers,
+            fill.references,
+            PythonTest(cases=(
+                {"name": "a小于b", "stdin": "3 8\n", "expected": "8\n"},
+                {"name": "a大于b", "stdin": "10 4\n", "expected": "10\n"},
+                {"name": "相等", "stdin": "5 5\n", "expected": "相等\n"},
+            )),
+        )
+        self.assertEqual(analysis.report["status"], "mismatch")
+        wrong_ids = [item["id"] for item in analysis.report["blanks"] if item["classification"] == "located"]
+        self.assertEqual(wrong_ids, [2])
+        self.assertTrue(any("2" in title or "2" in body for title, body in analysis.review))
+
+        self.assertTrue(looks_like_missing_photo_fill("if (a < b) // 填 1\n", ""))
+        self.assertTrue(looks_like_missing_photo_fill("题面 5 个空对应的是直接使用 else", ""))
+        self.assertFalse(looks_like_missing_photo_fill("int main(void) { return 0; }", "请帮我写一个求和程序"))
+
+        # 验证裸下划线模板与「填空1」等中文键名也能正常解析。
+        bare_payload = json.dumps({
+            "language": "c",
+            "template": 'int main(void){ int a=1,b=2; if (_____) printf("%d", _____); return 0; }',
+            "answers": {"填空1": "a < b", "第2空": "a"},
+            "references": {"填空 1": "a < b", "空2": "b"},
+        }, ensure_ascii=False)
+        _, bare_fill, bare_detected = extract_photo_fill(f"[图片填空]{bare_payload}\n[文件名: main.c]\n```c\nint main(void){{ int a=1,b=2; if (a < b) printf(\"%d\", b); return 0; }}\n```")
+        self.assertTrue(bare_detected)
+        self.assertIsNotNone(bare_fill)
+        self.assertEqual(bare_fill.numbers, frozenset({1, 2}))
+        self.assertEqual(bare_fill.answers, {1: "a < b", 2: "a"})
+
+
 if __name__ == "__main__":
     unittest.main()

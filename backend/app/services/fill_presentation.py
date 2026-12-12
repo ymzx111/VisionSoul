@@ -103,5 +103,12 @@ def compact_review(report, source, references, *, corrected=None):
     diagnostics = "\n\n".join(run["diagnostic"] for run in runs if run["diagnostic"])
     if diagnostics:
         details += "\n\n编译与运行诊断\n" + diagnostics
-    return {"summary": "；".join(parts) + "。", "passed": passed, "cards": cards,
+    summary = "；".join(parts) + "。"
+    if report["blanks"]:
+        recognized = "；".join(
+            f"[{row['id']}] {row['answer'].strip() or '（空）'}"
+            for row in report["blanks"]
+        )
+        summary += f"\n本轮识别到的原答：{recognized}（若与图片原答不符，请直接文字指出对应空号）。"
+    return {"summary": summary, "passed": passed, "cards": cards,
             "details": details, "evidence": {**report, "runs": runs, "source": source}}

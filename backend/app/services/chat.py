@@ -13,7 +13,7 @@ from app.core.persona import PERSONA_ID, PERSONA_PROMPT, load_persona
 from app.services.chat_store import ChatConflict, ChatStore
 from app.services.deepseek import DeepSeekClient, DeepSeekError, ModelReply, add_usage, check_code_output, image_part
 from app.services.file_row_check import requests_row_check
-from app.services.photo_fill import IMAGE_FILL_TASK, UNREADABLE, extract_photo_fill
+from app.services.photo_fill import IMAGE_FILL_TASK, UNREADABLE, extract_photo_fill, looks_like_missing_photo_fill
 from app.services.sandbox_output import declared_text_output, python_text_output, c_text_output
 from app.services.task_experience import InputMode, experience_prompt, retrieve_experiences
 from app.services.task_requirements import (
@@ -520,6 +520,12 @@ class ChatService:
                                 reminder = ((reminder + "\n" if reminder else "") + "图片填空自检未通过：" + photo_fill.problem
                                             + "重新逐字核对图片的骨架、空位与原答，参考片段只能写在 references；"
                                             "完整修正版只填空并加注释，空位外保持题面语句。重新输出完整交付。")
+                            elif photo_explanation and not photo_fill_detected and looks_like_missing_photo_fill(result.answer, message):
+                                reminder = ((reminder + "\n" if reminder else "")
+                                            + "本轮图片为代码填空题，但上次回复缺少 [图片填空] JSON。"
+                                            "请在 [题意核对] 后、[文件名] 前补输出完整的一行 [图片填空]{...} JSON"
+                                            "（含 language、template、answers、uncertain、references、version:2、visible_ids、anchors）；"
+                                            "若同时附有题图与作答/错码图，将题图骨架写入 template、将作答/错码图对应各空的填写内容写入 answers，再输出完整交付。")
                         elif auto_sample_retry and source_delivery:
                             legacy_input = not attached_video and has_legacy_c_input(result.answer)
                             reminder = LEGACY_C_INPUT_RETRY if legacy_input else (
@@ -575,8 +581,10 @@ class ChatService:
                                             prev_fill = photo_fill
                                             answer, new_fill, detected = extract_photo_fill(candidate.answer)
                                             if new_fill is None and prev_fill is not None and not prev_fill.problem:
-                                                # 复核重试漏写或写坏 [图片填空] 时，保留首轮已可靠提取的填空骨架。
+                                                # 复核重试漏写或写坏 [图片填空] 时，保留首轮已可靠提取的填空骨架并去掉多余的失败提示。
                                                 photo_fill = prev_fill
+                                                if answer.startswith(UNREADABLE + "\n\n"):
+                                                    answer = answer[len(UNREADABLE) + 2:]
                                             else:
                                                 photo_fill = new_fill
                                                 if photo_fill_detected and not detected:

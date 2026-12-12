@@ -1,90 +1,54 @@
-# VisionSoul 项目交接给 Gemini
+# VisionSoul 项目交接（Gemini 独立推进）
 
-更新日期：2026-12-12。项目根目录：`G:\VisionSoul`。本文件替代旧版交接状态；接手前请先读本文件、`AGENTS.md`、`GEMINI.md` 和 `开发便签.md`，再核对 `git status -sb` 与当前源码。项目规则以根目录当前 `AGENTS.md` 为准。
+更新日期：2026-12-12。项目根目录：`G:\VisionSoul`。接手新会话前请优先读取本文件、`AGENTS.md`、`GEMINI.md`、`.antigravityrules` 与 `开发便签.md`，再核对 `git status -sb`。
 
-## 项目目标
+## 项目目标与核心约束
 
-VisionSoul 是面向编程学习的 Windows 本机工作台。用户可以通过文字、照片或短视频提交题目，在网页工作台中生成 Python/C 代码并自动进行 WASI 编译运行；桌面端并排查看源码和结果，支持手动试跑、完整题讲解和填空错题讲解。
+VisionSoul 是面向编程学习的 Windows 本机工作台（React/Vite + FastAPI + SQLite + Tk 桌面窗 + Python/C WASI 沙箱），支持文字、照片与短视频读题、生成并验证 Python/C 源码，以及桌面端四页签（AI 自测 / 手动试跑 / 整题讲解 / 错题讲解）对照查看。
 
-核心约束：开发必须延续现有实现；图片、视频工作先查现有代码、配置、`prompts/`、Git 和测试，优先复用既有识读、按需高清、缓存与沙箱流程。保护用户未提交数据。未经明确授权不提交或推送 Git。开发、修改与测试由 Antigravity 独立使用 Gemini 模型直接推进，不再依赖 GPT 额度或因 GPT 额度限制而停工。项目规则以根目录 `AGENTS.md`、`GEMINI.md` 与 `.antigravityrules` 为准。
+- **执行方式**：由 Antigravity 独立使用 Gemini 模型直接推进开发、修改与测试，不再依赖 GPT/Codex 额度。
+- **边界与规则**：所有读写与业务命令锁定在 `G:\VisionSoul` 内部（仅授权调用 `D:\Python` 与 `G:\Nodejs` 作为运行时解释器）；沟通禁止“您”与客套话，汇报附大白话总结；多文件/核心重构先列计划待确认；Git 仅在阶段性节点询问，确认后做中文 commit message 本地提交，默认不 `push`。
+- **复用策略**：延续现有低细节优先 + 最多一次按需高清复核（静态图片）、12 秒长短片分界与局部复核（视频）、0 次模型调用的本机模板复验及缓存重放链路。
 
-## 当前 Git 与工作区
+## 当前 Git 与工作区状态
 
-- 当前分支 `master`，HEAD：`6075ba0 优化视频补帧边界、多图首图防挤出与对白规则绑定（P133）`（领先 `origin/master` 14 个提交）。
-- 近期主要提交：`53f3399` 完成图片识读增强、纯逻辑多空归因和三类题桌面验收；`bbd5aba` 恢复讲解图片低细节优先及一次按需高清复核；`925b696` 完成多空归因边界、用户文件样例零调用采纳与截断重试保护（P132）；`6075ba0` 完成视频短片局部补抽/长片跨段复核、多图稳定编号防挤出与对白规则绑定（P133）。
-- 根目录已配置 `.antigravityignore`（屏蔽依赖、缓存、构建产物、敏感文件与大体积非代码资源，放开 `/workspace/` 便于读取沙盒目录并保留 `/workspace/outputs/` 屏蔽）及 `.antigravityrules`（新会话首读交接文档、直接工程沟通、Git 提交流程、透明度与本地服务端口检查要求）。
-- 工作区保留两个原有无关未跟踪项：`is and companion conversations` 与 `材料提交/`。不要将它们加入提交或擅自清理。接手时重新检查状态，勿假设状态未变化。
+- **分支与 HEAD**：`master`，当前 `HEAD` 为 `0b02655 修复桌面沙箱窗可见性与图片填空骨架解析兼容`（领先 `origin/master` 16 个提交）。
+- **本轮已提交里程碑**：
+  - `925b696`（P132）：多空逻辑归因 5 次沙箱预算边界补强与压测；用户核对文件样例零调用自动采纳；工作模式缺源码精简重试与首答完整遇重试截断保留首答。
+  - `6075ba0`（P133）：12 秒内短片显式重点区间 0.5 秒原片局部补抽；长片跨 5 秒要求/输出区 4 帧总预算内双段复核；多图合题稳定图号与原始题干首图防挤出；可信对白规则带段号与时间戳绑定题意清单，校对白后自动失效旧依据。
+  - `63a524e`：更新 `.antigravityrules` 与交接文档基线。
+  - `0b02655`：修复 `local_ide.py` 桌面沙箱窗 `STARTUPINFO` 可见性；修复 `photo_fill.py` 与 `chat.py` 对多行 JSON、冒号、```` ```json ```` 围栏、大写语言名、省略 `uncertain`、数字值及常见题图空位写法（`/* (1) */`、`_____(1)_____`、`(1)____` 等）的兼容，高清复核保留首轮可靠骨架并新增终端失败预览日志。
+- **未跟踪项（保持原样，勿提交勿清理）**：`is and companion conversations`、`材料提交/`。
+- **环境与启动注意**：桌面快捷方式指向 `http://127.0.0.1:8000/app/`（仅开浏览器，不自动启后端）。**后端须在本机桌面 PowerShell（或 PyCharm 终端）中启动**，否则受 Antigravity 后台 UI 隔离限制会导致 Visual Studio 与 Tk 沙箱窗隐藏在后台：
+  ```powershell
+  Set-Location 'G:\VisionSoul\backend'
+  ..\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+  ```
 
-## 已完成能力与最近几轮对话
+## 早期已完成能力摘要（P129–P131）
 
-1. **图片讲解及填空骨架自检（P129）**：上传照片后在讲解模式下读取题面、空位与作答，保留原答和修正版的分步 WASI 证据。展示中的实际输出、退出码、错空编号以结构化沙箱记录为准。对骨架编号、行记录、参考片段还原进行核对，局部存疑应只标相关空位。
-2. **识图、逻辑归因及三类桌面验收（P130，提交 `53f3399`）**：增加讲解题图预处理、多栏阅读提示及锚点局部核对；纯逻辑多空按单空恢复用例、组合验证、不可唯一归因区分。预算仍最多五次运行。填错填空、空白填空、普通完整题三类均检查「AI 自测」「手动试跑」「整题讲解」「错题讲解」四页签及手动输入。验收后，网页顶部独立填空入口被收进讲解页的折叠本机复验区，直接粘贴模板仍为 0 次模型调用。
-3. **图片精度策略回接原项目（P131，提交 `bbd5aba`）**：上一轮曾令讲解图片首次请求直接使用 `high`，用户指出应沿用已有低细节优先策略。本轮改成默认 `DEEPSEEK_IMAGE_DETAIL`（当前本机配置为 `low`）；识读发现题面关键位置不清、骨架无法核对或填空局部存疑时，合用现有一次交付重试做一次 `high` 复核。复核后仍存疑则提示具体位置，不无限重试。原答沙箱证据与代码生成、修正版验证链路继续运行。清晰照片只发低细节请求；模糊照片可能增加一次模型调用和图像用量。
-4. **多空归因边界与复杂改码收口（P132，提交 `925b696`）**：核查并补测 5 次 WASI 预算内四空耦合、部分无参考答案、单空+双空混合及多空同修场景（复盘卡片明确提示无法唯一归因）；文件题缺样例时优先零调用采纳用户核对样例；工作模式缺源码触发一次精简重试，首答完整但元数据重试截断时保留首答并累计用量。
-5. **视频补帧边界、多图防挤出与对白规则绑定（P133，提交 `6075ba0`）**：12 秒内短片保留首轮 1280 清晰帧策略，显式指定重点区间时支持 0.5 秒原片局部补抽；长片要求区与输出区间距超 5 秒时在 4 帧总预算内双段复核；多图合题分配稳定图号并保护首张原始题干图不被后续补图挤出；可信对白规则带段号与时间戳绑定至题意清单，校对白后自动失效旧依据。
-6. **长期协作约定**：所有图片/视频相关工作延续已有项目基础；开发由 Gemini 独立推进；沟通、Git 提交流程、透明度及本地服务规范见 `AGENTS.md`、`GEMINI.md` 与 `.antigravityrules`。
+- **P129–P130（`c918e68`、`53f3399`）**：图片讲解填空骨架自检、纯逻辑多空归因（5 次预算内区分单空/组合候选/无法唯一归因）、三类题桌面四页签验收，独立填空入口收进讲解页折叠本机复验区（0 次模型调用）。
+- **P131（`bbd5aba`）**：恢复讲解图片默认低细节优先（`DEEPSEEK_IMAGE_DETAIL=low`），仅存疑时复用一次重试做 `high` 复核。
 
-详细实现、测试结果和限制分别见：
+详细记录见 `prompts/P129`–`prompts/P133` 与 `开发便签.md`。
 
-- `prompts/P129_图片填空转写自检与实测事实对齐.md`
-- `prompts/P130_图片识读与逻辑归因及三类题验收.md`
-- `prompts/P131_讲解图片低细节优先与按需高清复核.md`
-- `prompts/P132_多空归因边界与改码样例截断保护.md`
-- `prompts/P133_视频补帧边界与多图防挤出及对白规则绑定.md`
-- `开发便签.md` 的视频识别、音频识别、图片识别、对话与记忆、界面与工程分组
+## 核心代码入口
 
-## 代码入口
-
-| 路径 | 用途 |
+| 路径 | 职责 |
 | --- | --- |
-| `frontend/src/main.jsx` | 做题工作台与讲解模式入口；讲解内含折叠的本机模板复验区。 |
-| `frontend/src/MediaWorkspace.jsx`、`MediaChatPanel.jsx`、`chat-workflow.mjs` | 图片/视频选择、素材上传、对话提交及话题状态。 |
-| `frontend/src/FillAnalysisPanel.jsx`、`WrongReview.jsx`、`fill-analysis.css` | 直接粘贴填空模板、本机验证结果和逐空错题卡片。 |
-| `backend/app/services/chat.py` | 做题/讲解主链路、图片首轮低细节与按需高清复核，以及源码、原答和修正版交付。 |
-| `backend/app/services/deepseek.py`、`images.py` | DeepSeek 请求、图片精度配置和讲解高清读取视图。 |
-| `backend/app/services/photo_fill.py` | 照片填空结构解析、空号/锚点完整性自检、局部存疑标记。 |
-| `backend/app/services/fill_analysis.py`、`fill_presentation.py` | WASI 原答/逐空/有限组合验证、证据归因与网页结构化展示。 |
-| `backend/app/services/python_result_window.py` | 桌面沙箱四页签、默认页签、复制和手动试跑。 |
-| `backend/app/services/c_sandbox.py`、`python_sandbox.py` | C 与 Python 的 WASI 编译运行及输出校验。 |
-| `backend/app/services/videos.py`、`video_reading.py`、`video_extract.py`、`video_selection.py` | 视频采样、关键画面选择、长视频按需局部高清复核。 |
-| `backend/app/core/config.py`、`backend/.env.example` | 应用配置定义与安全示例；密钥仅留在本机 `backend/.env`，严禁输出或提交。 |
-| `tests/`、`frontend/src/*.test.mjs` | 后端和前端回归测试。 |
+| `frontend/src/main.jsx`、`MediaWorkspace.jsx`、`MediaChatPanel.jsx`、`FillAnalysisPanel.jsx` | 做题/讲解模式入口、素材上传对话及折叠本机模板复验。 |
+| `backend/app/services/chat.py`、`sample_review.py` | 主对话与讲解链路、多图编号防挤出、用户文件样例零调用采纳、截断重试保护与高清复核。 |
+| `backend/app/services/photo_fill.py`、`fill_analysis.py`、`fill_presentation.py` | 图片填空骨架提取与占位符规范化、WASI 5 次预算逐空/组合归因与复盘卡片。 |
+| `backend/app/services/local_ide.py`、`python_result_window.py` | 源码保存、Visual Studio / IDLE 打开与 Tk 桌面四页签窗口。 |
+| `backend/app/services/videos.py`、`video_reading.py`、`video_focus.py`、`audio_evidence.py` | 短片显式重点区间 0.5 秒补抽、长片跨 5 秒双段复核、对白规则时间戳绑定与校对失效。 |
 
-## 技术栈与运行约定
+## 已验证测试基线
 
-- Windows / PowerShell；后端 FastAPI、Pydantic、SQLite；前端 React、Vite；桌面结果窗口 Tk。
-- 本机 Python 虚拟环境 `.venv`；C 使用 WASI 编译器与 Wasmtime，Python 使用 Python WASI。实际版本和路径接手时重新检查。
-- 开发预览地址通常为 `http://127.0.0.1:8765/app/`，健康检查 `/health`。检查占用端口和现存进程后再启动，避免误杀或重复启动。
-- 完整题做题/讲解使用 `POST /api/chat/messages`，模式分别为 `space=work` 与 `space=explain`；填空逐空使用 `POST /api/fill-analysis/run`；桌面手动试跑使用已有 sandbox-runs 接口。
-- 模板本机验证不请求模型。上传素材不自动调用模型；显式提交才分析。聊天请求重放须命中缓存，不重复付费调用。
-- 图片：默认精度是配置值，当前本机 `.env` 为 `low`；讲解发现可定位的图像证据缺项时最多补一次 `high`。高细节增加单次图像用量的可能性应向用户如实说明。
-- 视频：沿用已有长短视频时长分界、采样与按需局部高清策略，不把静态照片逻辑机械替换视频策略。查看 `P093`、`P099`、`P019`、`P031` 等记录及 `videos.py`。
-- 识图不确定时标具体空位/画面区域；有限组合验证未覆盖的情况显示候选或未验证，不能把推测写成确定结论。聊天文字、桌面解释与真实运行数据必须一致。
+- **全仓库扫雷（`6075ba0` 基线）**：后端 `tests/` 全量 **360/360 通过**，前端 `npm test` **81/81 通过**，Vite 生产构建通过（合计 **441/441 全绿**）。
+- **最新提交（`0b02655`）专项复验**：`test_extract_photo_fill_accepts_colon_multiline_json_uppercase_lang_and_omitted_uncertain` **1/1 通过**，`test_chat_spaces.py` **34/34 通过**，`test_c_five_blank_demo_three_right_two_wrong_locates_both_logic_errors` **1/1 通过**（真实 C WASI 4 轮试跑，0 次模型调用）。
 
-## 当前待办
+## 下一步优先待办
 
-按优先级推进，先做只读摸底再由用户当前任务决定是否改代码：
-
-1. **真实照片识读人工抽查**：真实手写、重度模糊、倾斜、多栏和跨栏代码走真实 DeepSeek API 验收。记录能识稳的部分和存疑位置，不为达成通过率而猜测。
-2. **真实滚动录屏与口述视频联调**：用真实拍摄的快/慢滚动题面视频与带口述规则视频验证局部补帧及对白补全在实际模型下的效果。
-3. **浏览器与桌面端真机体验验收**：在 `http://127.0.0.1:8765/app/` 与桌面 Tk 四页签窗口中完整验收做题、讲解、填空错题与文件授权流程。
-4. **复杂题真实 API 多轮改码抽查**：按需使用真实复杂题核对模型自测预期刷新与 TXT/屏幕输出一致性。
-
-这些项目尚未在本轮执行；交接文档只列当前方向，不代表待办已开始。
-
-## 测试证据与限制
-
-P131 记录的专项回归为后端 216 项（对话相关 63、填空 15、图片上传 11、源码交付 9、视频相关 118），前端 81 项通过；使用模拟模型，不代表真实 API 模糊图片评估。P130 记录三类题的桌面实测和手动 WASI 输入。接手后任何新改动须按实际变更跑相关测试，报告准确的范围与结果，不要把专项通过写成全项目全量通过。
-
-## Windows 启动参考
-
-启动前先核对工作区状态、端口、Python/Node 位置和现有服务。常见构建/服务命令：
-
-```powershell
-Set-Location 'G:\VisionSoul'
-npm.cmd --prefix .\frontend run build
-Set-Location .\backend
-..\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8765
-```
-
-测试只在明确要求验证或代码改动需要验收时运行，并遵循 `AGENTS.md`、`GEMINI.md` 与 `.antigravityrules` 的安全边界与汇报约定。
+1. **验证最新 `photo_fill` 修复在真实题图上的表现**：在本机 PowerShell 重启 `uvicorn`（端口 `8000`）后重新上传 5 空 C 题图，确认右侧「错题讲解」正常展示逐空分析；若仍有解析失败，直接查看终端 `图片填空解析失败 reason=... preview=...` 日志做最终微调。
+2. **真实照片与滚动视频真机抽查**：抽查真实手写、重度模糊、倾斜、多栏题图，以及真实快/慢滚动录屏与口述规则视频的实际 API 表现。
+3. **复杂题真实 API 多轮改码抽查**：按需使用真实复杂题核对自测预期刷新与 TXT/屏幕输出一致性。
