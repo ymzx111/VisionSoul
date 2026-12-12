@@ -538,6 +538,7 @@ class ChatService:
                             reminder = (reminder + "\n" if reminder else "") + (
                                 "本轮是同一题图的唯一一次按需高清复核。只复核缺失的题面或存疑空位，"
                                 "不把清晰的错误作答改成参考答案。读清后重新输出完整交付；"
+                                "若为代码填空题，必须在 [题意核对] 后、[文件名] 前继续输出完整的一行 [图片填空]{...} JSON（含 language、template、answers、uncertain、references、version:2、visible_ids、anchors）；"
                                 "仍读不清时仅列具体存疑位置，填空题继续保留清晰作答、整题解法与自测，"
                                 "普通完整题缺关键条件则用 [需确认题意] 询问该项，不猜测。")
                         if reminder:
@@ -571,9 +572,15 @@ class ChatService:
                                                  not missing_input_sample(candidate.answer, sample_task, row_required=inherited_row_check))
                                             and (attached_video or not has_legacy_c_input(candidate.answer))):
                                         if photo_explanation:
-                                            answer, photo_fill, detected = extract_photo_fill(candidate.answer)
-                                            if photo_fill_detected and not detected:
-                                                answer = UNREADABLE + "\n\n" + answer
+                                            prev_fill = photo_fill
+                                            answer, new_fill, detected = extract_photo_fill(candidate.answer)
+                                            if new_fill is None and prev_fill is not None and not prev_fill.problem:
+                                                # 复核重试漏写或写坏 [图片填空] 时，保留首轮已可靠提取的填空骨架。
+                                                photo_fill = prev_fill
+                                            else:
+                                                photo_fill = new_fill
+                                                if photo_fill_detected and not detected:
+                                                    answer = UNREADABLE + "\n\n" + answer
                                             photo_fill_detected |= detected
                                             candidate = candidate.model_copy(update={"answer": answer})
                                         result = candidate

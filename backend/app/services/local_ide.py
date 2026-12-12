@@ -183,12 +183,16 @@ def show_sandbox_result(source: Path, check: PythonCheck, *, run_id: str | None 
     script = Path(__file__).with_name("python_result_window.py")
     env = {key: value for key, value in os.environ.items() if key.upper() != "DEEPSEEK_API_KEY"}
     try:
+        startupinfo = subprocess.STARTUPINFO()
+        startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        startupinfo.wShowWindow = 1  # SW_SHOWNORMAL，避免从后台服务拉起时继承隐藏状态
         with TemporaryFile(mode="w+b") as payload:
             payload.write(json.dumps(result).encode("ascii"))
             payload.seek(0)
             viewer = subprocess.Popen([str(launcher), "-I", "-B", str(script)], stdin=payload,
                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                             cwd=script.parent, env=env, creationflags=subprocess.CREATE_NO_WINDOW)
+                             cwd=script.parent, env=env, startupinfo=startupinfo,
+                             creationflags=subprocess.CREATE_NO_WINDOW)
         Thread(target=viewer.wait, daemon=True).start()
         return viewer_started(viewer)
     except (OSError, subprocess.SubprocessError):

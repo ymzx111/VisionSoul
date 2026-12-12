@@ -1,6 +1,7 @@
 """Read photo fill evidence from the same model reply as the complete solution."""
 from dataclasses import dataclass, field, replace
 import json
+import logging
 import re
 from time import perf_counter
 from typing import Callable, Iterable
@@ -25,7 +26,28 @@ IMAGE_FILL_TASK = """本轮附有题目图片。若图片是 C 或 Python 代码
 保留原有 [题意核对] 的六个中文键，它是独立清单，不可混入填空字段。无输入题的「字段分隔符」写「无」，「输入样例结构」写「不适用」。在该清单后、文件名之前额外输出一行 [图片填空] 加另一份 JSON。只在图片是填空题时输出，普通完整题不要加此行。示例：[图片填空]{"language":"c","template":"原始代码骨架，含 /*[1]*/ 和 /*[2]*/","answers":{"1":"图片中可确认的作答"},"uncertain":[2],"references":{"1":"参考片段","2":"参考片段"}}
 template 尽量逐字保留空位外的原始代码、换行和缩进，用 JSON 转义换行；C 用 /*[编号]*/，Python 用 ___编号___。保留原有编号，无编号时按顺序编号。answers 只写图中能确认或用户明确补充的原作答，空白用空对象，勿把题目印刷文字、猜测或参考片段当作作答。uncertain 只列需用户确认的编号（字迹或是否填过不清楚），不把明确空白列为存疑；不要为局部存疑停下整题。若用户补充或更正存疑空位，按最新作答重新交付和验证。references 写与本轮修正版一致、可直接代入骨架的最小片段；修正版须只替换空位并加注释，其他语句不改。骨架无法可靠恢复时也输出此标记，可把 template 留空，继续正常交付。已有可读题意就构造最小自测并给出预期，不声称你已实跑。
 JSON 另加 version:2、visible_ids（图中全部空号）和 anchors。anchors 按空号记录从图片独立读到的该行原文，例如 "anchors":{"2":{"line":4,"text":"    int count = /*[2]*/;"}}。不要从修正版反推骨架。输出前核对图中编号、骨架与 anchors 一致，参考片段代入后与完整源码逐语句相同。"""
-PHOTO_FILL_LINE = re.compile(r"^[ \t]*\[图片填空\][ \t]*([^\r\n]*)\r?\n?", re.M)
+PHOTO_FILL_LINE = re.compile(r"^[ \t]*\[图片填空\][ \t]*[:：]?[ \t]*", re.M)
+_SPACED_C_MARKER = re.compile(r"/\*\s*\[\s*([1-9]\d{0,2})\s*\]\s*\*/", re.ASCII)
+_ALT_BLANK_MARKERS = (
+    re.compile(r"/\*\s*(?:空位?\s*)?[\[(（]?\s*([1-9]\d{0,2})\s*[\])）]?\s*\*/"),
+    re.compile(r"_{2,}\s*(?:空位?\s*)?[\[(（]?\s*([1-9]\d{0,2})\s*[\])）]?\s*_{2,}"),
+    re.compile(r"_{3,}\s*(?:空位?\s*)?[\[(（]\s*([1-9]\d{0,2})\s*[\])）]"),
+    re.compile(r"(?:空位?\s*)?[\[(（]\s*([1-9]\d{0,2})\s*[\])）]\s*_{3,}"),
+)
+_FENCED_PHOTO_FILL = re.compile(r"^[ \t]*\[图片填空\][ \t]*[:：]?[ \t]*\r?\n[ \t]*```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```[ \t]*\r?\n?", re.M | re.I)
+logger = logging.getLogger(__name__)
+
+
+def _normalize_blank_markers(text: str, language: Language) -> str:
+    """将常见题图空位写法（如 /*(1)*/、____(1)____、(1)____）规范为标准占位符。"""
+    if language == "c":
+        text = _SPACED_C_MARKER.sub(r"/*[\1]*/", text)
+    if next(marker_matches(text, language), None):
+        return text
+    replacement = r"/*[\1]*/" if language == "c" else r"___\1___"
+    for pattern in _ALT_BLANK_MARKERS:
+        text = pattern.sub(replacement, text)
+    return text
 MAX_TEMPLATE_LENGTH = 16_000
 MAX_SNIPPET_LENGTH = 1_000
 
@@ -68,7 +90,9 @@ def source_tokens(source: str, language: Language):
 
 def skeleton_problem(data: dict, fill: PhotoFill, doubts: set[int]) -> str | None:
     if data.get("version") == 2:
-        ids = data.get("visible_ids")
+        raw_ids = data.get("visible_ids")
+        ids = ([int(n) if isinstance(n, str) and n.isdecimal() else n for n in raw_ids]
+               if isinstance(raw_ids, list) else None)
         if (not isinstance(ids, list) or any(type(number) is not int for number in ids)
                 or len(ids) != len(fill.numbers) or set(ids) != fill.numbers):
             difference = set(ids or []) ^ fill.numbers if isinstance(ids, list) and all(type(n) is int for n in ids) else fill.numbers
@@ -81,6 +105,8 @@ def skeleton_problem(data: dict, fill: PhotoFill, doubts: set[int]) -> str | Non
         for blank in template_blanks(fill.template, fill.language):
             anchor = anchors.get(str(blank.id))
             text = anchor.get("text") if isinstance(anchor, dict) else None
+            if isinstance(text, str):
+                text = _normalize_blank_markers(text, fill.language)
             if not isinstance(text, str) or blank.id not in {int(match[1] or match[2]) for match in marker_matches(text, fill.language)}:
                 doubts.add(blank.id)
                 continue
@@ -101,26 +127,39 @@ def parse_photo_fill(payload: str) -> PhotoFill:
     data = json.loads(payload)
     if not isinstance(data, dict):
         raise ValueError("图片填空数据不是对象")
-    language, template = data.get("language"), data.get("template")
+    language = data.get("language").strip().lower() if isinstance(data.get("language"), str) else None
+    template = data.get("template")
     if language not in ("c", "python") or not isinstance(template, str) or len(template) > MAX_TEMPLATE_LENGTH:
         raise ValueError("图片填空的语言或题目骨架无效")
-    template = template.replace("\r\n", "\n").replace("\r", "\n")
+    template = _normalize_blank_markers(template.replace("\r\n", "\n").replace("\r", "\n"), language)
     numbers = frozenset(blank.id for blank in template_blanks(template, language))
 
-    uncertain = data.get("uncertain")
-    if not isinstance(uncertain, list) or any(type(number) is not int or number not in numbers for number in uncertain):
+    raw_uncertain = data.get("uncertain")
+    if raw_uncertain is None:
+        uncertain = []
+    elif isinstance(raw_uncertain, list):
+        uncertain = [int(n) if isinstance(n, str) and n.isdecimal() else n for n in raw_uncertain]
+    else:
+        raise ValueError("存疑编号与模板不符")
+    if any(type(number) is not int or number not in numbers for number in uncertain):
         raise ValueError("存疑编号与模板不符")
     doubts = set(uncertain)
 
     def snippets(key: str) -> dict[int, str]:
-        values = data.get(key) if key == "answers" else data.get(key, {})
+        values = data.get(key, {})
+        if values is None:
+            values = {}
         if not isinstance(values, dict):
             raise ValueError("片段必须按空位编号提供")
         checked = {}
-        for number, value in values.items():
-            if not re.fullmatch(r"[1-9][0-9]{0,2}", number) or int(number) not in numbers:
+        for raw_key, value in values.items():
+            key_text = str(raw_key).strip()
+            key_match = re.fullmatch(r"(?:空位?|\[)?\s*([1-9][0-9]{0,2})\s*\]?", key_text)
+            if not key_match or int(key_match[1]) not in numbers:
                 raise ValueError("片段编号与模板不符")
-            slot = int(number)
+            slot = int(key_match[1])
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                value = str(value)
             if not isinstance(value, str) or not value.strip() or len(value) > MAX_SNIPPET_LENGTH or next(marker_matches(value, language), None):
                 if key == "answers":
                     doubts.add(slot)
@@ -176,26 +215,58 @@ def canonical_no_input_checklist(reply: str) -> str:
     return reply[:start] + json.dumps(fields, ensure_ascii=False) + payload[end:]
 
 
+def _strip_photo_fill_segments(text: str, metadata: list[str]) -> str:
+    """提取非代码块区域中的 [图片填空] JSON（兼容冒号、换行与多行格式化 JSON）。"""
+    decoder = json.JSONDecoder()
+    out = []
+    pos = 0
+    while (match := PHOTO_FILL_LINE.search(text, pos)) is not None:
+        out.append(text[pos:match.start()])
+        after = match.end()
+        # 跳过标头后可能出现的换行与空白，尝试用 raw_decode 解析完整 JSON 对象。
+        ws_end = after
+        while ws_end < len(text) and text[ws_end] in " \t\r\n":
+            ws_end += 1
+        if ws_end < len(text) and text[ws_end] == "{":
+            try:
+                _, end = decoder.raw_decode(text, ws_end)
+                metadata.append(text[ws_end:end])
+                pos = end + (1 if end < len(text) and text[end] == "\n" else 0)
+                continue
+            except ValueError:
+                pass
+        line_end = text.find("\n", after)
+        end = len(text) if line_end < 0 else line_end + 1
+        metadata.append(text[after:end].strip())
+        pos = end
+    out.append(text[pos:])
+    return "".join(out)
+
+
 def extract_photo_fill(reply: str) -> tuple[str, PhotoFill | None, bool]:
     normalized = reply.replace("\r\n", "\n")
-    start = 0
     metadata = []
-    prose = []
 
-    def extract(match: re.Match) -> str:
-        metadata.append(match[1])
+    def _capture_fenced(match: re.Match) -> str:
+        metadata.append(match[1].strip())
         return ""
 
+    normalized = _FENCED_PHOTO_FILL.sub(_capture_fenced, normalized)
+    start = 0
+    prose = []
     for block in FENCE_BLOCK.finditer(normalized):
-        prose.extend((PHOTO_FILL_LINE.sub(extract, normalized[start:block.start()]), block[0]))
+        prose.extend((_strip_photo_fill_segments(normalized[start:block.start()], metadata), block[0]))
         start = block.end()
-    prose.append(PHOTO_FILL_LINE.sub(extract, normalized[start:]))
+    prose.append(_strip_photo_fill_segments(normalized[start:], metadata))
     cleaned = canonical_no_input_checklist("".join(prose)) if metadata else "".join(prose)
     if not metadata:
         return reply, None, False
     try:
         fill = parse_photo_fill(metadata[0]) if len(metadata) == 1 else None
-    except (ValueError, RecursionError):
+        if len(metadata) != 1:
+            logger.warning("图片填空解析失败 reason=multiple_blocks count=%d", len(metadata))
+    except (ValueError, RecursionError) as exc:
+        logger.warning("图片填空解析失败 reason=%s preview=%r", exc, metadata[0][:220])
         fill = None
     if fill and not fill.problem and fill.numbers <= fill.references.keys():
         try:

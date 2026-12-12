@@ -126,6 +126,104 @@ class FillAnalysisTests(unittest.TestCase):
         self.assertEqual([card["verdict"] for card in result["review_view"]["cards"]],
                          ["已定位单空", "组合候选", "组合候选"])
 
+    def test_c_five_blank_demo_three_right_two_wrong_locates_both_logic_errors(self):
+        if not self.settings.c_sandbox_compiler.is_file():
+            self.skipTest("WASM compiler is optional on this machine")
+        template = (
+            "#include <stdio.h>\nint main(void) {\n"
+            "    int a[5];\n"
+            "    int *p = /*[1]*/;\n"
+            "    for (int i = 0; i < 5; ++i) {\n"
+            '        if (scanf("%d", /*[2]*/) != 1) return 1;\n'
+            "    }\n"
+            "    int sum = 0;\n"
+            "    int best = /*[3]*/;\n"
+            "    for (int i = 0; /*[4]*/; ++i) {\n"
+            "        if (*(p + i) > 0) sum += *(p + i);\n"
+            "        if (/*[5]*/) best = *(p + i);\n"
+            "    }\n"
+            '    printf("SUM %d MAX %d\\n", sum, best);\n'
+            "    return 0;\n"
+            "}\n"
+        )
+        references = {1: "a", 2: "p + i", 3: "*p", 4: "i < 5", 5: "*(p + i) > best"}
+        answers = {**references, 4: "i < 4", 5: "*(p + i) < best"}
+        request = {
+            "language": "c",
+            "template": template,
+            "task_note": "指针遍历 5 个整数，统计正数之和并求最大值",
+            "answers": answers,
+            "references": references,
+            "cases": [
+                {"name": "用例 1", "stdin": "5 5 5 5 5\n", "expected": "SUM 25 MAX 5\n"},
+                {"name": "用例 2", "stdin": "1 3 5 2 -1\n", "expected": "SUM 11 MAX 5\n"},
+            ],
+        }
+        with self.http() as client, patch("app.api.routes.fill_analysis.DeepSeekClient") as model:
+            response = client.post("/api/fill-analysis/run", json=request)
+        self.assertEqual(response.status_code, 200, response.text)
+        model.assert_not_called()
+        result = response.json()
+        self.assertEqual(len(result["runs"]), 4)
+        self.assertEqual(result["runs"][-1]["status"], "passed")
+        self.assertEqual([row["classification"] for row in result["blanks"]],
+                         ["matches", "matches", "matches", "located", "located"])
+        self.assertEqual([row["attribution"] for row in result["blanks"]],
+                         ["matches", "matches", "matches", "single", "single"])
+        view = result["review_view"]
+        self.assertEqual(view["passed"], [1, 2, 3])
+        self.assertEqual([(card["id"], card["verdict"]) for card in view["cards"]],
+                         [(4, "已定位单空"), (5, "已定位单空")])
+
+    def test_extract_photo_fill_accepts_colon_multiline_json_uppercase_lang_and_omitted_uncertain(self):
+        from app.services.photo_fill import extract_photo_fill
+        reply = (
+            "[图片填空]：\n"
+            "{\n"
+            '  "language": "C",\n'
+            '  "template": "int main(void) { return /*[1]*/; }",\n'
+            '  "answers": {"1": "1"},\n'
+            '  "references": {"1": "0"}\n'
+            "}\n"
+            "[文件名: main.c]\n```c\nint main(void) { return 0; }\n```\n"
+        )
+        cleaned, fill, detected = extract_photo_fill(reply)
+        self.assertTrue(detected)
+        self.assertIsNotNone(fill)
+        self.assertIsNone(fill.problem)
+        self.assertEqual(fill.language, "c")
+        self.assertEqual(fill.answers, {1: "1"})
+        self.assertEqual(fill.references, {1: "0"})
+        self.assertNotIn("[图片填空]", cleaned)
+
+        fenced_reply = (
+            "[图片填空]\n```json\n"
+            '{"language":"C","template":"int a = /* [1] */; int b = /* [2] */;",'
+            '"answers":{"[1]":0,"空2":0},"references":{"1":"0","2":"0"}}\n'
+            "```\n[文件名: main.c]\n```c\nint a = 0; int b = 0;\n```\n"
+        )
+        cleaned2, fill2, detected2 = extract_photo_fill(fenced_reply)
+        self.assertTrue(detected2)
+        self.assertIsNotNone(fill2)
+        self.assertIsNone(fill2.problem)
+        self.assertEqual(fill2.answers, {1: "0", 2: "0"})
+        self.assertNotIn("[图片填空]", cleaned2)
+
+        alt_markers_reply = (
+            '[图片填空]{"version":2,"language":"c","visible_ids":[1,2,3],'
+            '"template":"int a = _____(1)_____;\\nint b = /* (2) */;\\nint c = (3)____;\\n",'
+            '"answers":{"1":"0","2":"1","3":"2"},"uncertain":[],"references":{"1":"0","2":"0","3":"0"},'
+            '"anchors":{"1":{"line":1,"text":"int a = _____(1)_____;"},"2":{"line":2,"text":"int b = /* (2) */;"},"3":{"line":3,"text":"int c = (3)____;"}}}\n'
+            "[文件名: main.c]\n```c\nint a = 0;\nint b = 0;\nint c = 0;\n```\n"
+        )
+        cleaned3, fill3, detected3 = extract_photo_fill(alt_markers_reply)
+        self.assertTrue(detected3)
+        self.assertIsNotNone(fill3)
+        self.assertIsNone(fill3.problem)
+        self.assertEqual(fill3.answers, {1: "0", 2: "1", 3: "2"})
+        self.assertFalse(fill3.uncertain)
+        self.assertNotIn("[图片填空]", cleaned3)
+
     def test_logic_blanks_locate_independent_case_effects_within_budget(self):
         if not (self.settings.python_sandbox_runtime / "python.wasm").is_file():
             self.skipTest("Python WASI is optional")
