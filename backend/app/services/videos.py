@@ -41,7 +41,7 @@ from app.services.local_ide import (
 from app.services.video_reading import (
     AUTO_REVIEW_VERSION, DetailSelection, FrameAdjustment, INLINE_DATA_TASK, READ_AGAIN, READING_TASK, SCREEN_RULES_TASK,
     SHORT_VIDEO_TASK, VISUAL_REVIEW_TASK, VISUAL_REREAD_TASK,
-    parse_focus_range, points_to_visible_task, review_interval, valid_focus_range, visual_clarification,
+    parse_focus_range, points_to_visible_task, review_interval, review_intervals, valid_focus_range, visual_clarification,
     visual_review_request, wants_text_detail,
 )
 from app.services.video_result import decode_video_result, result_failure, sanitize_video_result
@@ -251,13 +251,17 @@ class VideoService:
         return {index: detail_path(directory, index) if detail_path(directory, index).is_file() else path
                 for index, path in paths.items()}
 
-    def _focus_details(self, info, directory, interval, profile):
-        if not valid_focus_range(interval) or interval[1] > round(info.duration_seconds * 1000):
+    def _focus_details(self, info, directory, intervals, profile):
+        if isinstance(intervals, tuple):
+            intervals = [intervals]
+        limit_ms = round(info.duration_seconds * 1000)
+        if not intervals or len(intervals) > 2 or any(not valid_focus_range(item) or item[1] > limit_ms for item in intervals):
             raise VideoError("请指定视频时长内、最长 5 秒的重点区间，例如“重点看 3–5 秒”。", 422)
         if not (directory / "source.mp4").is_file():
             raise VideoError("重点区间需要原视频，请重新上传。", 404)
         with upload_workspace(directory) as workspace:
-            (workspace / "focus.json").write_text(json.dumps({"interval": interval, "profile": profile}), encoding="utf-8")
+            payload = {"interval": intervals[0], "profile": profile} if len(intervals) == 1 else {"intervals": intervals, "profile": profile}
+            (workspace / "focus.json").write_text(json.dumps(payload), encoding="utf-8")
             command = [sys.executable, "-B", "-X", "utf8", str(Path(__file__).with_name("video_focus.py")),
                        str(directory), str(workspace)]
             try:
@@ -272,7 +276,7 @@ class VideoService:
             if not times:
                 raise VideoError("这个区间没有可用画面，请适当扩大区间。", 422)
             if (not isinstance(times, list) or len(times) > MAX_DETAIL_FRAMES
-                    or any(type(time) is not int or not interval[0] <= time <= interval[1] for time in times)
+                    or any(type(time) is not int or not any(start <= time <= end for start, end in intervals) for time in times)
                     or len(set(times)) != len(times)):
                 raise VideoError("重点区间画面记录无效。", 503)
             original = {round(frame.time_seconds * 1000): frame.index for frame in info.frames}
@@ -283,11 +287,15 @@ class VideoService:
                 if not path.is_file():
                     os.replace(focus_path(workspace, time), path)
                 paths[index] = path
-        selection = DetailSelection(profile=profile, frame_indices=sorted(paths), source_indices=sorted(paths),
-                                    focus_range_ms=interval, focus_frames=focus_frames)
+        if len(intervals) == 1:
+            selection = DetailSelection(profile=profile, frame_indices=sorted(paths), source_indices=sorted(paths),
+                                        focus_range_ms=intervals[0], focus_frames=focus_frames)
+        else:
+            selection = DetailSelection(profile=profile, frame_indices=sorted(paths), source_indices=sorted(paths),
+                                        focus_ranges_ms=intervals, focus_frames=focus_frames)
         return selection, paths
 
-    def _observe(self, info: VideoInfo, caption: str = "", history: list[dict] | None = None, memory_text: str = "", inspect: bool = False, debug_code: bool = False, *, auto_task: bool = False, reread: bool = False, reread_text: bool = False, focus_override: tuple[int, int] | None = None, supplemental: list[dict] | None = None, allow_delivery_retry: bool = True) -> VideoAnswer:
+    def _observe(self, info: VideoInfo, caption: str = "", history: list[dict] | None = None, memory_text: str = "", inspect: bool = False, debug_code: bool = False, *, auto_task: bool = False, reread: bool = False, reread_text: bool = False, focus_override: tuple[int, int] | list[tuple[int, int]] | None = None, supplemental: list[dict] | None = None, allow_delivery_retry: bool = True) -> VideoAnswer:
         directory = video_directory(info.video_id, self.settings)
         short_video = info.duration_seconds <= SHORT_VIDEO_SECONDS
         parts = [{"type": "text", "text": "图号@原视频秒，区间是重复图的采样点，不代表连续动作。"}]
@@ -299,25 +307,34 @@ class VideoService:
         delivery = self.source_delivery and not inspect and not debug_code
         visible_task = delivery and points_to_visible_task(caption)
         reading = reread_text or visible_task or (not inspect and not debug_code and wants_text_detail(question))
-        interval = focus_override if reread else parse_focus_range(caption)
-        profile = "text" if reading or debug_code or (interval and not reread) else "general"
+        raw_interval = focus_override if reread else parse_focus_range(caption)
+        intervals = (list(raw_interval) if isinstance(raw_interval, list)
+                     else [raw_interval] if raw_interval else [])
+        interval = intervals[0] if len(intervals) == 1 else None
+        profile = "text" if reading or debug_code or (intervals and not reread) else "general"
         use_detail = inspect or debug_code or reread or visible_task or (reading and READ_AGAIN.search(caption))
         if short_video:
-            if interval and (not valid_focus_range(interval) or interval[1] > round(info.duration_seconds * 1000)):
-                raise VideoError("请指定视频时长内、最长 5 秒的重点区间，例如“重点看 3–5 秒”。", 422)
-            selection = DetailSelection(profile=profile, frame_indices=[])
-            # 上传时已有按原宽高比缩放到长边最多 1280 的时序帧，不做第二次抽帧。
-            detailed = {frame.index: path for frame in info.frames
-                        if (path := directory / f"detail-{frame.index}.jpg").is_file()}
-        elif interval:
+            if intervals:
+                selection, focus_paths = self._focus_details(info, directory, intervals, profile)
+                # 短片显式重点区间复核：保留原有每秒 1280 清晰图，同时并入 0.5 秒局部原片帧。
+                detailed = {frame.index: path for frame in info.frames
+                            if (path := directory / f"detail-{frame.index}.jpg").is_file()}
+                detailed.update(focus_paths)
+            else:
+                selection = DetailSelection(profile=profile, frame_indices=[])
+                # 上传时已有按原宽高比缩放到长边最多 1280 的时序帧，不做第二次抽帧。
+                detailed = {frame.index: path for frame in info.frames
+                            if (path := directory / f"detail-{frame.index}.jpg").is_file()}
+        elif intervals:
             try:
-                selection, detailed = self._focus_details(info, directory, interval, profile)
+                selection, detailed = self._focus_details(info, directory, intervals, profile)
             except (OSError, ValueError) as exc:
                 if not reread:
                     raise
                 logger.info("局部高清抽帧不可用，改用全片高清候选 error=%s", type(exc).__name__)
+                intervals = []
                 interval = None
-        if not short_video and not interval:
+        if not short_video and not intervals:
             detailed = self._detail_frames(info, directory, profile=profile) if use_detail else {}
             selection = DetailSelection(profile=profile, frame_indices=sorted(detailed),
                 source_indices=sorted(index for index, path in detailed.items() if path == detail_path(directory, index)))
@@ -345,7 +362,7 @@ class VideoService:
                     picked.add(index)
                     target = int(time + 0.001) + 1
             frames = [frame for frame in frames if frame.index in picked]
-        if interval:
+        if intervals:
             frames.sort(key=lambda frame: frame.time_seconds)
         for frame in frames:
             high = frame.index in detailed
@@ -369,8 +386,9 @@ class VideoService:
             prompt += "\n" + READING_TASK
         if auto_task:
             prompt += "\n" + AUTO_VIDEO_TASK
-        if interval:
-            prompt += f"\n本轮优先分析 {interval[0] / 1000:g}–{interval[1] / 1000:g} 秒。引用重点画面时使用随图提供的编号和实际时间，无法辨认的字符请明确标注。"
+        if intervals:
+            ranges_text = "、".join(f"{s / 1000:g}–{e / 1000:g} 秒" for s, e in intervals)
+            prompt += f"\n本轮优先分析 {ranges_text}。引用重点画面时使用随图提供的编号和实际时间，无法辨认的字符请明确标注。"
         if delivery:
             prompt += "\n" + CODE_DELIVERY_TASK + "\n" + INLINE_DATA_TASK + "\n" + SCREEN_RULES_TASK
             if self.explain_code:
@@ -482,10 +500,11 @@ class VideoService:
                 if retried:
                     review_pending, proposed_range = visual_review_request(content.reply, question)
             if review_pending:
-                focus = review_interval(proposed_range, content.observations, frames, info.duration_seconds,
-                                        clue=content.reply + question)
+                focus_list = review_intervals(proposed_range, content.observations, frames, info.duration_seconds,
+                                              clue=content.reply + question)
+                focus = focus_list[0] if len(focus_list) == 1 else (focus_list or None)
                 # 交付或结构重试仍查看了同一组图片；视觉复核则使用新证据。
-                if not short_video and not reread and (not detailed or (focus and focus != interval)):
+                if not short_video and not reread and (not detailed or (focus_list and focus_list != intervals)):
                     try:
                         reviewed = self._observe(info, caption, history, memory_text, inspect=inspect,
                                                  debug_code=debug_code, auto_task=auto_task, reread=True,
@@ -498,7 +517,7 @@ class VideoService:
                         logger.warning("视频自动高清复核未完成 error=%s", type(exc).__name__)
                     else:
                         return reviewed.model_copy(update={"usage": add_usage(reply.usage, reviewed.usage)})
-                content.reply = visual_clarification(content.reply, focus or interval)
+                content.reply = visual_clarification(content.reply, focus or intervals or interval)
             stage = "evidence"
             normalized_links, auto_notes = normalize_model_links(content.audio_links, info.audio, frames)
             content.audio_links = normalized_links

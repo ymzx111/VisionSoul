@@ -197,6 +197,8 @@ def audio_prompt(transcript: AudioTranscript, frames):
         '- relation 取 supports（对白与画面一致）/contradicts（冲突）/uncertain（存疑）/audio_only（只有对白、画面未验证）；'
         'audio_only 不要带 candidate_id、frame_index 或 frame_time。\n'
         '- 只凭对白理解的内容写 audio_only，不要当成已经看见的画面；detail 写具体依据，不要编造对白。最多 8 条，按重要性排序。\n'
+        '- 若对白补充了输入格式、排序、边界或输出规则，在 [题意核对] 对应字段注明来源（如“对白 S0@0-2.5s”）；'
+        '若低分词中的数字或符号与画面冲突，先用 [需确认题意] 追问，不要猜测。\n'
         '- 若判断画面已足够、无需引用对白，audio_links 返回 []（不要硬凑依据），并在 evidence_notes 写一条短说明，'
         '例如"画面已足够，未引用对白"；evidence_notes 每项不超过40字，最多4条。'
     )
@@ -232,6 +234,44 @@ def add_time_citations(reply: str, question: str, transcript: AudioTranscript, l
         references.append(line)
     label = "用户校对白" if transcript.source == "corrected" else "自动转写，可能有误"
     return reply + f"\n\n时间依据（{label}）：\n" + "\n".join(references)
+
+
+_AUDIO_RULE_MARKER = re.compile(r"；对白依据（[^）]*）")
+_AUDIO_RULE_FIELDS = (
+    ("输入来源与字段", re.compile(r"输入|分隔|逗号|竖线|制表符|空格|表头|列|文件")),
+    ("异常与边界规则", re.compile(r"坏行|非法|空行|跳过|范围|边界|缺失|越界|下限|上限")),
+    ("计算与统计口径", re.compile(r"排序|升序|降序|并列|同分|保留|小数|四舍五入|阈值|限额|去重|求和|平均")),
+    ("输出格式要求", re.compile(r"输出|打印|写入|TXT|\.txt|屏幕|控制台|格式", re.I)),
+)
+
+
+def strip_stale_audio_rules(anchor: dict[str, str]) -> dict[str, str]:
+    """用户校对白后清理旧锚点中的过期对白依据标记。"""
+    return {field: _AUDIO_RULE_MARKER.sub("", value) for field, value in anchor.items()}
+
+
+def bind_audio_rules(checklist: dict[str, str], transcript: AudioTranscript, links: list[AudioLink], *,
+                     stale: bool = False) -> dict[str, str]:
+    """将可信对白中补充的规则段号与时间戳绑定到题意清单对应字段。"""
+    if stale:
+        return strip_stale_audio_rules(checklist)
+    if transcript.status != "ready" or not links:
+        return checklist
+    untrusted = {row["segment_id"] for row in transcript_warnings(transcript)}
+    updated = dict(checklist)
+    for link in links:
+        if link.relation not in {"supports", "audio_only"} or link.segment_id in untrusted:
+            continue
+        if not 0 <= link.segment_id < len(transcript.segments):
+            continue
+        segment = transcript.segments[link.segment_id]
+        text = f"{segment.text} {link.detail}"
+        tag = f"S{segment.id}@{segment.start:g}-{segment.end:g}s"
+        snippet = segment.text.strip()[:28]
+        for field, pattern in _AUDIO_RULE_FIELDS:
+            if field in updated and pattern.search(text) and tag not in updated[field]:
+                updated[field] = f"{updated[field]}；对白依据（{tag}：{snippet}）"
+    return updated
 
 
 def current_context(context, audio, revision, sound_clues=None):

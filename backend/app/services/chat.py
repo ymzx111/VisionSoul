@@ -23,7 +23,10 @@ from app.services.task_requirements import (
 from app.services.videos import VideoError, VideoService
 from app.services.sample_review import apply_user_file_example, file_example_needed, repair_file_example
 from app.services.role_store import RoleStore
-from app.services.audio_evidence import AudioTranscript, AudioLink, add_time_citations, current_context, model_context
+from app.services.audio_evidence import (
+    AudioTranscript, AudioLink, add_time_citations, bind_audio_rules, current_context, model_context,
+    strip_stale_audio_rules,
+)
 from app.services.video_reading import needs_text_refresh, parse_focus_range, points_to_visible_task, visual_review_request
 from app.services.local_ide import (
     CODE_DELIVERY_TASK, CODE_EXPLANATION_TASK, INPUT_SAMPLE_RETRY, LEGACY_C_INPUT_RETRY, REQUIRES_DATA_FILE, has_legacy_c_input,
@@ -83,30 +86,64 @@ def context_messages(history: list[dict], settings: Settings, message: str, extr
     return [{"role": "system", "content": system_prompt}, *selected]
 
 
-def remembered_photos(turns: list[dict], settings: Settings, current_ids: list[str], *, high_detail: bool = False) -> list[dict]:
-    """Reuse at most the available photo slots, newest first and scoped to this topic."""
+def topic_photo_numbers(turns: list[dict], current_ids: list[str]) -> dict[str, int]:
+    """按话题内首次出现顺序为每张图片分配稳定的 1-based 图号。"""
+    numbers = {}
+    for turn in reversed(turns):
+        for photo in turn["image_ids"]:
+            if photo not in numbers:
+                numbers[photo] = len(numbers) + 1
+    for photo in current_ids:
+        if photo not in numbers:
+            numbers[photo] = len(numbers) + 1
+    return numbers
+
+
+def remembered_photos(turns: list[dict], settings: Settings, current_ids: list[str], *, high_detail: bool = False,
+                      photo_numbers: dict[str, int] | None = None) -> list[dict]:
+    """Reuse at most the available photo slots, preserving the first original problem photo and newest turns."""
+    numbers = photo_numbers or topic_photo_numbers(turns, current_ids)
+    first_photo = next((pid for turn in reversed(turns) for pid in turn["image_ids"] if pid not in current_ids), None)
+    reserve_first = bool(first_photo and len(current_ids) < MAX_TOPIC_PHOTOS)
+    limit = MAX_TOPIC_PHOTOS - (1 if reserve_first else 0)
     seen = set(current_ids)
-    groups = []
+    selected_ids = set()
     for turn in turns:
+        for photo in turn["image_ids"]:
+            if len(seen) >= limit:
+                break
+            if photo in seen or (reserve_first and photo == first_photo):
+                continue
+            seen.add(photo)
+            selected_ids.add(photo)
+        if len(seen) >= limit:
+            break
+    if reserve_first and first_photo not in seen:
+        seen.add(first_photo)
+        selected_ids.add(first_photo)
+    groups = []
+    emitted = set()
+    for turn in reversed(turns):
         group = []
         for photo in turn["image_ids"]:
-            if len(seen) >= MAX_TOPIC_PHOTOS:
-                break
-            if photo in seen:
+            if photo not in selected_ids or photo in emitted:
                 continue
             try:
-                group.append(image_part(photo, settings, code_reading=high_detail, high_detail=high_detail))
+                part = image_part(photo, settings, code_reading=high_detail, high_detail=high_detail)
             except DeepSeekError as exc:
                 if exc.status_code != 404:
                     raise
                 continue  # A removed historical upload cannot prevent a new turn.
-            seen.add(photo)
+            emitted.add(photo)
+            idx = numbers.get(photo)
+            tag = f"图{idx}（原始题干图）" if idx == 1 and len(numbers) >= 2 else (f"图{idx}" if idx and len(numbers) >= 2 else "")
+            if tag:
+                group.append({"type": "text", "text": tag})
+            group.append(part)
         if group:
             label = {"type": "text", "text": "本话题此前的图片及发送时的说明：" + turn["content"][:240]}
             groups.append([label, *group])
-        if len(seen) >= MAX_TOPIC_PHOTOS:
-            break
-    return [part for group in reversed(groups) for part in group]
+    return [part for group in groups for part in group]
 
 
 def last_delivered_source(replies: list[str]) -> tuple[str, str]:
@@ -243,12 +280,20 @@ class ChatService:
                     if attached and not (conversation or {}).get("image_id") and attachments:
                         attachments = list(dict.fromkeys([attached, *attachments]))
                     photos = attachments or ([attached] if attached and len((conversation or {}).get("image_ids") or []) <= 1 else [])
-                    photo_parts = [image_part(photo, self.settings, code_reading=explain_code) for photo in photos]
                     prior_photos = []
                     photo_turns = []
                     if conversation and effective_space != "companion" and not (inspect_video or debug_code):
                         photo_turns = self.store.recent_image_turns(target)
-                        prior_photos = remembered_photos(photo_turns, self.settings, photos)
+                    photo_numbers = topic_photo_numbers(photo_turns, photos)
+                    multi_photo = len(photo_numbers) >= 2
+                    photo_parts = []
+                    for photo in photos:
+                        if multi_photo:
+                            idx = photo_numbers[photo]
+                            photo_parts.append({"type": "text", "text": f"图{idx}"})
+                        photo_parts.append(image_part(photo, self.settings, code_reading=explain_code))
+                    if photo_turns:
+                        prior_photos = remembered_photos(photo_turns, self.settings, photos, photo_numbers=photo_numbers)
                     if attached_video:
                         for part in [*photo_parts, *prior_photos]:
                             if part["type"] == "image_url":
@@ -280,6 +325,10 @@ class ChatService:
                     source_delivery = bool(delivery_mode and (explain_code or attached or attached_video or attachments or prior_photos
                                            or followup or saved_anchor or previous_source[0] or CODE_REQUEST.search(message)))
                     anchor = json.loads(saved_anchor) if saved_anchor else {}
+                    if video_context and video_context.get("analysis_stale") and anchor:
+                        # 校对白后清理旧锚点中的过期对白依据，防止旧转写规则继续生效。
+                        anchor = strip_stale_audio_rules(anchor)
+                        saved_anchor = json.dumps(anchor, ensure_ascii=False)
                     current_delimiter = input_delimiter(message, short_answer=followup and "分隔" in history[-1]["content"])
                     edits = explicit_anchor_edits(message)
                     user_updates = anchor_updates(anchor, message) if source_delivery else {}
@@ -377,6 +426,10 @@ class ChatService:
                     if prior_photos:
                         persona_prompt += ("\n参考本话题此前的补图和用户说明。按用户最新要求修订，保留已确认的条件，"
                                            "以本轮新图和最新更正为准。上一版源码用于定位问题，计算规则优先核对题面。")
+                    if source_delivery and multi_photo:
+                        persona_prompt += ("\n多图合题要求：按随图编号（图1、图2…）合并题干、表格与样例，"
+                                           "在 [题意核对] 清单或说明中注明关键输入、排序与输出规则的来源图号；"
+                                           "若不同图片中的规则冲突或有缺漏，先用 [需确认题意] 指出冲突图号再追问，不猜测。")
                     videos = (self._provided_videos if space is None else None) or VideoService(self.settings, self.client,
                         system_prompt=persona_prompt if space is not None else video_prompt, isolated=space is not None,
                         source_delivery=source_delivery, auto_sample_retry=auto_sample_retry, explain_code=explain_code,
@@ -559,6 +612,16 @@ class ChatService:
                                         and not (actual_delimiter == "混合" and mixed_delimiters(confirmed_delimiter))):
                                     raise DeepSeekError(f"题意核对清单的字段分隔符与原题或确认不符，应为「{confirmed_delimiter}」。本轮源码未保存。", 502)
                                 task_checklist = revised_anchor(anchor, checklist, edits, message, updates=user_updates)
+                                if video_context and video_context.get("audio"):
+                                    try:
+                                        vc_audio = AudioTranscript.model_validate(
+                                            video_context.get("current_audio") or video_context["audio"])
+                                        vc_links = [AudioLink.model_validate(row) for row in video_context.get("audio_links", [])]
+                                        task_checklist = bind_audio_rules(
+                                            task_checklist, vc_audio, vc_links,
+                                            stale=bool(video_context.get("analysis_stale")))
+                                    except ValueError:
+                                        pass
                                 expected_file, _, _ = output_requirements(task_checklist)
                                 inspect_output = c_text_output if filename.endswith(".c") else python_text_output
                                 if expected_file:

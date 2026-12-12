@@ -110,10 +110,51 @@ def review_interval(interval, observations, frames, duration_seconds, *, clue: s
     return start, min(start + 4000, end_limit)
 
 
+def _clamp_window(anchor: int, end_limit: int, width: int = 4000) -> tuple[int, int]:
+    span = min(width, end_limit)
+    start = max(0, min(anchor - span // 2, end_limit - span))
+    return start, min(start + span, end_limit)
+
+
+def review_intervals(interval, observations, frames, duration_seconds, *, clue: str = "") -> list[tuple[int, int]]:
+    """返回 1 个或跨 5 秒分布的 2 个局部复核区间（均不超过 5 秒上限）。"""
+    end_limit = round(duration_seconds * 1000)
+    if interval is None and end_limit > MAX_FOCUS_DURATION_MS:
+        times = {frame.index: frame.time_seconds for frame in frames}
+        rules, outputs = [], []
+        for item in observations:
+            if item.frame_index not in times:
+                continue
+            evidence = " ".join((*item.keywords, item.description))
+            timestamp = round(times[item.frame_index] * 1000)
+            if _RULE_SECTION.search(evidence):
+                rules.append(timestamp)
+            if _OUTPUT_SECTION.search(evidence):
+                outputs.append(timestamp)
+        if rules and outputs:
+            close = [abs(r - o) for r in rules for o in outputs if 0 < abs(r - o) <= MAX_FOCUS_DURATION_MS]
+            if not close:
+                _, first, last = min(
+                    (abs(r - o), min(r, o), max(r, o)) for r in rules for o in outputs if r != o
+                )
+                first_win = _clamp_window(first, end_limit, width=4000)
+                second_win = _clamp_window(last, end_limit, width=4000)
+                if first_win[1] < second_win[0]:
+                    return [first_win, second_win]
+    single = review_interval(interval, observations, frames, duration_seconds, clue=clue)
+    return [single] if single else []
+
+
 def visual_clarification(reply: str, interval) -> str:
     prose = reply.split("```", 1)[0].split("[文件名", 1)[0].split("[语言", 1)[0]
     prose = _VISUAL_REVIEW_MARKER.sub("", prose).replace("[需确认题意]", "").strip()
-    scope = f"（{interval[0] / 1000:g}–{interval[1] / 1000:g} 秒）" if interval else ""
+    if isinstance(interval, list) and interval:
+        parts = "、".join(f"{s / 1000:g}–{e / 1000:g} 秒" for s, e in interval)
+        scope = f"（{parts}）"
+    elif interval:
+        scope = f"（{interval[0] / 1000:g}–{interval[1] / 1000:g} 秒）"
+    else:
+        scope = ""
     return f"[需确认题意]\n关键画面{scope}仍无法确认。{prose}\n请在聊天框补充对应画面的清晰图片，或用文字说明这项信息。"
 
 
@@ -180,6 +221,7 @@ class DetailSelection(BaseModel):
     source_indices: list[int] = Field(default_factory=list, max_length=MAX_DETAIL_FRAMES)
     adjustments: dict[int, FrameAdjustment] = Field(default_factory=dict, max_length=MAX_DETAIL_FRAMES)
     focus_range_ms: tuple[int, int] | None = None
+    focus_ranges_ms: list[tuple[int, int]] = Field(default_factory=list, max_length=2)
     focus_frames: dict[int, int] = Field(default_factory=dict, max_length=MAX_DETAIL_FRAMES)
 
     @model_validator(mode="after")
@@ -190,13 +232,13 @@ class DetailSelection(BaseModel):
             raise ValueError("invalid source detail frame")
         if not self.adjustments.keys() <= set(self.source_indices):
             raise ValueError("invalid adjusted detail frame")
-        if self.focus_range_ms is not None:
-            if not valid_focus_range(self.focus_range_ms) or not self.focus_frames or self.adjustments:
+        ranges = ([self.focus_range_ms] if self.focus_range_ms is not None else []) or list(self.focus_ranges_ms)
+        if ranges:
+            if any(not valid_focus_range(item) for item in ranges) or not self.focus_frames or self.adjustments:
                 raise ValueError("invalid focus range")
-            start, end = self.focus_range_ms
             if (self.focus_frames.keys() != set(self.frame_indices) or self.focus_frames.keys() != set(self.source_indices)
                     or len(set(self.focus_frames.values())) != len(self.focus_frames)
-                    or any(not start <= time <= end for time in self.focus_frames.values())):
+                    or any(not any(start <= time <= end for start, end in ranges) for time in self.focus_frames.values())):
                 raise ValueError("invalid focus frames")
         elif self.focus_frames:
             raise ValueError("missing focus range")
