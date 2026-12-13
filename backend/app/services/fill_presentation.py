@@ -82,6 +82,8 @@ def compact_review(report, source, references, *, corrected=None, provisional_id
                 reason = "原答表达式缺少运算符右侧的值，补齐完整表达式后才能通过编译。"
             else:
                 reason = "原答存在语法错误导致无法编译，按下方建议修正后即可正常执行。"
+        elif row.get("attribution") == "isolated":
+            reason = row["analysis"]
         elif row["supporting_run"] is None:
             reason = "已经做过对照试跑，但没有足够证据把错误归到这一空。请保留待核对状态。"
         elif row.get("attribution") == "single" and (change := single_change(line, answer, reference or "")):
@@ -164,6 +166,6 @@ def compact_review(report, source, references, *, corrected=None, provisional_id
             f"[{row['id']}] {row['answer'].strip() or '（空）'}"
             for row in report["blanks"]
         )
-        summary += f"\n本轮识别到的原答：{recognized}（若与图片原答不符，请直接文字指出对应空号）。"
+        summary += f"\n本轮识别到的原答：{recognized}（若与原始作答不符，请直接文字指出对应空号）。"
     return {"summary": summary, "passed": passed, "cards": cards, "provisional_ids": list(provisional_ids),
             "details": details, "evidence": {**report, "runs": runs, "source": source}}

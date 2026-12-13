@@ -217,6 +217,158 @@ def add_report_tab(tabs, label, sections, empty, *, outline=()):
     return page
 
 
+def card_context(card, lines):
+    """Explain the relationship to the surrounding statements without changing the verdict."""
+    index = card["line"] - 1
+    if not 0 <= index < len(lines):
+        return ""
+    def condition(value):
+        value = re.sub(r"\s+", "", value or "")
+        match = re.fullmatch(r"if\((.*)\):?", value)
+        return match[1] if match else value
+
+    old, new = condition(card["answer"]), condition(card.get("replacement"))
+    current = lines[index].strip()
+    tail = re.sub(r"\s+", "", "\n".join(lines[index:index+8]))
+    if card["classification"] == "located" and new:
+        divisible = re.fullmatch(r"(\w+(?:\[\w+\])?)%([1-9]\d*)==0", new)
+        if divisible:
+            value, divisor = divisible.groups()
+            remainder = re.fullmatch(re.escape(value + "%" + divisor) + r"==(-?[1-9]\d*)", old)
+            counter = re.match(r"if\(" + re.escape(old) + r"\)\{?(\w+)(?:\+\+|\+=1);", tail)
+            if remainder and counter:
+                return (f"每次循环检查当前元素 {value}，只有条件成立才会给 {counter[1]} 加 1。"
+                        f"原答统计的是除以 {divisor} 余 {remainder[1]} 的数，会漏掉能整除的数。"
+                        f"要统计 {divisor} 的倍数，余数必须等于 0。")
+        reversal = _reverse_step(card, lines)
+        if reversal:
+            var, left, fix, lo, hi, size, array, _ = reversal
+            side, start, move, wrong = ("左", "0", "右", "左") if left else ("右", f"{size} - 1", "左", "右")
+            return (f"{var} 从 {start} 开始，标记待逆序区间的{side}端。"
+                    f"上面已交换 {array}[{lo}] 和 {array}[{hi}]，下一轮要处理里面的一对。"
+                    f"{old} 会向{wrong}移出区间，应使用 {fix} 向{move}移到下一个待交换的元素。"
+                    f"当 {lo} 和 {hi} 相遇或交错时，{lo} < {hi} 不再成立，循环结束。")
+        pair = re.fullmatch(r"(\w+)\[(\w+)\]([<>])\1\[\2\+1\]", new)
+        if pair:
+            arr, pos, op = pair.groups()
+            left, right = f"{arr}[{pos}]", f"{arr}[{pos}+1]"
+            if f"{left}={right};" in tail or f"{left},{right}={right},{left}" in tail:
+                order, relation = ("升序", "大于") if op == ">" else ("降序", "小于")
+                why = (f"原答把 {arr}[0] 固定在首位，{pos} 往后走时，比较的就不再是准备交换的那一对。"
+                       if f"{arr}[0]" in old else
+                       "原答会把顺序已经正确的两个数交换。" if old == left + ("<" if op == ">" else ">") + right
+                       else f"原条件 {old} 和下方交换所需的条件不同。")
+                return (f"随着 {pos} 递增，下方交换的是相邻的 {left} 和 {right}。"
+                        f"要按{order}排列，只有左边的数{relation}右边时才应交换。{why}")
+        count = re.search(r"(\w+)(?:\+\+|\+=1)", tail.split("}", 1)[0])
+        if count and old.endswith(">=0") and new == old[:-3] + ">0":
+            return (f"条件成立时，下面的 {count[1]} 就加 1。统计正数时，0 不应计入。"
+                    f"原答让 0 也通过了判断，改成 {new} 才只统计大于 0 的值。")
+        parity = re.fullmatch(r"(.+)%2(==0|!=0|==1)", new)
+        if parity and old.startswith(parity[1] + "%2"):
+            value, test = parity.groups()
+            kind = "偶数" if test == "==0" else "奇数"
+            branch = tail.split("else", 1)[0]
+            if "printf(" in branch and kind in branch:
+                return (f"条件成立时，下方会输出“{kind}”。{value} % 2 是除以 2 的余数，"
+                        f"余数{'为 0' if kind == '偶数' else '不为 0'} 才是{kind}。"
+                        f"原条件 {old} 让程序走错了分支，所以要用 {new}。")
+            if count and kind == "偶数":
+                return f"下方的 {count[1]} 只应在遇到偶数时加 1。{value} 除以 2 余数为 0 才是偶数，原条件 {old} 会漏掉它们。"
+        extreme = re.fullmatch(r"(\w+\[\w+\])([<>])(\w+)", new)
+        if extreme and f"{extreme[3]}={extreme[1]};" in tail:
+            item, op, best = extreme.groups()
+            direction = "大" if op == ">" else "小"
+            return f"{best} 保存到目前为止的最{direction}值。下方赋值会覆盖它，所以只有当前元素 {item} 更{direction}时才应更新。"
+    # For unfamiliar constructs show the actual dependency rather than invent a diagnosis.
+    def neighbor(rows):
+        return next((s.strip() for s in rows if s.strip() not in ("", "{", "}")
+                     and not s.strip().startswith(("//", "#"))), "")
+    before = neighbor(reversed(lines[max(0, index-4):index]))
+    after = neighbor(lines[index+1:index+5])
+    if re.fullmatch(r"if\s*\(.*\)\s*[:{]?", current) and after and not after.startswith("else"):
+        note = f"这一行决定是否执行下方的「{after[:90]}」。"
+        if new:
+            note += "把当前值分别代入原条件和参考条件，检查何时进入分支。"
+        return note
+    if before and after:
+        return f"对照上文「{before[:70]}」和下文「{after[:70]}」，检查这一行用到了哪些值，又把什么结果传给了下一步。"
+    return ""
+
+
+def _reverse_step(card, lines):
+    """Recognize the index update following a two-ended swap."""
+    index = card["line"] - 1
+    if not 0 <= index < len(lines):
+        return ""
+    step = re.fullmatch(r"(\w+)(\+\+|--)", re.sub(r"\s+", "", card["answer"]))
+    if not step:
+        return ""
+    var, op = step.groups()
+    left = op == "--"
+    fix = var + ("++" if left else "--")
+    if re.sub(r"\s+", "", card.get("replacement") or "") != fix:
+        return ""
+    code = re.sub(r"//[^\n]*|\s+", "", "\n".join(lines[:index]))
+    loop = re.search(r"(\w+)=0;(\w+)=(\w+)-1;while\(\1<\2\)\{([^{}]*)$", code)
+    if not loop:
+        return ""
+    lo, hi, size, body = loop.groups()
+    swap = re.search(r"(\w+)\[" + lo + r"\]=\1\[" + hi + r"\];", body)
+    if var != (lo if left else hi) or not swap:
+        return ""
+    return var, left, fix, lo, hi, size, swap[1], code
+
+
+def reverse_loop_reason(card, lines, stdin):
+    """Infer the first index update from a recognizable two-ended reversal."""
+    reversal = _reverse_step(card, lines)
+    if not reversal:
+        return ""
+    var, left, fix, _, _, size, _, code = reversal
+    values = stdin.split()
+    if (not values or str(len(values) - 1) != values[0] or len(values) < 3
+            or not re.search(r'scanf\("%d",&' + size + r'\);', code)):
+        return ""
+    last = len(values) - 2
+    start, end, direction = (0, -1, "右") if left else (last, last + 1, "左")
+    op = "--" if left else "++"
+    return (f"原答 {var}{op} 使下标 {var} 第一次就从 {start} 变为 {end}，"
+            f"超出本组数据的下标范围 0～{last}。两端无法靠拢，试跑超限。"
+            f"改为 {fix} 后，{var} 向{direction}移动，两个下标逐步靠拢。")
+
+
+def card_result(card, runs, lines=()):
+    """Compare a single retained answer with the same case in the corrected run."""
+    fallback = card["reason"]
+    if card.get("attribution") != "isolated" or not runs or runs[-1]["status"] != "passed":
+        return fallback
+    probe = next((r for r in runs if r.get("compared") == [card["id"]]), None)
+    if not probe:
+        return fallback
+    for old, new in zip(probe["cases"], runs[-1]["cases"]):
+        if (old["status"] not in ("limit", "mismatch") or new["status"] != "passed"
+                or any(old.get(k) != new.get(k) for k in ("name", "stdin", "expected"))):
+            continue
+        before, after = old["actual"].splitlines(), new["actual"].splitlines()
+        prefix = f'只改这一空后，用例「{old["name"]}」'
+        for i, line in enumerate(after):
+            if i < len(before) and before[i] == line:
+                continue
+            if not line.strip() or len(line) > 100:
+                break
+            if old["status"] == "limit" and i == len(before):
+                cause = reverse_loop_reason(card, lines, old.get("stdin", ""))
+                if cause:
+                    return f'用例「{old["name"]}」中，{cause}正常输出「{line.rstrip()}」，与预期一致。'
+                return (f'原先运行超限，未输出第 {i+1} 行。{prefix}第 {i+1} 行'
+                        f'正常输出「{line.rstrip()}」，与预期一致。')
+            if old["status"] == "mismatch" and i < len(before) and len(before[i]) <= 100:
+                return f'{prefix}第 {i+1} 行从「{before[i]}」变为「{line}」，与预期一致。'
+            break
+    return fallback
+
+
 def add_compact_review(tabs, view, *, outline=()):
     page = ttk.Frame(tabs, padding=8)
     tabs.add(page, text="错题讲解")
@@ -228,17 +380,27 @@ def add_compact_review(tabs, view, *, outline=()):
     text = output_panel(page, family)
     text.configure(state="normal", font=(family, 11), foreground="#25332d", padx=16, pady=12, spacing2=5)
     text.tag_configure("heading", font=(family, 12, "bold"), foreground="#214e3a", spacing1=12, spacing3=8)
+    text.tag_configure("operator", font=(family, 11, "bold"))
     text.tag_configure("detail", elide=True)
     text.insert("end", view["summary"] + "\n", "heading")
+    lines = view.get("evidence", {}).get("source", "").splitlines()
     for card in view["cards"]:
         status = card.get("verdict") or {"located": "需修改", "candidate": "待核对", "unverified": "未验证"}[card["classification"]]
         text.insert("end", f'\n空位 [{card["id"]}] · 第 {card["line"]} 行 · {status}\n', "heading")
         shown_answer = card.get("display_answer") or card["answer"]
-        text.insert("end", f'原答  {shown_answer}\n\n{card["reason"]}\n')
+        text.insert("end", f'原答  {shown_answer}\n\n')
+        context = card.get("ai_context") or card_context(card, lines)
+        if context:
+            text.insert("end", f"上下文联系  {context}\n\n")
+        text.insert("end", card_result(card, view.get("evidence", {}).get("runs", []), lines) + "\n")
         suggestion = (card.get("display_change") or f'{card["answer"]} → {card["replacement"]}'
                       if card["replacement"] is not None
                       else "待补充可核对的参考片段后复验。")
-        text.insert("end", "\n修改建议  " + suggestion + "\n")
+        change = re.fullmatch(r"([^\w\s→]+)(\s*→\s*)([^\w\s→]+)", suggestion)
+        if change:
+            text.insert("end", "\n修改建议：  ", (), change[1], "operator", "    改为    ", (), change[3], "operator", "\n", ())
+        else:
+            text.insert("end", "\n修改建议：  " + suggestion + "\n")
         if card["reminder"]:
             text.insert("end", "\n避坑提醒  " + card["reminder"] + "\n")
     details = view["details"]

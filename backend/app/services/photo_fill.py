@@ -13,7 +13,7 @@ from app.services.c_sandbox import run_c_sandbox
 from app.services.fill_analysis import (
     Language, MAX_BLANKS, MAX_RUNS, TEMPLATE_TOKEN, analyze_fill, filled_source, marker_matches, run_summary, template_blanks,
 )
-from app.services.fill_review import evidence_text, whole_outline
+from app.services.fill_review import evidence_text, whole_outline, wrong_explanation
 from app.services.fill_presentation import ReviewSections, compact_review
 from app.services.python_sandbox import PythonCheck, PythonTest, run_python_sandbox
 from app.services.source_files import FENCE_BLOCK, TASK_CHECKLIST_LINE, parse_generated_code_or_infer
@@ -31,6 +31,12 @@ template 尽量逐字保留空位外的原始代码、换行和缩进，用 JSON
 逐空比较 answers 与 references。若两者不同，visionsoul-cases 必须至少包含一组能暴露原答与参考答案输出差异的非对称区分用例，expected 按题意独立计算。统计大小写须测大写数 != 小写数（如 Abb，大写 1、小写 2），比较大小须分别测 a < b 与 a > b，不能只测相等或对称输入。若有语法错，按仅修复语法后仍保留原逻辑的情况设计区分用例，不改写 answers。若写法等价，不得虚构输出差异。
 JSON 另加 version:2、visible_ids（图中全部空号）和 anchors。anchors 按空号记录从图片独立读到的该行原文，例如 "anchors":{"2":{"line":4,"text":"    int count = /*[2]*/;"}}。不要从修正版反推骨架。输出前核对图中编号、骨架与 anchors 一致，参考片段代入后与完整源码逐语句相同。
 多张代码截图可能上下半页倒序，先找到 #include 和 main 所在首页，再按声明和数据流拼接。仔细辨认每行末尾小号圈码，①②③④⑤分别为1、2、3、4、5，不能从上传首图的末尾编号开始续编。已填行尾标号题优先用以下特例：template 按源码顺序用对应编号占位符替换每个已填片段，去掉行尾标号，禁止混用两种格式。answers 必须同时列出每个标号的原片段，if 只取括号内条件，赋值只取右值，printf 只取末尾输出变量，不含格式串。anchors.text 必须先独立逐字抄写该行学生原文（含真实运算符和变量名，不含占位符）。先抄 anchors，接着从 anchors 提取 answers，最后才写 references。最重要的是学生原答可以是错误代码，不要把正确写法替换进原答。references 与 answers 严格同一范围，正确空照抄原答，禁止在一个空中追加整段循环或重复输出。空外错误仅在完整修正版更正。自测必须包含程序实际打印的所有输入提示。若题目要求数组逆序，交换循环只遍历前半，原题即使写错也保留在 template。若要求判断长度 n 的奇偶，按输入的 n 本身核算，禁止把元素当成长度。数组综合题自测尽量覆盖不对称边界，如首元素最大、末元素最小、奇偶数量不同。严格保留提示文字和空格。"""
+SLOT_CONTEXT_TASK = """
+在同一个填空对象中追加 contexts，按原空号给已读清且原答与参考不同的每一空写上下文分析。
+格式 "contexts":{"1":"中文分析"}，值为纯文本，引用代码用反引号。
+分析用 2 句通俗中文（约 60 字），引用真实变量或函数名，结合上文状态和下游操作，说明原写法如何影响数据、为什么新写法符合题意。
+不要复述修改建议、泛泛要求读者检查，禁止声称实测、报告具体输出、退出码、空号或判定。无把握时省略，不影响代码交付。"""
+IMAGE_FILL_TASK += SLOT_CONTEXT_TASK
 PHOTO_FILL_LINE = re.compile(r"^[ \t]*\[图片填空\][ \t]*[:：]?[ \t]*", re.M)
 _SPACED_C_MARKER = re.compile(r"/\*\s*\[\s*([1-9]\d{0,2})\s*\]\s*\*/", re.ASCII)
 _ALT_BLANK_MARKERS = (
@@ -294,6 +300,7 @@ class PhotoFill:
     numbers: frozenset[int]
     problem: str | None = None
     regions: dict[int, str] = field(default_factory=dict)
+    contexts: dict = field(default_factory=dict)
 
     @property
     def blocked(self):
@@ -309,7 +316,7 @@ class PhotoFill:
             return "原答转写待核对：" + self.problem + " 整题解法继续验证。"
         positions = "、".join(f'[{number}]' + (f'（{self.regions[number]}）' if number in self.regions else '')
                              for number in sorted(self.uncertain))
-        return f"请核对图片里的空位 {positions}。整题解法和自测继续。" if self.uncertain else ""
+        return f"请核对题面里的空位 {positions}。整题解法和自测继续。" if self.uncertain else ""
 
 
 def source_tokens(source: str, language: Language):
@@ -828,7 +835,9 @@ def parse_photo_fill(payload: str) -> PhotoFill:
                if isinstance(key, str) and key.isdecimal() and int(key) in numbers and isinstance(value, dict)
                and isinstance(value.get("region"), str)} if isinstance(anchors, dict) else {}
     explicit_doubts = set(doubts)
-    fill = PhotoFill(language, template, answers, frozenset(doubts), references, numbers, regions=regions)
+    contexts = data.get("contexts")
+    fill = PhotoFill(language, template, answers, frozenset(doubts), references, numbers, regions=regions,
+                     contexts=contexts if isinstance(contexts, dict) else {})
     problem = skeleton_problem(data, fill, doubts, recovered=unmarked, labelled=labelled)
     kept_answers = {key: value for key, value in answers.items() if key not in doubts}
     if len(answers) >= 2 and not kept_answers and not (answers.keys() <= explicit_doubts):
@@ -838,7 +847,7 @@ def parse_photo_fill(payload: str) -> PhotoFill:
     return replace(fill, answers=kept_answers, uncertain=frozenset(doubts), problem=problem)
 
 
-UNREADABLE = "图片填空骨架未能可靠提取，原答未验证。整题解法和自测继续。"
+UNREADABLE = "未能可靠还原填空题原程序，原答未验证。整题解法和自测继续。"
 
 
 def canonical_no_input_checklist(reply: str) -> str:
@@ -994,7 +1003,7 @@ def _review_labeled_lines(previous, payload):
                     variants.append(answers[n][:-len(original[cut])] + "".join(tokens[cut:-1]))
         if len(variants) == 1:
             answers[n] = variants[0]
-    return replace(previous, answers=answers)
+    return replace(previous, answers=answers, contexts={} if answers != previous.answers else previous.contexts)
 
 
 def extract_photo_fill(reply: str, previous: PhotoFill | None = None) -> tuple[str, PhotoFill | None, bool]:
@@ -1047,7 +1056,7 @@ def pending_review(fill: PhotoFill | None) -> list[tuple[str, str]]:
     if fill.problem:
         return [("原答转写待核对", fill.notice)]
     if not fill.answers and not fill.uncertain:
-        return [("待提供作答", "图片中的空位为空白。提交作答后，可在这里查看原答和错题讲解。")]
+        return [("待提供作答", "题面中的空位为空白。提交作答后，可在这里查看原答和错题讲解。")]
     return [("原答未验证", fill.notice or "本轮未取得可用于原答对照的沙箱试跑结果。")]
 
 
@@ -1085,8 +1094,67 @@ def _wasi_line_reader(template: str) -> Callable[[str], str] | None:
     return prepare
 
 
+def _video_limit_probes(settings, fill, test, reply, report):
+    """Keep one original slot at a time, reserving the final run for the corrected program."""
+    if not reply or report["status"] != "limit" or fill.language != "c" or fill.problem:
+        return {}
+    if fill.numbers != fill.references.keys() or fill.numbers != fill.answers.keys() or fill.uncertain:
+        return {}
+    blanks = template_blanks(fill.template, "c")
+    reference, _ = filled_source(fill.template, blanks, fill.references)
+    try:
+        _, delivered = parse_generated_code_or_infer(reply)
+    except ValueError:
+        return {}
+    if "#" in reference.replace("#include", "") or source_tokens(reference, "c") != source_tokens(delivered, "c"):
+        return {}
+    runs = report["runs"]
+    probes = {}
+    for n in sorted(fill.numbers):
+        if len(runs) >= MAX_RUNS - 1:
+            break
+        if source_tokens(fill.answers[n], "c") == source_tokens(fill.references[n], "c"):
+            continue
+        code, _ = filled_source(fill.template, blanks, {**fill.references, n: fill.answers[n]})
+        start = perf_counter()
+        check = run_c_sandbox(settings, code, "c", test)
+        probe = trial_summary(f"仅保留第 [{n}] 空原答", check, start, len(runs) + 1)
+        probe["compared"] = [n]
+        probes[n] = len(runs)
+        runs.append(probe)
+    return probes
+
+
+def _slot_context(fill, card, source):
+    """Optional teaching text can never change a sandbox verdict or trigger a retry."""
+    n = card["id"]
+    why = fill.contexts.get(str(n))
+    if (card["classification"] != "located" or n in fill.uncertain
+            or not card.get("replacement") or card["answer"] == card["replacement"]):
+        return ""
+    if fill.answers.get(n) != card["answer"] or fill.references.get(n) != card["replacement"]:
+        return ""
+    if isinstance(why, dict):
+        if why.get("old") != card["answer"] or why.get("new") != card["replacement"]:
+            return ""
+        why = why.get("why")
+    if not isinstance(why, str) or not 12 <= len(why) <= 220 or not re.search(r"[\u4e00-\u9fff]", why):
+        return ""
+    if re.search(r"[\x00-\x1f]|沙箱|实测|试跑|用例|退出码|判错|错空|第.{0,5}空|运行结果|实际输出|输出(?:为|是|了|[:：])|通过测试|修改建议", why):
+        return ""
+    lines = source.splitlines()
+    line = card["line"] - 1
+    if not 0 <= line < len(lines):
+        return ""
+    local = "\n".join(lines[max(0, line-2):line+3]) + " " + card["replacement"]
+    names = set(re.findall(r"[a-zA-Z_]\w*", local, re.ASCII))
+    if not names.intersection(re.findall(r"[a-zA-Z_]\w*", why, re.ASCII)):
+        return ""
+    return why.strip().replace(chr(96), "")
+
+
 def verify_photo_fill(settings: Settings, fill: PhotoFill, test: PythonTest,
-                      run_corrected: Callable[[PythonTest], PythonCheck], task: str
+                      run_corrected: Callable[[PythonTest], PythonCheck], task: str, *, video_reply=""
                       ) -> tuple[PythonCheck, list[tuple[str, str]]]:
     if fill.blocked or (not fill.answers and not fill.uncertain):
         return run_corrected(test), pending_review(fill)
@@ -1096,11 +1164,11 @@ def verify_photo_fill(settings: Settings, fill: PhotoFill, test: PythonTest,
     incomplete = fill.missing | fill.uncertain
     template, references = fill.template, fill.references
     provisional = None
-    intro = "原答按图片及用户确认的作答组装。结论以本轮用例为限。"
+    intro = "原答按题面及用户确认的作答组装。结论以本轮用例为限。"
     if incomplete:
-        facts = [f"请核对图片里的空位 {blank_labels(fill.uncertain)}。整题解法和自测继续。"] if fill.uncertain else []
+        facts = [f"请核对题面里的空位 {blank_labels(fill.uncertain)}。整题解法和自测继续。"] if fill.uncertain else []
         if fill.missing:
-            facts.append(f"图片未填写空位 {blank_labels(fill.missing)}。")
+            facts.append(f"题面未填写空位 {blank_labels(fill.missing)}。")
         if not fill.answers or not incomplete <= fill.references.keys():
             facts.append("未取得可运行的原答，原答未验证。")
             start = perf_counter()
@@ -1121,6 +1189,7 @@ def verify_photo_fill(settings: Settings, fill: PhotoFill, test: PythonTest,
 
     analysis = analyze_fill(settings, fill.language, template, fill.answers, references, test, task,
                             max_runs=MAX_RUNS - 1, prepare_c=prepare, provisional_run=provisional, photo_lines=True)
+    probes = _video_limit_probes(settings, fill, test, video_reply, analysis.report) if not prepare else {}
     start = perf_counter()
     corrected = run_corrected(test)
     result = trial_summary("修正版（同一组用例）", corrected, start, len(analysis.report["runs"]) + 1)
@@ -1131,6 +1200,19 @@ def verify_photo_fill(settings: Settings, fill: PhotoFill, test: PythonTest,
         return corrected, [("原答待补齐或核对", "\n".join(facts)),
                            ("实测试跑证据", evidence_text([*analysis.report["runs"], result]))]
     review = analysis.review.copy()
+    if probes:
+        runs = analysis.report["runs"]
+        for row in analysis.report["blanks"]:
+            index = probes.get(row["id"])
+            if index is None:
+                continue
+            row.update(comparison_runs=[index], evidence_runs=[0, index, len(runs)])
+            failure = {"limit": "运行达到资源上限", "mismatch": "输出与预期不符"}.get(runs[index]["status"])
+            if corrected.status == "passed" and failure:
+                reason = f"其他空采用修正版，仅保留这一空的原答时，{failure}。改回参考写法后同组用例通过。"
+                row.update(classification="located", status="suspect", supporting_run=index,
+                           attribution="isolated", analysis=reason, hint=reason)
+        review = wrong_explanation(analysis.report, analysis.source, fill.answers, references)
     heading, evidence = review[0]
     header_parts = [part for part in (intro if incomplete else "", note) if part]
     prefix = ("\n\n".join(header_parts) + "\n\n") if header_parts else ""
@@ -1141,6 +1223,9 @@ def verify_photo_fill(settings: Settings, fill: PhotoFill, test: PythonTest,
     view = compact_review(analysis.report, analysis.source, references, corrected=result, provisional_ids=sorted(incomplete))
     if fill.language == "c":
         _flag_reverse_copy(view, analysis.source)
+    for card in view["cards"]:
+        if context := _slot_context(fill, card, analysis.source):
+            card["ai_context"] = context
     if incomplete:
         view["summary"] = intro + "\n" + view["summary"]
         view["details"] = intro + "\n" + view["details"]

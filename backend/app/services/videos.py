@@ -22,7 +22,7 @@ from app.core.persona import PERSONA_CORE, load_persona
 from app.services.deepseek import (
     CodeOutputTruncated, DeepSeekClient, DeepSeekError, ModelReply, TokenUsage, add_usage, check_code_output, has_api_key,
 )
-from app.services.source_files import parse_task_checklist
+from app.services.source_files import parse_generated_code_or_infer, parse_task_checklist
 from app.services.video_comparison import Comparison, DETAIL_VERSION, compact_times
 from app.services.video_selection import select_from_directory
 from app.services.video_details import detail_path, adjustment_path, adjusted_path
@@ -53,6 +53,16 @@ COMPARISON_TASK = (Path(__file__).resolve().parents[1] / "prompts" / "video_comp
 AUDIO_TASK = (Path(__file__).resolve().parents[1] / "prompts" / "audio.md").read_text(encoding="utf-8").strip()
 UPLOAD_LOCK = threading.Lock()
 ANALYSIS_LOCK = threading.Lock()
+VIDEO_FILL_TASK = """
+录屏讲解：按时间、缩进和相邻帧重叠内容拼成一道题，重复行只保留一次。按注释确定目标，不要用错误代码推测题意。
+视频根对象使用 observations、summary、reply，保留需要的音频依据，不写 comparison。只有填空题另加根字段 fill（对象，不是字符串），
+含 language(c/python)、template、answers、references、uncertain。即使行尾标空已填满也必须写 fill。
+先逐字抄录学生原程序到 template，行尾标号的已填代码直接保留 // 填空题1 等标注。answers 按原空号逐字抄原答，
+包含写错的运算符和变量。if 只取括号内条件，赋值只取右值，printf 只取最后变量。references 只写同范围可直接替换的源码，禁止附带说明或后续语句。
+空白题用 /*[1]*/ 或 ___1___ 占位，answers 留空。uncertain 仅列读不清的编号。概览读不清时按视频规则给出时间段复核。
+reply 单独输出题意核对、文件名、完整修正版源码、自测和四段讲解，不要在 reply 嵌入 fill。
+修正版须修正空外错误。自测包含所有提示和换行，使用含零、正负混合且统计数不对称的合法样例，按题意独立计算预期。
+"""
 MAX_CODE_REPLY_CHARS = 32_000
 
 
@@ -146,6 +156,26 @@ def video_directory(video_id: str, settings: Settings) -> Path:
     if directory.parent != root or not (directory / "manifest.json").is_file():
         raise VideoError("视频不存在，请重新上传。", 404)
     return directory
+
+
+def _video_fill_record(fill, reply):
+    """Trim trailing prose only when the entire replacement condition exists in delivered C."""
+    answers, refs = fill.get("answers"), fill.get("references")
+    if fill.get("language") != "c" or not isinstance(answers, dict) or not isinstance(refs, dict):
+        return fill
+    try:
+        _, code = parse_generated_code_or_infer(reply)
+    except ValueError:
+        return fill
+    conditions = {re.sub(r"\s+", "", s) for s in re.findall(r"\bif\s*\([^()\n]+\)", code)}
+    clean = refs.copy()
+    for key, ref in refs.items():
+        if not re.fullmatch(r"\s*if\s*\([^()\n]+\)\s*", str(answers.get(key, ""))):
+            continue
+        match = re.match(r"\s*(if\s*\([^()\n]+\))\s*[\u4e00-\u9fff]", str(ref))
+        if match and re.sub(r"\s+", "", match[1]) in conditions:
+            clean[key] = match[1]
+    return {**fill, "references": clean}
 
 
 class VideoService:
@@ -313,13 +343,19 @@ class VideoService:
         interval = intervals[0] if len(intervals) == 1 else None
         profile = "text" if reading or debug_code or (intervals and not reread) else "general"
         use_detail = inspect or debug_code or reread or visible_task or (reading and READ_AGAIN.search(caption))
-        if short_video:
+        overview = delivery and self.explain_code and not (reread or intervals or READ_AGAIN.search(caption))
+        if overview:
+            selection = DetailSelection(profile="text", frame_indices=[])
+            detailed = {}
+        elif short_video:
             if intervals:
                 selection, focus_paths = self._focus_details(info, directory, intervals, profile)
                 # 短片显式重点区间复核：保留原有每秒 1280 清晰图，同时并入 0.5 秒局部原片帧。
                 detailed = {frame.index: path for frame in info.frames
                             if (path := directory / f"detail-{frame.index}.jpg").is_file()}
                 detailed.update(focus_paths)
+                if reread and self.explain_code:
+                    detailed = focus_paths
             else:
                 selection = DetailSelection(profile=profile, frame_indices=[])
                 # 上传时已有按原宽高比缩放到长边最多 1280 的时序帧，不做第二次抽帧。
@@ -334,7 +370,7 @@ class VideoService:
                 logger.info("局部高清抽帧不可用，改用全片高清候选 error=%s", type(exc).__name__)
                 intervals = []
                 interval = None
-        if not short_video and not intervals:
+        if not overview and not short_video and not intervals:
             detailed = self._detail_frames(info, directory, profile=profile) if use_detail else {}
             selection = DetailSelection(profile=profile, frame_indices=sorted(detailed),
                 source_indices=sorted(index for index, path in detailed.items() if path == detail_path(directory, index)))
@@ -377,6 +413,8 @@ class VideoService:
             encoded = base64.b64encode(path.read_bytes()).decode("ascii")
             parts.append({"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + encoded, "detail": "high" if high else "low"}})
         prompt = self.prompt
+        if delivery and self.explain_code:
+            prompt = prompt.replace('"reply":"回应"', '"fill":null,"reply":"完整讲解交付"')
         parts.append({"type": "text", "text": audio_prompt(info.audio, frames)})
         if info.sound_clues:
             parts.append({"type": "text", "text": sound_prompt(info.sound_clues)})
@@ -393,7 +431,13 @@ class VideoService:
             prompt += "\n" + CODE_DELIVERY_TASK + "\n" + INLINE_DATA_TASK + "\n" + SCREEN_RULES_TASK
             if self.explain_code:
                 prompt += "\n" + CODE_EXPLANATION_TASK
+                from app.services.photo_fill import SLOT_CONTEXT_TASK
+                prompt += VIDEO_FILL_TASK + SLOT_CONTEXT_TASK
         visual_task = SHORT_VIDEO_TASK if short_video else VISUAL_REREAD_TASK if reread else VISUAL_REVIEW_TASK
+        if overview:
+            visual_task = VISUAL_REVIEW_TASK
+        elif self.explain_code and reread:
+            visual_task = VISUAL_REREAD_TASK
         prompt += "\n" + visual_task
         if caption:
             parts.append({"type": "text", "text": caption})
@@ -403,6 +447,16 @@ class VideoService:
             parts.extend(supplemental)
         if (short_video or use_detail) and not detailed:
             prompt += "\n本轮只有概览图，请依据可见内容作答。"
+        if delivery and self.explain_code:
+            parts.append({"type": "text", "text":
+                '录屏若有填空标号，请务必在 reply 之前先给出根对象中的 "fill":'
+                '{"language":"c","template":"学生完整原程序，包含行尾标号","answers":{"1":"学生实际填写的片段"},'
+                '"references":{"1":"修正片段"},"uncertain":[]}。覆盖每个空，不能把原答改对或省略。'
+                '仅非填空题写 fill:null。按注释独立解题，注意正数不含零、偶数余数为零、升序与降序比较方向。'
+                '禁止在 reply 中写 [图片填空] 或嵌套 JSON 骨架。template 可用逐行字符串数组，保留引号和转义。'
+                'fill 内增加 "contexts":{"1":"中文上下文分析"}，不嵌套数组或对象。严格输出单个合法 JSON，'
+                '字符串内双引号、反斜线必须转义，检查 contexts 和 fill 闭合后再写 reply。'
+                '滚动录屏按前后帧重叠行拼接，逐空抄录原答，读不清只标该空 uncertain。'})
         messages = [{"role": "system", "content": prompt},
             *([{"role":"user","content":memory_text}] if memory_text else []), *(history or []),
             {"role": "user", "content": parts}]
@@ -427,6 +481,27 @@ class VideoService:
                     raise ValueError("truncated")
                 raw = decode_video_result(model_reply.answer)
                 if delivery and isinstance(raw.get("reply"), str):
+                    if self.explain_code:
+                        fill = raw.pop("fill", None)
+                        contexts = raw.pop("contexts", None)
+                        raw.pop("comparison", None)  # Only explicit comparison requests use this field.
+                        if isinstance(fill, str):
+                            try:
+                                fill = json.loads(fill, strict=False)
+                            except ValueError:
+                                fill = None
+                        if isinstance(fill, dict) and fill:
+                            if isinstance(contexts, dict):
+                                fill.setdefault("contexts", contexts)
+                            template = fill.get("template")
+                            if isinstance(template, list) and all(isinstance(line, str) for line in template):
+                                fill["template"] = "\n".join(template)
+                            fill = _video_fill_record(fill, raw["reply"])
+                            # A duplicate embedded JSON block can lose C string escaping.
+                            # Prefer the structured root without copying its broken twin.
+                            if raw["reply"].lstrip().startswith("[图片填空]") and "[题意核对]" in raw["reply"]:
+                                raw["reply"] = raw["reply"][raw["reply"].index("[题意核对]"):]
+                            raw["reply"] = "[图片填空]" + json.dumps(fill, ensure_ascii=False) + "\n" + raw["reply"]
                     if len(raw["reply"]) > MAX_CODE_REPLY_CHARS:
                         raise CodeOutputTruncated()
                     check_code_output(raw["reply"])
@@ -465,6 +540,14 @@ class VideoService:
                             "仅使用规定字段。看不清可明确说明，不补造画面或对白依据。")
                 content = retry_reply(reminder)
             review_pending, proposed_range = visual_review_request(content.reply, question)
+            def needs_fill_review(content):
+                from app.services.photo_fill import extract_photo_fill, looks_like_missing_photo_fill
+                _, draft, detected = extract_photo_fill(content.reply)
+                missing_fill = not detected and ("填空" in content.summary or looks_like_missing_photo_fill(content.reply, question))
+                return missing_fill or (detected and (not draft or draft.blocked or bool(draft.uncertain)))
+
+            fill_review = overview and not review_pending and needs_fill_review(content)
+            review_pending |= fill_review
             if delivery and allow_delivery_retry and not retried and not review_pending:
                 if self.explain_code:
                     problem = explanation_delivery_problem(content.reply, question,
@@ -499,12 +582,21 @@ class VideoService:
                             content = first_content
                 if retried:
                     review_pending, proposed_range = visual_review_request(content.reply, question)
+                    fill_review = overview and not review_pending and needs_fill_review(content)
+                    review_pending |= fill_review
             if review_pending:
+                if fill_review and not proposed_range:
+                    times = {f.index: round(f.time_seconds * 1000) for f in frames}
+                    slots = [times[o.frame_index] for o in content.observations if o.frame_index in times
+                             and re.search(r"空(?:位|题)?\s*\[?\d", " ".join([*o.keywords, o.description]))]
+                    if slots and max(slots) - min(slots) <= 5000:
+                        start = max(0, max(slots) - 5000, min(slots) - 1000)
+                        proposed_range = (start, min(start + 5000, round(info.duration_seconds * 1000)))
                 focus_list = review_intervals(proposed_range, content.observations, frames, info.duration_seconds,
                                               clue=content.reply + question)
                 focus = focus_list[0] if len(focus_list) == 1 else (focus_list or None)
                 # 交付或结构重试仍查看了同一组图片；视觉复核则使用新证据。
-                if not short_video and not reread and (not detailed or (focus_list and focus_list != intervals)):
+                if (overview or not short_video) and not reread and (not detailed or (focus_list and focus_list != intervals)):
                     try:
                         reviewed = self._observe(info, caption, history, memory_text, inspect=inspect,
                                                  debug_code=debug_code, auto_task=auto_task, reread=True,
@@ -517,7 +609,8 @@ class VideoService:
                         logger.warning("视频自动高清复核未完成 error=%s", type(exc).__name__)
                     else:
                         return reviewed.model_copy(update={"usage": add_usage(reply.usage, reviewed.usage)})
-                content.reply = visual_clarification(content.reply, focus or intervals or interval)
+                if not (overview and has_source_and_sample(content.reply)):
+                    content.reply = visual_clarification(content.reply, focus or intervals or interval)
             stage = "evidence"
             normalized_links, auto_notes = normalize_model_links(content.audio_links, info.audio, frames)
             content.audio_links = normalized_links

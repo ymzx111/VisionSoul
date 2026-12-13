@@ -1,4 +1,4 @@
-"""Independent stdin oracle for C reverse / even count / maximum / length parity exercises."""
+"""Independent stdin oracles for supported C array reversal exercises."""
 import json
 import re
 
@@ -34,6 +34,10 @@ def _formats(code):
     for fmt, count in zip(formats, (0, 1, 0, 1, 0, 1, 1, 1, 1)):
         if fmt.count("%") != count or fmt.count("%d") != count:
             return
+    if ("逆序" in formats[2] and "3整除" in formats[5] and "最小" in formats[6]
+            and any(f"是{word}" in formats[7] and "不是" not in formats[7]
+                    and f"不是{word}" in formats[8] for word in ("质数", "素数"))):
+        return formats
     if ("逆序" in formats[2] and "偶数" in formats[5] and "最大" in formats[6]
             and "偶数" in formats[7] and "奇数" in formats[8]):
         return formats
@@ -41,6 +45,11 @@ def _formats(code):
 
 def _expected(fmt, values):
     n = len(values)
+    if "3整除" in fmt[5]:
+        prime = n > 1 and all(n % i for i in range(2, n))
+        return (fmt[0] + fmt[1] % n + fmt[2] + "".join(fmt[3] % x for x in reversed(values))
+                + fmt[4] + fmt[5] % sum(x % 3 == 0 for x in values) + fmt[6] % min(values)
+                + fmt[7 if prime else 8] % n)
     return (fmt[0] + fmt[1] % n + fmt[2] + "".join(fmt[3] % x for x in reversed(values))
             + fmt[4] + fmt[5] % sum(x % 2 == 0 for x in values) + fmt[6] % max(values)
             + fmt[7 + n % 2] % n)
@@ -52,10 +61,18 @@ def review_array_reply(reply, test, fill):
     blocks = list(FENCE_BLOCK.finditer(reply))
     source = next((b for b in blocks if b["language"] == "c"), None)
     cases = next((b for b in blocks if b["language"] == "visionsoul-cases"), None)
-    if not source or not cases or not all(word in fill.template for word in ("逆序", "最大", "偶数", "奇数")):
+    if not source or not cases or "逆序" not in fill.template:
         return reply, test
     fmt = _formats(source["code"])
-    if not fmt or not re.search(r"\bn\s*%\s*2\b", fill.template + "\n" + source["code"]):
+    if not fmt:
+        return reply, test
+    if "3整除" in fmt[5]:
+        if not ("3整除" in fill.template and "最小" in fill.template
+                and re.search(r"n.{0,8}(质数|素数)", fill.template)
+                and re.search(r"\bn\s*%", source["code"])):
+            return reply, test
+    elif not (all(word in fill.template for word in ("最大", "偶数", "奇数"))
+              and re.search(r"\bn\s*%\s*2\b", fill.template + "\n" + source["code"])):
         return reply, test
     code = _fix_swap(source["code"])
     updated = []
@@ -72,8 +89,8 @@ def review_array_reply(reply, test, fill):
         updated.append(case.model_copy(update={"expected": expected}))
     # Keep the maximum visible even after a faulty mirror copy, to isolate comparisons.
     if len(updated) < 3 and re.search(r"\bint\s+\w+\s*\[\s*100\s*\]", code):
-        values = [5, 3, 9, 4, 2]
-        stdin = "5\n5 3 9 4 2\n"
+        values = [0, 3, -6, 2] if "3整除" in fmt[5] else [5, 3, 9, 4, 2]
+        stdin = f"{len(values)}\n" + " ".join(map(str, values)) + "\n"
         if not any(c.stdin.split() == stdin.split() for c in updated):
             updated.append(CaseSpec(name="本机核算·非对称数组", stdin=stdin, expected=_expected(fmt, values)))
     test = test.model_copy(update={"cases": updated})

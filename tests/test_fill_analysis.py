@@ -89,6 +89,32 @@ int main(void) {
 
 
 class FillAnalysisTests(unittest.TestCase):
+    def test_slot_context_is_optional_and_cannot_report_results(self):
+        from app.services.photo_fill import PhotoFill, _slot_context
+        source = "return n + fact(n-1);"
+        card = dict(id=2, answer="+", replacement="*", line=1, classification="located")
+        note = "每层要用 n 乘以下一层 fact 的返回值，加法会把连乘变成累加。"
+        fill = PhotoFill("c", source, {2:"+"}, frozenset(), {2:"*"}, frozenset({2}), contexts={"2":note})
+        self.assertEqual(_slot_context(fill, card, source), note)
+        for bad in (None, [], "实测 fact 的实际输出为 99。", "这里的 count 是循环开始前的计数器。"):
+            fill.contexts["2"] = bad
+            self.assertEqual(_slot_context(fill, card, source), "")
+
+    def test_video_limit_isolates_only_against_passing_reference(self):
+        from app.services.photo_fill import PhotoFill, verify_photo_fill
+        from app.services.fill_analysis import PythonCheck, PythonTest
+        template = "int main(){ int i=0; while(i<3) { /*[1]*/; } return /*[2]*/; }"
+        fill = PhotoFill("c", template, {1:"i--", 2:"0"}, frozenset(), {1:"i++", 2:"0"}, frozenset({1,2}))
+        reply = "[文件名: main.c]\n```c\nint main(){ int i=0; while(i<3) { i++; } return 0; }\n```"
+        limit = PythonCheck(status="limit", detail="达到资源上限")
+        for status, expected in (("passed", "located"), ("mismatch", "unverified")):
+            with patch("app.services.fill_analysis.run_c_sandbox", return_value=limit), \
+                 patch("app.services.photo_fill.run_c_sandbox", return_value=limit):
+                _, review = verify_photo_fill(self.settings, fill, PythonTest(),
+                    lambda _: PythonCheck(status=status, detail=status), "", video_reply=reply)
+            self.assertEqual(review.view["cards"][0]["classification"], expected)
+            self.assertEqual(len(review.view["evidence"]["runs"]), 3)
+
     def test_photo_prompt_requires_discriminating_cases_and_verbatim_syntax(self):
         from app.services.photo_fill import IMAGE_FILL_TASK
 
@@ -115,6 +141,19 @@ class FillAnalysisTests(unittest.TestCase):
             summary = compact_review(analysis.report, analysis.source, references)["summary"]
             self.assertNotIn("未能区分", summary)
             self.assertNotIn("对照修正后用例通过", summary)
+
+    def test_reverse_divisible_min_prime_includes_prompts(self):
+        from app.services.array_review import review_array_reply
+        from app.services.python_sandbox import PythonTest, CaseSpec
+        code = r'''int a[100]; printf("请输入n: "); printf("请输入%d个整数:\n",n);
+printf("逆序:"); printf("%d ",a[i]); printf("\n");
+printf("能被3整除:%d\n",count3); printf("最小:%d\n",min);
+if(n%i) printf("%d是质数\n",n); else printf("%d不是质数\n",n);'''
+        reply = "```c\n" + code + "\n```\n```visionsoul-cases\n[]\n```\n"
+        test = PythonTest(cases=[CaseSpec(stdin="5\n1 2 3 4 6", expected="逆序:6 4 3 2 1")])
+        _, checked = review_array_reply(reply, test, SimpleNamespace(language="c", template="// 判断n是否为质数\n"+code))
+        self.assertEqual(checked.cases[0].expected, "请输入n: 请输入5个整数:\n逆序:6 4 3 2 1 \n能被3整除:2\n最小:1\n5是质数\n")
+        self.assertTrue(checked.cases[1].expected.endswith("能被3整除:3\n最小:-6\n4不是质数\n"))
 
     def test_reverse_expected_is_independent_of_wrong_model_and_swap(self):
         from app.services.array_review import review_array_reply
@@ -833,6 +872,40 @@ int main(void) {
         with subprocess.Popen([sys.executable, "-B", "-c", "raise SystemExit(7)"], stdout=subprocess.PIPE) as viewer:
             self.assertFalse(viewer_started(viewer))
             self.assertEqual(viewer.wait(), 7)
+
+    def test_reverse_limit_card_uses_actual_input_and_preserves_output_comparison(self):
+        from app.services.python_result_window import card_result
+        lines = ['scanf("%d", &n); i=0; j=n-1; while(i<j){', 't=a[i];a[i]=a[j];a[j]=t;', 'i--;', 'j++;']
+        card = dict(id=2, line=3, answer="i--", replacement="i++", attribution="isolated", reason="待核对")
+        case = dict(stdin="3\n5 8 1", name="逆序", expected="1 8 5", actual="", status="limit")
+        runs = [dict(compared=[2], cases=[case]), dict(status="passed", cases=[dict(case, status="passed", actual="1 8 5")])]
+        self.assertIn("从 0 变为 -1", card_result(card, runs, lines))
+        card.update(line=4, answer="j++", replacement="j--")
+        self.assertIn("从 2 变为 3", card_result(card, runs, lines))
+        self.assertIn("未输出", card_result(card, runs, []))
+        case.update(status="mismatch", actual="5 8 1")
+        self.assertIn("从「5 8 1」变为「1 8 5」", card_result(card, runs, lines))
+
+    def test_card_context_distinguishes_index_direction_count_and_parity(self):
+        from app.services.python_result_window import card_context
+
+        def explain(old, new, action, status="located"):
+            card = dict(line=2, answer=old, replacement=new, classification=status)
+            return card_context(card, ["for(i=0;i<n-1;i++){", f"if({old})", action])
+
+        swap = "temp=a[i]; a[i]=a[i+1]; a[i+1]=temp;"
+        fixed = explain("a[0]>a[i]", "a[i]>a[i+1]", swap)
+        self.assertIn("固定在首位", fixed)
+        self.assertIn("相邻的 a[i] 和 a[i+1]", fixed)
+        self.assertIn("顺序已经正确", explain("a[i]<a[i+1]", "a[i]>a[i+1]", swap))
+        self.assertIn("0 不应计入", explain("a[i]>=0", "a[i]>0", "positiveCount++;"))
+        self.assertIn("除以 3 余 1", explain("a[i]%3==1", "a[i]%3==0", "count3++;"))
+        lines = ["i=0; j=n-1; while(i<j){", "t=a[i]; a[i]=a[j]; a[j]=t;", "i--;", "j++;"]
+        for line, old, new, move in [(3, "i--", "i++", "向右"), (4, "j++", "j--", "向左")]:
+            card = dict(line=line, answer=old, replacement=new, classification="located")
+            self.assertIn(f"使用 {new} {move}", card_context(card, lines))
+        self.assertIn("余数不为 0", explain("n%2==0", "n%2!=0", 'printf("%d是奇数",n);'))
+        self.assertNotIn("走错", explain("n%2==0", "n%2!=0", 'printf("%d是奇数",n);', "candidate"))
 
     def test_tk_fill_and_complete_explanation_keep_four_ordered_tabs(self):
         # Release Tk cycles on the test thread before the next TestClient starts a worker.

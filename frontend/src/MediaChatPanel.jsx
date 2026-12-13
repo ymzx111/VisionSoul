@@ -328,7 +328,9 @@ export default function MediaChatPanel({ workflow, state, draft, setDraft, activ
             {chat.localSource.detail}{chat.localSource.path && <> <code>{chat.localSource.path}</code></>}
           </p>)}
       {chat.truncated && <p className="chat-image-note">上一条回复达到长度上限，可以继续追问。</p>}
-      {state.kind === 'video' && <p className="chat-image-note">{shortVideo
+      {state.kind === 'video' && <p className="chat-image-note">{explain
+        ? '支持静态或缓慢滚动的单题录屏。先用低细节画面识读，关键位置看不清时再高清复核。'
+        : shortVideo
         ? '每秒一张清晰图（长边最高 1280 像素）。缺少关键条件时会请你补充。'
         : '先按每秒一帧分析，关键画面看不清时自动在相关片段每半秒补抽，挑最多 4 张高清图复核。'}</p>}
       {workMedia && state.kind === 'image' && <div className="python-test">
@@ -381,7 +383,7 @@ export default function MediaChatPanel({ workflow, state, draft, setDraft, activ
         </div>)}
       </div>}
       {state.attachmentError && <p className="notice notice-error" role="alert">{state.attachmentError}</p>}
-      <div className="question-actions media-chat-actions"><span className="cost-note">点击后才调用模型{workMedia && state.kind === 'video' ? ` · ${shortVideo ? '' : '画面复核或'}交付异常时可能追加一次调用` : ''}{chat.usage ? chat.replayed ? ' · 已恢复原回复' : ` · 本次${chat.usage.total_tokens} token` : ''}</span>
+      <div className="question-actions media-chat-actions"><span className="cost-note">点击后才调用模型{workMedia && state.kind === 'video' ? explain ? ' · 高清复核或交付重试可能增加用量' : ` · ${shortVideo ? '' : '画面复核或'}交付异常时可能追加一次调用` : ''}{chat.usage ? chat.replayed ? ' · 已恢复原回复' : ` · 本次${chat.usage.total_tokens} token` : ''}</span>
         <button type="button" className="button button-secondary" disabled={busy || state.draftImages.length >= MAX_CHAT_IMAGES}
           onClick={() => photoInput.current?.click()}>{state.attaching ? '正在上传图片…' : `添加图片 ${state.draftImages.length}/${MAX_CHAT_IMAGES}`}</button>
         <button className="button button-primary" disabled={!canSend} onClick={() => void send()}>{chat.sending ? '正在回复…' : explain && !chat.conversationId ? '开始讲解 →' : chat.conversationId || !state.kind ? '发送消息 →' : '开始分析 →'}</button>

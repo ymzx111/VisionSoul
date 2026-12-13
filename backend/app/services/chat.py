@@ -622,6 +622,13 @@ class ChatService:
                         if saved_audio:
                             result = result.model_copy(update={"answer": add_time_citations(result.answer, message,
                                 saved_audio, saved_links)})
+                    if attached_video and explain_code and not photo_fill_detected:
+                        answer, photo_fill, photo_fill_detected = extract_photo_fill(result.answer)
+                        if not photo_fill_detected and ("填空" in (video_context or {}).get("summary", "")
+                                or looks_like_missing_photo_fill(answer, message)) and "[文件名" in answer:
+                            photo_fill_detected = True
+                            answer = UNREADABLE + "\n\n" + answer
+                        result = result.model_copy(update={"answer": answer})
                     task_checklist = current_anchor if user_updates else None
                     row_required = inherited_row_check
                     source_input_mode = None

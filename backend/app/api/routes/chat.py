@@ -377,10 +377,11 @@ def deliver_message(body: SendMessage, request: Request, service: ChatService) -
             if photo_fill is None or photo_compared:
                 return run(test)
             if photo_fill.language != language:
-                photo_review = [("原答未验证", "图片骨架与修正版的语言不一致，修正版仍会试跑。")]
+                photo_review = [("原答未验证", "题面骨架与修正版的语言不一致，修正版仍会试跑。")]
                 return run(test)
             photo_compared = True
-            check, photo_review = verify_photo_fill(service.settings, photo_fill, test, run, task)
+            check, photo_review = verify_photo_fill(service.settings, photo_fill, test, run, task,
+                                                    video_reply=reply if turn.get("video_id") else "")
             return check
 
         def show_approved_file(check: PythonCheck, mode: str) -> PythonCheck:

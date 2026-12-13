@@ -235,7 +235,8 @@ class ChatSpaceTests(unittest.TestCase):
                           patch.object(root, "mainloop")):
                         window.main()
                     tabs = next(child for child in root.winfo_children() if isinstance(child, ttk.Notebook))
-                    self.assertEqual([tabs.tab(tab, "text") for tab in tabs.tabs()], ["AI 自测", "手动试跑", "整题讲解", "错题讲解"])
+                    self.assertEqual([tabs.tab(tab, "text") for tab in tabs.tabs()],
+                                     ["AI 自测", "手动试跑", "整题讲解", "错题讲解", "样例推演"])
                     for tab in tabs.tabs():
                         tabs.select(tab)
                         root.update_idletasks()
@@ -439,7 +440,9 @@ class ChatSpaceTests(unittest.TestCase):
                  + '[文件名: negative.c]\n```c\n' + corrected + '```\n'
                  + '```visionsoul-cases\n[{"name":"题面样例","stdin":"","expected":"2"}]\n```\n'
                  + "一、题意与整体思路" + EXPLAIN_SOURCE.split("一、题意与整体思路")[1])
+        why = "count 记录已经发现的负数，循环开始前还没读到任何元素，应该从零计起。"
         request = self.photo_request({"language": "c", "template": template, "answers": {"1": "1", "2": "a[i]<=0"},
+                                      "contexts": {"1": why, "2": "实测 a[i] 导致实际输出为 3，测试失败。"},
                                       "uncertain": [], "references": {"1": "0", "2": "a[i]<0"}}, reply)
         with (self.api() as api, patch("app.api.routes.chat.is_local_browser", return_value=True),
               patch("app.services.local_ide.open_source_editor", return_value=("saved", "已保存")),
@@ -456,6 +459,9 @@ class ChatSpaceTests(unittest.TestCase):
             self.assertEqual(saved["messages"][-1]["content"], content)
             replay = api.post("/api/chat/messages", json=request).json()
             self.assertEqual(replay["assistant_message"]["content"], content)
+            cards = replay["local_source"]["fill_review_view"]["cards"]
+            self.assertEqual([c["classification"] for c in cards], ["candidate", "candidate"])
+            self.assertTrue(all("ai_context" not in c for c in cards))
             self.assertEqual(len(self.calls), 1)
 
     def setUp(self):
@@ -821,6 +827,60 @@ class ChatSpaceTests(unittest.TestCase):
         path = Path(self.temp.name) / "clip.mp4"
         make_video(path)
         return self.chat.videos.upload(BytesIO(path.read_bytes())).video_id
+
+    def test_video_reference_prose_requires_matching_source(self):
+        from app.services.videos import _video_fill_record
+        data = dict(language="c", answers={"5":"if(n%2==0)"},
+                    references={"5":'if(n%2==1) 并接 printf("%d是奇数\\n",n);'})
+        self.assertEqual(_video_fill_record(data, EXPLAIN_SOURCE), data)
+        code = EXPLAIN_SOURCE.replace("return 0;", "if (n % 2 == 1) return 0;")
+        self.assertEqual(_video_fill_record(data, code)["references"]["5"], "if(n%2==1)")
+
+    def test_video_fill_broken_inline_recovers_from_structured_frames(self):
+        if not self.settings.c_sandbox_compiler.is_file():
+            self.skipTest("WASI compiler unavailable")
+        broken = '[图片填空]{"language":"c","template":"#include <stdio.h>\n'
+        data = dict(language="c", template=PHOTO_FILL_TEMPLATE.splitlines(),
+                    answers={"1":"&number","2":"number"}, references={"1":"&number","2":"number * 2"})
+        first = {**result_payload(), "summary":"程序填空题", "reply":broken + EXPLAIN_SOURCE}
+        first["observations"][0]["description"] = "空1和空2"
+        self.answers.extend([json.dumps(first), json.dumps({**first, "fill":json.dumps(data)})])
+        request = dict(request_id="a"*32, space="explain", message="", video_id=self.video())
+        with (self.api() as api, patch("app.api.routes.chat.is_local_browser", return_value=True),
+              patch("app.services.local_ide.open_source_editor", return_value=("saved", "已保存")),
+              patch("app.services.local_ide.show_sandbox_result", return_value=True)):
+            result = api.post("/api/chat/messages", json=request)
+            self.assertEqual(result.status_code, 200, result.text[:200])
+            src = result.json()["local_source"]
+            self.assertEqual(src["python_check"]["status"], "passed")
+            self.assertEqual(src["fill_review_view"]["evidence"]["runs"][0]["cases"][0]["actual"].strip(), "4")
+        self.assertEqual(len(self.calls), 2)
+
+    def test_video_explanation_low_then_high_fill_wasi_and_replay(self):
+        if not self.settings.c_sandbox_compiler.is_file():
+            self.skipTest("WASI compiler unavailable")
+        data = dict(language="c", template=PHOTO_FILL_TEMPLATE, answers={"1":"&number","2":"number"},
+                    references={"1":"&number","2":"number * 2"})
+        why = "上面读入的 number 还没有翻倍，直接打印会保留原值，需要在打印前乘二。"
+        data["contexts"] = {"2": why}
+        self.answers.append(json.dumps({**result_payload(), "reply":"[需看清画面: 1–3 秒]\n代码比较符模糊"}))
+        self.answers.append(json.dumps({**result_payload(), "fill":data, "reply":EXPLAIN_SOURCE}))
+        request = dict(request_id="f"*32, space="explain", message="", video_id=self.video())
+        with (self.api() as api, patch("app.api.routes.chat.is_local_browser", return_value=True),
+              patch("app.services.local_ide.open_source_editor", return_value=("saved", "已保存")),
+              patch("app.services.local_ide.show_sandbox_result", return_value=True)):
+            result = api.post("/api/chat/messages", json=request)
+            self.assertEqual(result.status_code, 200, result.text[:200])
+            src = result.json()["local_source"]
+            self.assertEqual(src["python_check"]["status"], "passed")
+            self.assertEqual(src["fill_review_view"]["evidence"]["runs"][0]["cases"][0]["actual"].strip(), "4")
+            self.assertEqual(src["fill_review_view"]["cards"][0]["ai_context"], why)
+            self.assertTrue(api.post("/api/chat/messages", json=request).json()["replayed"])
+        self.assertEqual(len(self.calls), 2)
+        details = [{part["image_url"]["detail"] for part in call["messages"][-1]["content"]
+                    if part["type"] == "image_url"} for call in self.calls]
+        self.assertEqual(details[0], {"low"})
+        self.assertIn("high", details[1])
 
     def test_video_prompts_reports_and_followups_do_not_cross_spaces(self):
         vid = self.video()
