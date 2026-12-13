@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 import httpx
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 from fastapi.testclient import TestClient
@@ -71,7 +71,124 @@ int main(void) {
 '''
 
 
+COUNTER_TEMPLATE = r'''#include <stdio.h>
+int main(void) {
+    char s[64];
+    int upper = 0, lower = 0, i = 0;
+    if (scanf("%63s", s) != 1) return 1;
+    while (/*[1]*/) {
+        if (s[i] >= 'A' && s[i] <= 'Z') /*[2]*/
+        if (s[i] >= 'a' && s[i] <= 'z') /*[3]*/
+        /*[4]*/
+    }
+    printf("upper=%d\n", upper);
+    printf("lower=%d\n", /*[5]*/);
+    return 0;
+}'''
+COUNTER_ANSWERS = {"1": r"s[i] != '\0'", "2": "upper++;", "3": "lower++;", "4": "i++;", "5": "upper"}
+
+
+def counter_screens():
+    pages = ["Count uppercase and lowercase letters in one ASCII word (1-63 chars).\n"
+             "Example: Ab1!  ->  upper=1, lower=1\n\n" + COUNTER_TEMPLATE,
+             "Student answers\n\n" + "\n".join(f"[{k}]  {v}" for k, v in COUNTER_ANSWERS.items())]
+    for page in pages:
+        screen = Image.new("RGB", (1100, 720), "#172238")
+        ImageDraw.Draw(screen).multiline_text((36, 34), page, font=ImageFont.load_default(size=26),
+                                              fill="white", spacing=8)
+        buffer = BytesIO()
+        screen.save(buffer, "PNG")
+        yield buffer.getvalue()
+
+
 class ChatSpaceTests(unittest.TestCase):
+    def test_local_discriminators_require_consistent_examples(self):
+        from app.services.photo_cases import enrich_photo_cases
+        from app.services.python_sandbox import CaseSpec, MAX_CASES, PythonTest
+
+        for inputs, rule, stdin, expected, added in [
+            ("两个整数", "输出较大值", "-2 7\n", "7", "7 -2\n"),
+            ("数组长度n与n个整数", "指针遍历数组求和", "3\n1 -2 5", "4", "3\n5 -2 1"),
+            ("字符串", "统计大小写字母个数", "Ab", "lower:1 upper:1", "AB"),
+            ("字符串", "统计大小写字母个数", "Ab", "1 1", None),
+            ("字符串", "统计大小写字母个数", "Ab", "upper=2 lower=2", None),
+            ("字符串", "统计大小写字母个数", "Abb", "upper=1 lower=2", None),
+            ("两个整数", "输出较小值", "4 9", "9", None),
+            ("升序数组n个整数", "数组求和", "2 4 5", "9", None),
+        ]:
+            with self.subTest(inputs=inputs, expected=expected):
+                anchor = {"计算与统计口径": rule, "输入来源与字段": inputs}
+                seed = CaseSpec(stdin=stdin, expected=expected)
+                test = PythonTest(cases=[seed])
+                result = enrich_photo_cases(test, anchor)
+                self.assertEqual(test.cases, [seed])
+                if added:
+                    self.assertEqual(result.cases[1].stdin, added)
+                    self.assertEqual(result.cases[1].expected, "lower:0 upper:2" if added == "AB" else expected)
+                    self.assertIs(enrich_photo_cases(result, anchor), result)
+                    full = PythonTest(cases=[seed] * MAX_CASES)
+                    self.assertIs(enrich_photo_cases(full, anchor), full)
+                else:
+                    self.assertIs(result, test)
+
+    def test_review_targets_actual_history_numbers_and_preserves_labels(self):
+        from app.services.chat import review_parts
+        numbers = {"first": 1, "older": 4, "latest": 6}
+        parts = [{"type": "text", "text": "图1（原始题干图）"}] + [
+            {"type": "image_url", "image_url": {"detail": "low"}} for _ in numbers]
+        for focus, targets in [("图1右栏 图4上方", ["first", "older"]), ("[1] 图99", ["latest"])]:
+            with patch("app.services.chat.image_part") as image:
+                reviewed = review_parts(parts, list(numbers), numbers, self.settings, focus)
+                self.assertEqual([call.args[0] for call in image.call_args_list], targets)
+                self.assertIs(reviewed[0], parts[0])
+                self.assertTrue(all(call.kwargs["high_detail"] for call in image.call_args_list))
+
+    def test_counter_two_screens_selective_review_and_wasi(self):
+        refs = {**COUNTER_ANSWERS, "5": "lower"}
+        code = COUNTER_TEMPLATE
+        for k, v in refs.items():
+            code = code.replace(f"/*[{k}]*/", v)
+        reply = (EXPLAIN_SOURCE.split("[文件名")[0].replace("单个整数", "字符串").replace("一行一个整数", "一行字符串")
+                 .replace("整数乘以2", "统计大小写字母个数").replace("一个整数并换行", "大写和小写数量各一行")
+                 + "[文件名: count.c]\n```c\n" + code.replace("char s", "// 保存输入\n    char s")
+                 + '\n```\n```visionsoul-cases\n[{"name":"对称","stdin":"Ab1!","expected":"upper=1\\nlower=1"}]\n```\n'
+                 + """一、题意与整体思路
+逐字符统计大小写字母，分别输出两个计数。
+二、分代码块逐段精讲
+块 1｜读取（`scanf`）
+执行：读入一个字符串。
+用意：限制长度以避免越界。
+块 2｜统计（`i++`）
+执行：按字母范围递增对应计数。
+用意：移动到下一个字符，遇到结束符退出。
+三、样例执行过程推演
+第 1 步：读到 A，upper 增至 1。
+第 2 步：读到 b，lower 增至 1。
+四、初学者易错点拆解
+输出小写数量要用 lower，写成 upper 会重复大写数量。
+""")
+        data = dict(language="c", template=COUNTER_TEMPLATE, answers=COUNTER_ANSWERS, references=refs)
+        request = self.photo_request({**data, "uncertain": [5], "anchors": {"5": {"region": "图2下方"}}}, reply)
+        request["image_ids"] = [save_image(page, self.settings).image_id for page in counter_screens()]
+        self.answers.append("[图片填空]" + json.dumps(data) + "\n" + reply)
+        with (self.api() as api, patch("app.api.routes.chat.is_local_browser", return_value=True),
+              patch("app.services.local_ide.open_source_editor", return_value=("saved", "已保存")),
+              patch("app.services.local_ide.show_sandbox_result", return_value=True)):
+            response = api.post("/api/chat/messages", json=request)
+            self.assertEqual(response.status_code, 200, response.text[:400])
+            view = response.json()["local_source"]["fill_review_view"]
+            self.assertTrue(api.post("/api/chat/messages", json=request).json()["replayed"])
+        self.assertEqual(len(self.calls), 2)
+        for call, details in zip(self.calls, (["low", "low"], ["low", "high"])):
+            parts = call["messages"][-1]["content"]
+            self.assertEqual([p["image_url"]["detail"] for p in parts if p["type"] == "image_url"], details)
+            self.assertEqual([p["text"] for p in parts if p.get("text", "").startswith("图")], ["图1", "图2"])
+        runs = view["evidence"]["runs"]
+        self.assertEqual([r["status"] for r in runs], ["mismatch", "passed", "passed"])
+        self.assertEqual(runs[0]["cases"][1]["actual"].strip(), "upper=2\nlower=2")
+        self.assertEqual(runs[-1]["cases"][1]["actual"].strip(), "upper=2\nlower=0")
+        self.assertEqual([card["id"] for card in view["cards"]], [5])
+
     def test_three_problem_types_deliver_four_desktop_tabs_and_manual_rerun(self):
         if not self.settings.c_sandbox_compiler.is_file():
             self.skipTest("Wasm compiler is optional")

@@ -96,11 +96,14 @@ def compact_review(report, source, references, *, corrected=None, provisional_id
             reason = "这里应输出前面算出的结果；当前片段使输出与预期不符。"
         else:
             reason = "这一空参与后续计算；对照替换改变了本轮结果，请结合下方修改核对取值。"
-        support = row.get("supporting_run")
-        if row["status"] == "coupled":
-            reason += " 这些空需要一起更正，单独改其中一空仍无法满足题意。"
+        if row.get("attribution") == "single" and row.get("recovered_cases"):
+            reason += recovery_text(row, runs, compact=True)
+        if row.get("line_evidence"):
+            reason = "只改这一空后，" + row["line_evidence"]
+        elif row["status"] == "coupled":
+            reason = "各空单独替换均未通过，一起替换后通过。还不能确定每一空都需要改。"
         elif row.get("recovered_cases") and row.get("attribution") != "single":
-            reason += " 这一空与其他候选空位存在联动影响，请结合上下文一并核对。"
+            reason = "其他空也能单独修复相同用例，当前无法唯一归因。"
         pointer_or_loop = bool(re.search(r"\b(?:for|while|range|scanf)\b|\*", line))
         reminders = list(dict.fromkeys(re.sub(r"\bEXP-[A-Z0-9-]+\b", "", hit["reminder"]).strip()
                                       for hit in row["experiences"]
@@ -139,6 +142,10 @@ def compact_review(report, source, references, *, corrected=None, provisional_id
         parts.append(f"第 {labels(suspects)} 空为诊断候选，未做对照")
     if unchecked:
         parts.append(f"第 {labels(unchecked)} 空待验证")
+    retained = [row["id"] for row in report["blanks"] if row["classification"] == "unverified"
+                and row["id"] in references and row["answer"].strip() == references[row["id"]].strip()]
+    if retained:
+        parts.append(f"第 {labels(retained)} 空与参考一致，未单独验证")
     if corrected is not None:
         parts.append("修正版用例通过" if corrected["status"] == "passed" else "修正版尚未通过全部对照")
     elif any(run["status"] == "passed" for run in runs[1:]):

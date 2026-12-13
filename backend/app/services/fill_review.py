@@ -130,7 +130,7 @@ def single_change(line: str, answer: str, reference: str) -> tuple[str, str] | N
     return None
 
 
-def recovery_text(row: dict, runs: list[dict]) -> str:
+def recovery_text(row: dict, runs: list[dict], *, compact=False) -> str:
     index = row["supporting_run"]
     probe = runs[index]
     # A logic probe may start from an already repaired compilation baseline.
@@ -140,8 +140,12 @@ def recovery_text(row: dict, runs: list[dict]) -> str:
     for i in row["recovered_cases"]:
         before, after = base["cases"][i], probe["cases"][i]
         old, new = short(before["actual"], 60), short(after["actual"], 60)
+        if compact and old != new:
+            return f"输出从 `{old}` 变为 `{new}`。"
         change = f"输出从 `{old}` 变为 `{new}`，" if old != new else ""
         changes.append(f'用例 {after["name"]}（输入 `{short(after["stdin"], 60)}`）{change}由失败变为通过。')
+    if compact:
+        return ""
     return f'与试跑 {base["number"]} 相比，试跑 {probe["number"]} 只改了本空。' + "".join(changes)
 
 
@@ -183,6 +187,8 @@ def describe_error(lines: list[str], row: dict, answer: str, reference: str, run
         else:
             effect += " 核对上下界差异如何改变下文的更新或比较。"
         check = "先列出应该访问的首末下标，再把最后一个合法下标代入循环条件。"
+    elif row.get("line_evidence"):
+        kind, effect = "单空输出行对照", row["line_evidence"]
     elif single:
         kind, effect = single_change(current, answer, reference) or ("单空对照定位", "")
     elif re.search(r"\b(?:for|while|range)\b", current):
@@ -239,7 +245,7 @@ def wrong_explanation(report: dict, source: str, answers: dict[int, str],
         locations.append("待核对候选\n" + "\n".join(f'[{row["id"]}]（第 {row["source_line"]} 行）{row["analysis"]}'
                                                        for row in candidates))
     if unverified:
-        unverified_ids = "、".join(f'[{row["id"]}]' for row in unverified)
+        unverified_ids = "、".join(f'[{row["id"]}]（第 {row["source_line"]} 行）' for row in unverified)
         reason_hint = "（因前面编译未通过，暂未运行到这些空位）" if runs[0]["syntax"] else ""
         locations.append(f"未验证 {unverified_ids}{reason_hint}")
     matched = [f'[{row["id"]}]' for row in report["blanks"] if row["classification"] == "matches"]

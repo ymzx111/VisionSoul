@@ -208,10 +208,30 @@ def run_summary(label: str, changes: list[int], result: PythonCheck, elapsed_ms:
     }
 
 
+def _isolated_line_changes(before, after):
+    """Accept only exact repairs of whole output lines, with all other lines unchanged."""
+    fixed = {}
+    for i, (old, new) in enumerate(zip(before, after)):
+        if old.stdout == new.stdout and old.status == new.status:
+            continue
+        if old.status != "mismatch" or new.status not in {"passed", "mismatch"} or not old.expected:
+            return {}
+        left, right, expected = (s.splitlines() for s in (old.stdout, new.stdout, old.expected))
+        if len(expected) < 2 or len(left) != len(expected) or len(right) != len(expected):
+            return {}
+        for j, (a, b, target) in enumerate(zip(left, right, expected)):
+            if a == b:
+                continue
+            if b != target or not b.strip() or max(len(a), len(b)) > 100:
+                return {}
+            fixed[i, j] = f"用例「{old.name}」第 {j+1} 行从「{a}」变为「{b}」，与预期一致。"
+    return fixed
+
+
 def analyze_fill(settings: Settings, language: Language, template: str, answers: dict[int, str],
                  references: dict[int, str], test: PythonTest, task: str = "", *, max_runs: int = MAX_RUNS,
                  prepare_c: Callable[[str], str] | None = None,
-                 provisional_run: Callable[[str], PythonCheck] | None = None) -> FillAnalysis:
+                 provisional_run: Callable[[str], PythonCheck] | None = None, photo_lines=False) -> FillAnalysis:
     started = perf_counter()
     template = template.replace("\r\n", "\n").replace("\r", "\n")
     blanks = template_blanks(template, language)
@@ -285,11 +305,16 @@ def analyze_fill(settings: Settings, language: Language, template: str, answers:
 
     failures = [index for index, row in enumerate(active.case_results or ()) if row.status in {"mismatch", "failed"}]
     changed_probes = {}
+    line_probes = {}
     joint_probe = None
     if failures and active.status in {"mismatch", "failed"} and not runs[baseline_index]["syntax"]:
         eligible = [blank.id for blank in blanks if blank.id in references and references[blank.id] != base[blank.id]]
         remaining = max_runs - len(runs)
         reserve = int(len(eligible) >= 2 and remaining >= 3)
+        multiline = photo_lines and any(len((case.expected or "").splitlines()) > 1 for case in test.cases)
+        if multiline and len(eligible) >= 3:
+            reserve = 0
+            eligible.sort(key=lambda n: not re.search(r"==|!=|[<>]", base[n]))
         failed_singles = []
         effective_singles = []
         for number in eligible[:remaining - reserve]:
@@ -308,6 +333,8 @@ def analyze_fill(settings: Settings, language: Language, template: str, answers:
             regressed = any(old.status == "passed" and new.status != "passed" for old, new in zip(baseline, observed))
             if recovered and not regressed:
                 changed_probes[number] = (len(runs) - 1, recovered, test_result.status == "passed")
+            if multiline and not regressed and (fixed := _isolated_line_changes(baseline, observed)):
+                line_probes[number] = (len(runs) - 1, fixed)
         if len(failed_singles) >= 2 and len(runs) < max_runs:
             group = effective_singles if len(effective_singles) >= 2 else failed_singles
             group = group[:3]
@@ -317,6 +344,9 @@ def analyze_fill(settings: Settings, language: Language, template: str, answers:
                 joint_probe = len(runs) - 1
 
     rows = []
+    unique_lines = {n: (index, text) for n, (index, fixes) in line_probes.items()
+                    for key, text in fixes.items()
+                    if sum(key in other for _, other in line_probes.values()) == 1}
     passing = next((index for index, item in enumerate(runs) if item["status"] == "passed"), None)
     unique_recoveries = {number: probe[1] - set().union(*(other[1] for key, other in changed_probes.items() if key != number))
                          for number, probe in changed_probes.items()}
@@ -353,6 +383,10 @@ def analyze_fill(settings: Settings, language: Language, template: str, answers:
             status = "suspect"
             reason = "其他空位保持不变，单独替换本空使 " + "、".join(runs[supporting_run]["cases"][index]["name"] for index in sorted(recovered)) + " 从失败变为通过，未破坏原已通过的用例。"
             hint = f"本空对列出的用例有独立影响，建议将 {short(answers[number])} 改为 {short(references[number])} 后复验。"
+        elif number in unique_lines and joint_probe is None:
+            supporting_run, reason = unique_lines[number]
+            status = "line_fixed"
+            hint = "单改本空恢复了对应输出行，其他输出仍需分别检查。"
         elif joint_probe is not None and number in runs[joint_probe]["compared"]:
             supporting_run = joint_probe
             status = "coupled"
@@ -382,7 +416,7 @@ def analyze_fill(settings: Settings, language: Language, template: str, answers:
         classification = "unverified"
         if status == "matches":
             classification = "matches"
-        elif number in compile_probes:
+        elif number in compile_probes or status == "line_fixed":
             classification = "located"
         elif number in changed_probes and unique_recoveries[number] and status == "suspect":
             classification = "located"
@@ -400,7 +434,9 @@ def analyze_fill(settings: Settings, language: Language, template: str, answers:
             "evidence_runs": sorted(set(evidence + comparison_runs)),
             "comparison_runs": comparison_runs,
             "supporting_run": supporting_run,
-            "attribution": ("single" if number in changed_probes and unique_recoveries[number] and classification == "located"
+            "line_evidence": reason if status == "line_fixed" else "",
+            "attribution": ("line" if status == "line_fixed" else
+                            "single" if number in changed_probes and unique_recoveries[number] and classification == "located"
                             else "combination" if status == "coupled" else classification),
             "recovered_cases": sorted(changed_probes[number][1]) if number in changed_probes else [],
             "related_blanks": runs[joint_probe]["compared"] if status == "coupled" else [],

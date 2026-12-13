@@ -116,6 +116,136 @@ class FillAnalysisTests(unittest.TestCase):
             self.assertNotIn("未能区分", summary)
             self.assertNotIn("对照修正后用例通过", summary)
 
+    def test_reverse_expected_is_independent_of_wrong_model_and_swap(self):
+        from app.services.array_review import review_array_reply
+        from app.services.python_sandbox import PythonTest, CaseSpec
+        code = r'''printf("请输入n：");
+printf("请输入%d个整数：\n",n);
+for(i=0;i<n;i++){temp=a[i];a[i]=a[n-1-i];a[n-1-i]=temp;}
+printf("逆序后的数组为：");
+for(i=0;i<n;i++) printf("%d ",a[i]);
+printf("\n");
+printf("偶数个数为：%d\n",evenCount);
+printf("最大值为：%d\n",max);
+if(n%2==0) printf("%d是偶数\n",n); else printf("%d是奇数\n",n);'''
+        reply = "```c\n" + code + "\n```\n```visionsoul-cases\n[]\n```\n"
+        test = PythonTest(cases=[CaseSpec(stdin="5\n3 8 1 6 2", expected="6是偶数"),
+                                 CaseSpec(stdin="2\n-2 -4", expected="wrong")])
+        new, checked = review_array_reply(reply, test, SimpleNamespace(language="c", template=code))
+        self.assertEqual(new.count("n / 2"), 1)
+        self.assertIn("for(i=0;i<n;i++) printf", new)
+        self.assertEqual(checked.cases[0].expected, "请输入n：请输入5个整数：\n逆序后的数组为：2 6 1 8 3 \n偶数个数为：3\n最大值为：8\n5是奇数\n")
+        self.assertTrue(checked.cases[1].expected.endswith("偶数个数为：2\n最大值为：-2\n2是偶数\n"))
+        self.assertEqual(test.cases[0].expected, "6是偶数")
+
+    def test_photo_preserves_original_condition_and_mirror_assignment(self):
+        from app.services.photo_fill import parse_photo_fill
+        data = dict(language="c", version=2, visible_ids=[1, 2, 4],
+                    template="if(/*[1]*/)\na[n-1-i] = /*[2]*/;\nif(a[i] > max) /*[4]*/",
+                    anchors={1:{"text":"if(a[i]%2==1)"}, 2:{"text":"a[n-1-i] = a[i];"},
+                             4:{"text":"if(a[i] < max)"}},
+                    answers={1:"a[i]%2==0", 2:"temp", 4:"a[i] > max"})
+        data["references"] = data["answers"]
+        fill = parse_photo_fill(json.dumps(data))
+        self.assertEqual(fill.answers, {1:"a[i]%2==1", 2:"a[i]", 4:"a[i] < max"})
+        self.assertEqual(fill.references, data["references"])
+        data["uncertain"] = [4]
+        self.assertNotIn(4, parse_photo_fill(json.dumps(data)).answers)
+
+    def test_photo_mixed_markers_and_missing_printf_quotes(self):
+        from app.services.photo_fill import parse_photo_fill
+        data = dict(language="c", template=r'''if(/*[1]*/) // 填空题1
+ a[i]=temp; // 填空题2
+ printf("偶数个数为: %d\n", evenCount); // 填空题3''',
+                    answers={1:"i<n", 2:"temp", 3:r"偶数个数为: %d\n, evenCount"})
+        fill = parse_photo_fill(json.dumps(data))
+        self.assertEqual(fill.answers, {1:"i<n", 2:"temp", 3:"evenCount"})
+        self.assertIn('printf("偶数个数为: %d\\n", /*[3]*/);', fill.template)
+
+    def test_photo_retry_preserves_five_ids_when_four_anchors_shift(self):
+        from app.services.photo_fill import extract_photo_fill
+        lines = ["if(a[i]%2==1)", "a[n-1-i] = temp;", 'printf("%d",evenCount);',
+                 "if(a[i] > max)", "if(n%2==1)"]
+        def marked(rows):
+            return {i: {"text": f"{line} // 填空题{i}"} for i,line in enumerate(rows, 1)}
+        def reply(data):
+            return "[图片填空]" + json.dumps(data) + "\n"
+        anchors = marked(lines)
+        answers = {1:"a[i]%2==1",2:"a[n-1-i] = temp",3:"evenCount",4:"a[i] > max",5:"n%2==1"}
+        first = dict(language="c", version=2, visible_ids=list(answers), anchors=anchors, answers=answers,
+                     references={**answers,1:"a[i]%2==0",5:"n%2==0"},
+                     template="\n".join(a["text"] for a in anchors.values()).replace("n%2==1","n%2==0"))
+        _, base, _ = extract_photo_fill(reply(first) + "[文件名: a.c]\n```c\nint main(){return 0;}\n```")
+        self.assertEqual(base.answers, answers)
+        shifted = [lines[0], "a[n-1-i] = a[i];", "if(a[i] < max)", lines[4]]
+        retry = dict(language="c", anchors=marked(shifted), answers={2:"a[i]",3:"max=a[i]",4:lines[4]},
+                     template="\n".join(shifted).replace("= a[i];","= /*[2]*/;"))
+        _, recovered, _ = extract_photo_fill(reply(retry), previous=base)
+        self.assertEqual(recovered.answers, {**answers,2:"a[n-1-i] = a[i]",4:"a[i] < max"})
+        retry["uncertain"] = [2]
+        self.assertEqual(extract_photo_fill(reply(retry), previous=base)[1].answers, answers)
+
+    def test_photo_rejects_extra_loop_and_deduplicates_output(self):
+        from app.services.photo_fill import parse_photo_fill
+        template = 'a[j] = /*[2]*/;\nprintf("%d", x); /*[3]*/'
+        data = dict(language="c", template=template, answers={2:"a[i]", 3:'printf("%d",x);'},
+                    references={2:"for(i=0;i<n/2;i++){a[j]=temp;}", 3:'printf("%d",x);'})
+        fill = parse_photo_fill(json.dumps(data))
+        self.assertNotIn(2, fill.references)
+        code, _ = filled_source(fill.template, template_blanks(fill.template, "c"), fill.answers)
+        self.assertEqual(code.count("printf"), 1)
+
+    def test_photo_separate_outputs_and_external_loop_error(self):
+        from app.services.photo_fill import parse_photo_fill, verify_photo_fill
+        from app.services.c_sandbox import run_c_sandbox
+        from app.services.python_sandbox import PythonTest, CaseSpec
+        if not self.settings.c_sandbox_compiler.is_file():
+            self.skipTest("WASI compiler unavailable")
+        original = r"""#include <stdio.h>
+int main(){
+int n,i,temp,a[100],evenCount=0;
+scanf("%d",&n);
+for(i=0;i<n;i++) scanf("%d",&a[i]);
+for(i=0;i<n;i++){
+ if(a[i]%2==1) // 填空题1
+    evenCount++;
+}
+for(i=0;i<n;i++){
+ temp=a[i];
+ a[i]=a[n-1-i];
+ a[n-1-i]=a[i]; // 填空题2
+}
+for(i=0;i<n;i++) printf("%d ",a[i]);
+puts("");
+printf("even=%d\n",evenCount); // 填空题3
+int max=a[0];
+for(i=1;i<n;i++){
+ if(a[i]<max) // 填空题4
+    max=a[i];
+}
+printf("max=%d\n",max);
+if(n%2==1) // 填空题5
+ puts("even");
+else puts("odd");
+return 0;
+}"""
+        answers = {1:"a[i]%2==1", 2:"a[i]", 3:r'printf("even=%d\n",evenCount);', 4:"a[i]<max", 5:"n%2==1"}
+        refs = {**answers, 1:"a[i]%2==0", 2:"temp", 4:"a[i]>max", 5:"n%2==0"}
+        fill = parse_photo_fill(json.dumps(dict(language="c", template=original, answers=answers,
+            version=2, visible_ids=list(answers), anchors={3:{"text":answers[3]}}, references=refs)))
+        self.assertEqual(fill.answers, answers)
+        code, _ = filled_source(fill.template, template_blanks(fill.template, "c"), refs)
+        code = code.replace("i<n;i++){\n temp", "i<n/2;i++){\n temp")
+        test = PythonTest(cases=[CaseSpec(name="mixed", stdin="5\n5 3 9 4 2", expected="2 4 9 3 5 \neven=2\nmax=9\nodd\n")])
+        check, review = verify_photo_fill(self.settings, fill, test,
+            lambda t: run_c_sandbox(self.settings, code, "c", t), "")
+        self.assertEqual(check.status, "passed")
+        cards = review.view["cards"]
+        self.assertEqual([c["id"] for c in cards if c["classification"] == "located"], [1,4,5])
+        self.assertEqual([c["id"] for c in cards], [1,2,4,5])
+        self.assertIn("temp", cards[1]["reason"])
+        self.assertEqual(len(review.view["evidence"]["runs"]), 5)
+
     def test_photo_anchor_variants_preserve_only_confirmed_answers(self):
         from app.services.photo_fill import parse_photo_fill
 
@@ -762,6 +892,14 @@ int main(void) {
                     else:
                         self.assertIn("整题讲解", labels)
                         self.assertEqual(tabs.tab(selected, "text"), "整题讲解")
+                        self.assertEqual(labels[-2:], ["错题讲解", "样例推演"])
+                        def contents(page):
+                            panel = page.winfo_children()[1]
+                            return next(w for w in panel.winfo_children() if isinstance(w, tk.Text)).get("1.0", "end")
+                        self.assertNotIn("样例", contents(selected))
+                        self.assertIn("易错点", contents(selected))
+                        tabs.select(tabs.tabs()[-1])
+                        self.assertIn("样例执行过程推演\n样例", contents(root.nametowidget(tabs.select())))
                 finally:
                     root.destroy()
 

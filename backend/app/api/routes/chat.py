@@ -30,6 +30,8 @@ from app.services.sandbox_output import (
 from app.services.source_files import CODE_REQUEST, DELIVERY_LANGUAGE_MESSAGE
 from app.services.sandbox_diagnostics import diagnose_run
 from app.services.photo_fill import grounded_photo_reply, pending_review, restored_photo_reply, verify_photo_fill
+from app.services.photo_cases import enrich_photo_cases
+from app.services.array_review import review_array_reply
 from app.services.file_row_check import requests_row_check
 from app.services.task_experience import ExperienceHit
 from app.services.task_requirements import output_requirements
@@ -362,6 +364,11 @@ def deliver_message(body: SendMessage, request: Request, service: ChatService) -
         requires_file |= require_row_acceptance
         sample_has_stdin = any(case.stdin.strip() for case in model_test.cases)
         photo_fill = turn.get("_photo_fill")
+        if photo_fill and not (requires_file or approved or output_name):
+            reply, model_test = review_array_reply(reply, model_test, photo_fill)
+            turn["assistant_message"]["content"] = reply
+        if photo_fill and photo_fill.answers and not (requires_file or approved or output_name):
+            model_test = enrich_photo_cases(model_test, active_anchor)
         photo_review = pending_review(photo_fill) if turn.get("_photo_fill_detected") else None
         photo_compared = False
 

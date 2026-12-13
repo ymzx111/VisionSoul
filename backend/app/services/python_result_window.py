@@ -265,8 +265,8 @@ def add_explanation_tab(tabs, sections):
         headings = ("一、整体思路", "二、逐段代码解析", "三、易错提醒")
         bodies = [(heading, body) for heading, body in zip(headings, sections) if body]
     else:
-        headings = ("一、题意与整体思路", "二、分代码块逐段精讲", "三、样例执行过程推演", "四、初学者易错点拆解")
-        bodies = list(zip(headings, sections))
+        headings = ("一、题意与整体思路", "二、分代码块逐段精讲", "三、初学者易错点拆解")
+        bodies = list(zip(headings, sections[:2] + sections[3:]))
     return add_report_tab(tabs, "整题讲解", bodies, "本次运行没有整题讲解。")
 
 
@@ -437,8 +437,10 @@ def main():
                    add_report_tab(tabs, "整题讲解", result.get("fill_outline") or [], "本次运行没有整题讲解。"))
     view = result.get("review_view")
     # 优先以极简卡片模式（add_compact_review）展示错题摘要与逐空修改建议。
-    wrong = (add_compact_review(tabs, view) if view else
+    wrong = (add_compact_review(tabs, view) if view and view.get("summary") and "cards" in view and "details" in view else
              add_report_tab(tabs, "错题讲解", review, "提交填空或局部作答后，可在这里查看错题讲解。"))
+    if len(sections) == 4:
+        add_report_tab(tabs, "样例推演", [("样例执行过程推演", sections[2])], "本次运行没有样例推演。")
     if review and review[0][0] != "待提供作答":
         tabs.select(wrong)
     elif sections and result["status"] in {"passed", "ran"} and not result.get("expectation_pending"):
