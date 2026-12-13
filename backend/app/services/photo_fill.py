@@ -34,7 +34,8 @@ JSON 另加 version:2、visible_ids（图中全部空号）和 anchors。anchors
 SLOT_CONTEXT_TASK = """
 在同一个填空对象中追加 contexts，按原空号给已读清且原答与参考不同的每一空写上下文分析。
 格式 "contexts":{"1":"中文分析"}，值为纯文本，引用代码用反引号。
-分析用 2 句通俗中文（约 60 字），引用真实变量或函数名，结合上文状态和下游操作，说明原写法如何影响数据、为什么新写法符合题意。
+不限定题型。沿实际代码追踪该值从哪里来、这一空改变了什么、下一步谁使用它。用 2 句通俗中文（约 60 字）引用真实变量或函数名，解释原写法的具体影响和改法依据。
+若涉及递归、容器或函数调用，按本题说明终止条件、有效范围或参数与返回值的关系。异常风险须说明触发条件，不能把推测写成运行事实。
 不要复述修改建议、泛泛要求读者检查，禁止声称实测、报告具体输出、退出码、空号或判定。无把握时省略，不影响代码交付。"""
 IMAGE_FILL_TASK += SLOT_CONTEXT_TASK
 PHOTO_FILL_LINE = re.compile(r"^[ \t]*\[图片填空\][ \t]*[:：]?[ \t]*", re.M)
@@ -1148,7 +1149,10 @@ def _slot_context(fill, card, source):
         return ""
     local = "\n".join(lines[max(0, line-2):line+3]) + " " + card["replacement"]
     names = set(re.findall(r"[a-zA-Z_]\w*", local, re.ASCII))
-    if not names.intersection(re.findall(r"[a-zA-Z_]\w*", why, re.ASCII)):
+    linked = names.intersection(re.findall(r"[a-zA-Z_]\w*", why, re.ASCII))
+    if not linked.difference({"if", "else", "for", "while", "return", "int", "void", "def", "print", "printf"}):
+        return ""
+    if re.search(r"检查这一行用到了哪些值|检查何时进入分支|把当前值分别代入|运行超限|资源上限|运行时已", why):
         return ""
     return why.strip().replace(chr(96), "")
 

@@ -57,7 +57,8 @@ VIDEO_FILL_TASK = """
 录屏讲解：按时间、缩进和相邻帧重叠内容拼成一道题，重复行只保留一次。按注释确定目标，不要用错误代码推测题意。
 视频根对象使用 observations、summary、reply，保留需要的音频依据，不写 comparison。只有填空题另加根字段 fill（对象，不是字符串），
 含 language(c/python)、template、answers、references、uncertain。即使行尾标空已填满也必须写 fill。
-先逐字抄录学生原程序到 template，行尾标号的已填代码直接保留 // 填空题1 等标注。answers 按原空号逐字抄原答，
+先在 observations 的 description 逐空记录画面原文，格式为 空1原答：`片段`，frame_index 指向最清晰的画面。按空号逐字复制到 answers，核对大小写、数字后缀、比较方向，不根据错空数推测。先锁定学生原答，随后独立解题，references 和 contexts 不得改写原答。
+template 逐字保留空外代码，行尾标号仅把所填片段换成 /*[1]*/（Python 用 ___1___），
 包含写错的运算符和变量。if 只取括号内条件，赋值只取右值，printf 只取最后变量。references 只写同范围可直接替换的源码，禁止附带说明或后续语句。
 空白题用 /*[1]*/ 或 ___1___ 占位，answers 留空。uncertain 仅列读不清的编号。概览读不清时按视频规则给出时间段复核。
 reply 单独输出题意核对、文件名、完整修正版源码、自测和四段讲解，不要在 reply 嵌入 fill。
@@ -156,6 +157,44 @@ def video_directory(video_id: str, settings: Settings) -> Path:
     if directory.parent != root or not (directory / "manifest.json").is_file():
         raise VideoError("视频不存在，请重新上传。", 404)
     return directory
+
+
+_OBSERVED_SLOT = re.compile(
+    r"(?:填)?空(?:位|题)?\s*\[?(\d{1,3})\]?\s*"
+    r"(?:原答\s*[:：]?\s*|(?:条件|[\u4e00-\u9fff]{1,8}处|填写|作答)?(?:为|是|[:：])\s*(?=`))"
+    r"(?:`([^`\n]+)`|([^，；。\n]+?)(?=[，；。\n]|$))"
+)
+
+
+def _video_slot_check(fill, observations, prior=None):
+    """Only flag conflicts. Never use a proposed fix or explanation as a transcription."""
+    answers = fill.get("answers")
+    if not isinstance(answers, dict) or not isinstance(fill.get("uncertain", []), list):
+        return fill, set()
+
+    def key(value):
+        value = value.strip().removesuffix(";").strip()
+        if match := re.fullmatch(r"if\s*\((.*)\)", value):
+            value = match[1]
+        return re.sub(r"\s+", "", value) if not re.search(r"""['"]""", value) else value
+
+    conflicts, indices = set(), set()
+    for obs in observations if isinstance(observations, list) else []:
+        if not isinstance(obs, dict) or type(obs.get("frame_index")) is not int:
+            continue
+        for match in _OBSERVED_SLOT.finditer(str(obs.get("description", ""))):
+            number = match[1]
+            answer = answers.get(number)
+            if isinstance(answer, str) and key(answer) != key(match[2] or match[3]):
+                conflicts.add(int(number))
+                indices.add(obs["frame_index"])
+    for number, original in (prior or {}).items():
+        answer = answers.get(str(number))
+        if isinstance(answer, str) and key(answer) != key(original):
+            conflicts.add(number)
+    if conflicts:
+        fill = {**fill, "uncertain": [*fill.get("uncertain", []), *sorted(conflicts)]}
+    return fill, indices
 
 
 def _video_fill_record(fill, reply):
@@ -325,7 +364,7 @@ class VideoService:
                                         focus_ranges_ms=intervals, focus_frames=focus_frames)
         return selection, paths
 
-    def _observe(self, info: VideoInfo, caption: str = "", history: list[dict] | None = None, memory_text: str = "", inspect: bool = False, debug_code: bool = False, *, auto_task: bool = False, reread: bool = False, reread_text: bool = False, focus_override: tuple[int, int] | list[tuple[int, int]] | None = None, supplemental: list[dict] | None = None, allow_delivery_retry: bool = True) -> VideoAnswer:
+    def _observe(self, info: VideoInfo, caption: str = "", history: list[dict] | None = None, memory_text: str = "", inspect: bool = False, debug_code: bool = False, *, auto_task: bool = False, reread: bool = False, reread_text: bool = False, focus_override: tuple[int, int] | list[tuple[int, int]] | None = None, supplemental: list[dict] | None = None, allow_delivery_retry: bool = True, prior_answers: dict[int, str] | None = None) -> VideoAnswer:
         directory = video_directory(info.video_id, self.settings)
         short_video = info.duration_seconds <= SHORT_VIDEO_SECONDS
         parts = [{"type": "text", "text": "图号@原视频秒，区间是重复图的采样点，不代表连续动作。"}]
@@ -448,9 +487,12 @@ class VideoService:
         if (short_video or use_detail) and not detailed:
             prompt += "\n本轮只有概览图，请依据可见内容作答。"
         if delivery and self.explain_code:
+            if prior_answers:
+                parts.append({"type":"text","text":"已核对的原答数据，保持不变，其余空位请从高清帧重新抄录：" +
+                              json.dumps(prior_answers, ensure_ascii=False)})
             parts.append({"type": "text", "text":
                 '录屏若有填空标号，请务必在 reply 之前先给出根对象中的 "fill":'
-                '{"language":"c","template":"学生完整原程序，包含行尾标号","answers":{"1":"学生实际填写的片段"},'
+                '{"language":"c","template":"学生原程序，仅填空处用对应编号占位","answers":{"1":"逐字复制观察记录中的学生片段"},'
                 '"references":{"1":"修正片段"},"uncertain":[]}。覆盖每个空，不能把原答改对或省略。'
                 '仅非填空题写 fill:null。按注释独立解题，注意正数不含零、偶数余数为零、升序与降序比较方向。'
                 '禁止在 reply 中写 [图片填空] 或嵌套 JSON 骨架。template 可用逐行字符串数组，保留引号和转义。'
@@ -471,7 +513,9 @@ class VideoService:
                            report["id"], report["stage"], report["reason"], report["fields"], report["output_chars"])
             return message.replace("不会自动重试。", "本轮已重试一次。") if retried else message
 
+        conflict_frames = set()
         def decode_content(model_reply):
+            conflict_frames.clear()
             nonlocal stage
             stage = "json"
             try:
@@ -497,6 +541,8 @@ class VideoService:
                             if isinstance(template, list) and all(isinstance(line, str) for line in template):
                                 fill["template"] = "\n".join(template)
                             fill = _video_fill_record(fill, raw["reply"])
+                            fill, conflicts = _video_slot_check(fill, raw.get("observations"), prior_answers)
+                            conflict_frames.update(conflicts)
                             # A duplicate embedded JSON block can lose C string escaping.
                             # Prefer the structured root without copying its broken twin.
                             if raw["reply"].lstrip().startswith("[图片填空]") and "[题意核对]" in raw["reply"]:
@@ -540,9 +586,13 @@ class VideoService:
                             "仅使用规定字段。看不清可明确说明，不补造画面或对白依据。")
                 content = retry_reply(reminder)
             review_pending, proposed_range = visual_review_request(content.reply, question)
+            confirmed = {}
             def needs_fill_review(content):
+                confirmed.clear()
                 from app.services.photo_fill import extract_photo_fill, looks_like_missing_photo_fill
                 _, draft, detected = extract_photo_fill(content.reply)
+                if draft and not draft.blocked and conflict_frames:
+                    confirmed.update(draft.answers)
                 missing_fill = not detected and ("填空" in content.summary or looks_like_missing_photo_fill(content.reply, question))
                 return missing_fill or (detected and (not draft or draft.blocked or bool(draft.uncertain)))
 
@@ -587,7 +637,8 @@ class VideoService:
             if review_pending:
                 if fill_review and not proposed_range:
                     times = {f.index: round(f.time_seconds * 1000) for f in frames}
-                    slots = [times[o.frame_index] for o in content.observations if o.frame_index in times
+                    slots = [times[i] for i in conflict_frames if i in times] or [
+                             times[o.frame_index] for o in content.observations if o.frame_index in times
                              and re.search(r"空(?:位|题)?\s*\[?\d", " ".join([*o.keywords, o.description]))]
                     if slots and max(slots) - min(slots) <= 5000:
                         start = max(0, max(slots) - 5000, min(slots) - 1000)
@@ -602,7 +653,8 @@ class VideoService:
                                                  debug_code=debug_code, auto_task=auto_task, reread=True,
                                                  reread_text=reading or wants_text_detail(content.summary + content.reply),
                                                  focus_override=focus, supplemental=supplemental,
-                                                 allow_delivery_retry=allow_delivery_retry and not retried)
+                                                 allow_delivery_retry=allow_delivery_retry and not retried,
+                                                 prior_answers=confirmed or None)
                     except CodeOutputTruncated:
                         raise
                     except (DeepSeekError, VideoError, OSError) as exc:

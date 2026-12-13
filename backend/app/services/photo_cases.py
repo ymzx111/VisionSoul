@@ -1,7 +1,10 @@
 """Add a discriminating stdin case only for recognized, independently checkable tasks."""
+import json
+import math
 import re
 
 from app.services.python_sandbox import CaseSpec, MAX_CASES, PythonTest
+from app.services.source_files import FENCE_BLOCK
 
 
 _ORDER_OR_CONTENT_CONSTRAINT = re.compile(
@@ -65,6 +68,80 @@ def _reverse_case(cases: list[CaseSpec], operation, pair: bool) -> CaseSpec | No
             if stdin.split() not in [c.stdin.split() for c in cases]:
                 candidate = CaseSpec(name="本地区分·交换顺序", stdin=stdin, expected=case.expected)
     return candidate
+
+
+def _integer_oracle(anchor):
+    """Require an unambiguous single-result contract, not a keyword in the solution."""
+    def field(name):
+        return re.sub(r"\s+", "", str(anchor.get(name, ""))).strip("。")
+
+    rule, inputs, output = map(field, ("计算与统计口径", "输入来源与字段", "输出格式要求"))
+    if re.search(r"取模|取余|进制转换|去重|绝对值|分组|多组|多行测试|补零|溢出|指定宽度|过滤", str(anchor)):
+        return
+    factorial = re.fullmatch(r"(?:用?递归)?(?:求|计算|输出)?(?:整数)?[nN]的?阶乘(?:[nN]!)?", rule)
+    if factorial:
+        output = output.replace("阶乘结果", "整数结果")
+    if not re.fullmatch(r"(?:屏幕|标准输出)?(?:仅|只)?(?:输出|打印)?(?:一个|单个|(?:唯一)?一行)?"
+                        r"(?:十进制)?整数(?:结果)?(?:并换行|换行)?", output):
+        return
+    if factorial:
+        if re.search(r"[nN]", inputs) and not re.search("数组|多个|序列", inputs):
+            return "single", math.factorial
+        return
+    pair = re.search(r"(?<!\d)[两二2]个整数", inputs)
+    array = "数组" in inputs + rule and re.search(r"[nN]个整数|数组长度[nN]|元素个数[nN]", inputs)
+    if bool(pair) == bool(array):
+        return
+    for pattern, operation in (("最大值|较大值|较大者", max), ("最小值|较小值|较小者", min),
+                               ("和|之和|求和", sum), ("最大公约数", math.gcd)):
+        if re.fullmatch(r"(?:求|计算|输出)?(?:两个整数|数组|数组元素|所有元素|元素)?的?(?:" + pattern + ")", rule):
+            if operation is math.gcd and not pair:
+                return
+            return ("pair" if pair else "array"), operation
+
+
+def review_integer_cases(reply, test, anchor):
+    """Recompute only model-generated integer cases before running either program."""
+    if not test.cases or test.approved_file or not (spec := _integer_oracle(anchor)):
+        return reply, test
+    block = next((b for b in FENCE_BLOCK.finditer(reply) if b["language"] == "visionsoul-cases"), None)
+    if not block:
+        return reply, test
+    shape, operation = spec
+    cases = []
+    for case in test.cases:
+        fields = case.stdin.split()
+        if (not fields or not all(re.fullmatch(r"-?[0-9]{1,9}", x) for x in fields)
+                or not re.fullmatch(r"\s*-?(?:0|[1-9][0-9]*)\s*", case.expected or "")):
+            return reply, test
+        values = list(map(int, fields))
+        if shape == "single":
+            if len(values) != 1 or not 0 <= values[0] <= 12:
+                return reply, test
+            result = operation(values[0])
+        else:
+            if shape == "array":
+                if values[0] != len(values)-1 or len(values) < 2:
+                    return reply, test
+                values = values[1:]
+            elif len(values) != 2:
+                return reply, test
+            if operation is math.gcd and min(values) <= 0:
+                return reply, test
+            result = operation(*values) if operation is math.gcd else operation(values)
+        if not -(2**31) <= result < 2**31:
+            return reply, test
+        expected = re.sub(r"-?[0-9]+", str(result), case.expected)
+        if len(expected) > 4096:
+            return reply, test
+        if expected != case.expected:
+            case = case.model_copy(update={"expected":expected, "name":("本机核算·" + (case.name or "整数结果"))[:40]})
+        cases.append(case)
+    if cases == test.cases:
+        return reply, test
+    payload = json.dumps([c.model_dump() for c in cases], ensure_ascii=False)
+    return (reply[:block.start("code")] + payload + "\n" + reply[block.end("code"):],
+            test.model_copy(update={"cases":cases}))
 
 
 def enrich_photo_cases(test: PythonTest, anchor: dict) -> PythonTest:

@@ -709,6 +709,30 @@ class ChatSpaceTests(unittest.TestCase):
                         self.assertEqual(review[0][0], "待提供作答")
         self.assertEqual(len(self.calls), 3)
 
+    def test_recursive_photo_repairs_wrong_expected_before_both_runs(self):
+        if not (self.settings.python_sandbox_runtime / "python.wasm").is_file():
+            self.skipTest("Python WASI 未安装")
+        template = "def fact(n):\n    return 1 if n == 0 else n ___1___ fact(n-1)\nprint(fact(int(input())))\n"
+        context = "每一层的 n 都要乘以下一层 fact 的返回值，加号会把递归连乘变成累加。"
+        head = EXPLAIN_SOURCE.split("[文件名:")[0].replace("单个整数", "非负整数 n").replace("整数乘以2", "递归求n的阶乘")
+        reply = (head + "[文件名: fact.py]\n```python\n# 递归求阶乘\n" + template.replace("___1___", "*")
+                 + '```\n```visionsoul-cases\n[{"name":"正整数","stdin":"5","expected":"16"}]\n```\n'
+                 + "一、题意与整体思路" + EXPLAIN_SOURCE.split("一、题意与整体思路")[1])
+        request = self.photo_request({"language":"python", "template":template, "answers":{"1":"+"},
+                                      "references":{"1":"*"}, "contexts":{"1":context}}, reply)
+        with (self.api() as api, patch("app.api.routes.chat.is_local_browser", return_value=True),
+              patch("app.services.local_ide.open_source_editor", return_value=("saved", "已保存")),
+              patch("app.services.local_ide.show_sandbox_result", return_value=True)):
+            result = api.post("/api/chat/messages", json=request)
+            self.assertEqual(result.status_code, 200, result.text[:200])
+            view = result.json()["local_source"]["fill_review_view"]
+            runs = view["evidence"]["runs"]
+            self.assertEqual([runs[0]["status"], runs[-1]["status"]], ["mismatch","passed"])
+            self.assertTrue(all(r["cases"][0]["expected"] == "120" for r in runs))
+            self.assertEqual(view["cards"][0]["ai_context"], context)
+            self.assertTrue(api.post("/api/chat/messages", json=request).json()["replayed"])
+            self.assertEqual(len(self.calls), 1)
+
     def test_python_photo_keeps_original_actual_output_and_corrected_result(self):
         if not (self.settings.python_sandbox_runtime / "python.wasm").is_file():
             self.skipTest("Python WASI 未安装")
@@ -827,6 +851,41 @@ class ChatSpaceTests(unittest.TestCase):
         path = Path(self.temp.name) / "clip.mp4"
         make_video(path)
         return self.chat.videos.upload(BytesIO(path.read_bytes())).video_id
+
+    def test_video_slot_conflicts_target_only_disputed_frames(self):
+        from app.services.videos import _video_slot_check
+        fill = {"answers":{"1":"i--;", "4":"count", "5":"a[i] > min"}, "uncertain":[]}
+        observations = [{"frame_index":9, "description":"空1原答 i--"},
+                        {"frame_index":12, "description":"填空4原答 count3，填空5原答 a[i] < min"}]
+        checked, frames = _video_slot_check(fill, observations)
+        self.assertEqual(frames, {12})
+        self.assertEqual(checked["uncertain"], [4,5])
+        self.assertEqual(fill["uncertain"], [])
+        fixed = {"answers":{"1":"i--", "4":"count3", "5":"a[i]<min"}}
+        self.assertEqual(_video_slot_check(fixed, observations), (fixed, set()))
+        drift, _ = _video_slot_check(fixed, [], {1:"i++"})
+        self.assertEqual(drift["uncertain"], [1])
+
+    def test_video_slot_conflict_triggers_local_review_without_explicit_marker(self):
+        if not self.settings.c_sandbox_compiler.is_file():
+            self.skipTest("WASI compiler unavailable")
+        data = dict(language="c", template=PHOTO_FILL_TEMPLATE, answers={"1":"&number","2":"number"},
+                    references={"1":"&number","2":"number * 2"})
+        clear = {**result_payload(), "fill":data, "reply":EXPLAIN_SOURCE}
+        clear["observations"][0]["description"] = "空2原答：`number`"
+        first = {**clear, "fill":{**data, "answers":{"1":"&number","2":"number3"}}}
+        self.answers.extend([json.dumps(first), json.dumps(clear)])
+        request = dict(request_id="b"*32, space="explain", message="", video_id=self.video())
+        with (self.api() as api, patch("app.api.routes.chat.is_local_browser", return_value=True),
+              patch("app.services.local_ide.open_source_editor", return_value=("saved", "已保存")),
+              patch("app.services.local_ide.show_sandbox_result", return_value=True)):
+            result = api.post("/api/chat/messages", json=request)
+            self.assertEqual(result.status_code, 200, result.text[:200])
+            src = result.json()["local_source"]
+            self.assertEqual(src["fill_review_view"]["evidence"]["blanks"][1]["answer"], "number")
+            self.assertTrue(api.post("/api/chat/messages", json=request).json()["replayed"])
+        self.assertEqual(len(self.calls), 2)
+        self.assertIn("已核对的原答数据", str(self.calls[1]["messages"][-1]["content"]))
 
     def test_video_reference_prose_requires_matching_source(self):
         from app.services.videos import _video_fill_record

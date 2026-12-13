@@ -64,6 +64,14 @@ def compact_review(report, source, references, *, corrected=None, provisional_id
         declaration = re.search(r"\b(?:int|long|float|double)\s+(\w+)\s*=", line)
         if row["classification"] == "unverified":
             reason = row["hint"] if row["status"] in {"awaiting_input", "unavailable", "busy", "ran", "limit", "awaiting_file", "file_unused"} else "现有试跑未能单独验证这一空，请结合已确认的题意复验。"
+            if row["status"] == "limit":
+                detail = runs[0].get("detail", "")
+                if "输出超过" in detail:
+                    reason = detail + "请检查打印语句的位置和重复次数，暂不能据此判定本空。"
+                elif "隔离器" in detail:
+                    reason = detail + "缺少具体异常信息，尚不能确定出错位置。"
+                elif re.search(r"(?m)^\s*while\b", source):
+                    reason = (detail or reason) + "请检查每轮是否更新了循环条件中的变量，超限本身不能证明是死循环。"
         elif sites and runs[0]["syntax"]:
             site_msgs = " ".join(site.get("message", "") for site in sites)
             if "expected ';'" in site_msgs and not answer.strip().endswith(";"):
@@ -99,7 +107,8 @@ def compact_review(report, source, references, *, corrected=None, provisional_id
         else:
             reason = "这一空参与后续计算；对照替换改变了本轮结果，请结合下方修改核对取值。"
         if row.get("attribution") == "single" and row.get("recovered_cases"):
-            reason += recovery_text(row, runs, compact=True)
+            runtime = recovery_text(row, runs, compact=True, runtime_only=True)
+            reason = runtime or reason + recovery_text(row, runs, compact=True)
         if row.get("line_evidence"):
             reason = "只改这一空后，" + row["line_evidence"]
         elif row["status"] == "coupled":
@@ -150,6 +159,13 @@ def compact_review(report, source, references, *, corrected=None, provisional_id
         parts.append(f"第 {labels(retained)} 空与参考一致，未单独验证")
     if corrected is not None:
         parts.append("修正版用例通过" if corrected["status"] == "passed" else "修正版尚未通过全部对照")
+        if corrected["status"] == "mismatch" and any(
+            old.get("status") == new.get("status") == "mismatch"
+            and old.get("stdin") == new.get("stdin") and old.get("expected") == new.get("expected")
+            and old.get("actual") == new.get("actual") and not (old.get("actual") or "").endswith("…")
+            for old, new in zip(runs[0]["cases"], corrected["cases"])
+        ):
+            parts.append("原答和修正版有相同输出且都与预期不符，请核对样例预期和两版共用的代码")
     elif any(run["status"] == "passed" for run in runs[1:]):
         parts.append("对照修正后用例通过")
     source_title = "暂用参考补齐后的试跑代码" if provisional_ids else "原作答完整代码"

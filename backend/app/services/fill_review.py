@@ -130,7 +130,30 @@ def single_change(line: str, answer: str, reference: str) -> tuple[str, str] | N
     return None
 
 
-def recovery_text(row: dict, runs: list[dict], *, compact=False) -> str:
+def _runtime_cause(case):
+    """Explain diagnostic evidence, never infer an exception from empty stdout."""
+    if case.get("status") != "failed" or case.get("phase") != "run":
+        return ""
+    diagnostic = (case.get("diagnostic") or "").strip().splitlines()
+    error = diagnostic[-1] if diagnostic else ""
+    for pattern, cause in (
+        (r"^ZeroDivisionError:|integer divide by zero", "除法或取余时除数为 0，运算无法继续"),
+        (r"^IndexError: .*index out of range", "下标越界，访问的位置不在当前序列范围内"),
+        (r"^RecursionError:", "递归层数超限，请检查终止条件和每次调用是否接近它"),
+        (r"^KeyError:", "查找的键不存在，请核对写入和读取使用的键"),
+        (r"^UnboundLocalError:", "局部变量在赋值前就被读取，请检查是否有分支跳过了赋值"),
+        (r"^NameError:", "读取了未定义的名称，请检查拼写和作用域"),
+        (r"^ValueError: invalid literal for int", "输入内容不能按当前进制转换为整数"),
+        (r"^EOFError:", "程序仍在读取数据，但本组输入已用完"),
+        (r"out of bounds memory access", "访问超出沙箱内存范围，请核对下标和指针位置"),
+    ):
+        if re.search(pattern, error):
+            return cause
+    code = case.get("exit_code")
+    return f"程序以退出码 {code} 提前结束" if code not in (None, 0) else "程序在运行阶段异常结束"
+
+
+def recovery_text(row: dict, runs: list[dict], *, compact=False, runtime_only=False) -> str:
     index = row["supporting_run"]
     probe = runs[index]
     # A logic probe may start from an already repaired compilation baseline.
@@ -140,6 +163,15 @@ def recovery_text(row: dict, runs: list[dict], *, compact=False) -> str:
     for i in row["recovered_cases"]:
         before, after = base["cases"][i], probe["cases"][i]
         old, new = short(before["actual"], 60), short(after["actual"], 60)
+        if cause := _runtime_cause(before):
+            output = f"输出「{new}」，" if after["actual"].strip() else ""
+            message = f'用例「{after["name"]}」中，{cause}。只改这一空后，{output}本组通过。'
+            if compact:
+                return message
+            changes.append(message)
+            continue
+        if runtime_only:
+            continue
         if compact and old != new:
             return f"输出从 `{old}` 变为 `{new}`。"
         change = f"输出从 `{old}` 变为 `{new}`，" if old != new else ""
