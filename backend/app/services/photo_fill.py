@@ -1095,9 +1095,46 @@ def _wasi_line_reader(template: str) -> Callable[[str], str] | None:
     return prepare
 
 
+def invalid_video_fragment(value: str) -> bool:
+    tokens = source_tokens(value, "c")
+    return not tokens or any(re.fullmatch(r"__+(?:\d+|[oO])__+", token) or
+               (token.isidentifier() and tokens[i+1:i+2] == ["{"] and tokens[i+3:i+4] == ["}"]) or
+               (token in ("if", "while") and tokens[i+1:i+4] == ["(", token, "("])
+               for i, token in enumerate(tokens))
+
+
+def _video_reference_matches(reference, delivered, test):
+    """Accept only unchanged C or input guards that cannot fire on these cases."""
+    expected, actual = source_tokens(reference, "c"), source_tokens(delivered, "c")
+    if "#" in reference.replace("#include", ""):
+        return False
+    if expected == actual:
+        return True
+    actual = _unwrap_input_checks(actual)
+    if expected == actual:
+        return True
+    # Only accept a range check immediately after the first decimal size read.
+    if "scanf" not in actual or not test.cases:
+        return False
+    i = actual.index("scanf")
+    read = actual[i:i+8]
+    if len(read) != 8 or read != ["scanf", "(", '"%d"', ",", "&", read[5], ")", ";"]:
+        return False
+    n = read[5]
+    guard = actual[i+8:i+21]
+    if (len(guard) != 13 or not n.isidentifier() or not re.fullmatch(r"[1-9][0-9]{0,8}", guard[8])
+            or guard != ["if", "(", n, "<=", "0", "||", n, ">", guard[8], ")", "return", "1", ";"]):
+        return False
+    for case in test.cases:
+        values = case.stdin.split()
+        if not values or not re.fullmatch(r"[0-9]{1,9}", values[0]) or not 0 < int(values[0]) <= int(guard[8]):
+            return False
+    return expected == actual[:i+8] + actual[i+21:]
+
+
 def _video_limit_probes(settings, fill, test, reply, report):
     """Keep one original slot at a time, reserving the final run for the corrected program."""
-    if not reply or report["status"] != "limit" or fill.language != "c" or fill.problem:
+    if not reply or report["status"] != "limit" or fill.language != "c" or fill.blocked:
         return {}
     if fill.numbers != fill.references.keys() or fill.numbers != fill.answers.keys() or fill.uncertain:
         return {}
@@ -1107,7 +1144,7 @@ def _video_limit_probes(settings, fill, test, reply, report):
         _, delivered = parse_generated_code_or_infer(reply)
     except ValueError:
         return {}
-    if "#" in reference.replace("#include", "") or source_tokens(reference, "c") != source_tokens(delivered, "c"):
+    if not _video_reference_matches(reference, delivered, test):
         return {}
     runs = report["runs"]
     probes = {}

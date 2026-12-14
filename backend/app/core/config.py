@@ -64,6 +64,13 @@ class Settings(BaseSettings):
     deepseek_timeout_seconds: float = Field(default=45.0, ge=5.0, le=120.0)
 
     # 对话记录仅保存到本机；偏好提取和长期记忆在后续模块实现。
+    mistake_profile: Literal["personal", "test"] = "personal"
+
+    @property
+    def mistake_database_path(self) -> Path:
+        name = "mistakes-test.sqlite3" if self.mistake_profile == "test" else "mistakes.sqlite3"
+        return self.chat_database_path.with_name(name)
+
     chat_database_path: Path = Path(__file__).resolve().parents[2] / "storage" / "chat.sqlite3"
     chat_context_turns: int = Field(default=6, ge=1, le=12)
     chat_context_chars: int = Field(default=12000, ge=2000, le=24000)

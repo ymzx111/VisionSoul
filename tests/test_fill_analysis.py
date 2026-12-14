@@ -1,6 +1,8 @@
 import gc
 from io import BytesIO
 import json
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 import subprocess
 import sys
@@ -114,6 +116,27 @@ class FillAnalysisTests(unittest.TestCase):
                     lambda _: PythonCheck(status=status, detail=status), "", video_reply=reply)
             self.assertEqual(review.view["cards"][0]["classification"], expected)
             self.assertEqual(len(review.view["evidence"]["runs"]), 3)
+
+    def test_video_limit_accepts_scanf_guard_only(self):
+        from app.services.photo_fill import PhotoFill, _video_limit_probes
+        from app.services.fill_analysis import PythonCheck, PythonTest
+        template = 'int main(){int i; scanf("%d",&i); while(i<3){ /*[1]*/; }}'
+        fill = PhotoFill("c", template, {1:"i--"}, frozenset(), {1:"i++"}, frozenset({1}))
+        code = template.replace("/*[1]*/", "i++").replace('scanf("%d",&i);', 'if(scanf("%d",&i)!=1) return 1;')
+        for limit, expected in (("3", {1:1}), ("4", {})):
+            reply = "[文件名: main.c]\n```c\n" + code.replace("i<3", "i<"+limit) + "\n```"
+            with patch("app.services.photo_fill.run_c_sandbox", return_value=PythonCheck(status="limit", detail="limit")):
+                result = _video_limit_probes(self.settings, fill, PythonTest(), reply, dict(status="limit", runs=[{}]))
+                self.assertEqual(result, expected)
+
+    def test_video_size_guard_only_for_matching_inputs(self):
+        from app.services.photo_fill import _video_reference_matches
+        from app.services.fill_analysis import PythonTest
+        original = 'int main(){int n;scanf("%d",&n);return 0;}'
+        guarded = original.replace("return 0;", "if(n<=0 || n>20) return 1; return 0;")
+        for size in (0, 8, 21):
+            tests = PythonTest(cases=[dict(name="size", stdin=str(size), expected="")])
+            self.assertEqual(_video_reference_matches(original, guarded, tests), size == 8)
 
     def test_photo_prompt_requires_discriminating_cases_and_verbatim_syntax(self):
         from app.services.photo_fill import IMAGE_FILL_TASK
@@ -690,7 +713,9 @@ int main(void) {
     def setUp(self):
         directory = TemporaryDirectory(prefix="visionsoul-fill-test-")
         self.addCleanup(directory.cleanup)
-        self.settings = Settings(_env_file=None, local_source_workspace=Path(directory.name) / "workspace")
+        self.settings = Settings(_env_file=None, mistake_profile="test",
+                                 chat_database_path=Path(directory.name) / "chat.sqlite3",
+                                 local_source_workspace=Path(directory.name) / "workspace")
         self.origin = "http://127.0.0.1:8765"
         overrides = patch.dict(app.dependency_overrides, {get_settings: lambda: self.settings})
         overrides.start()
@@ -726,6 +751,13 @@ int main(void) {
         self.assertEqual([(run["changed"], run["status"]) for run in result["runs"]],
                          [([], "failed"), ([2], "mismatch"), ([2, 3], "passed")])
         self.assertEqual(result["runs"][1]["cases"][0]["actual"], "4 3 2 1 5\n")
+        path = self.settings.mistake_database_path
+        self.assertTrue(path.exists())
+        self.assertFalse(path.with_name("mistakes.sqlite3").exists())
+        with closing(sqlite3.connect(path)) as db:
+            self.assertEqual(db.execute("SELECT slot FROM mistakes ORDER BY slot").fetchall(), [(2,), (3,)])
+            snapshot = json.loads(db.execute("SELECT snapshot FROM attempts").fetchone()[0])
+            self.assertEqual(snapshot["evidence"]["runs"], result["runs"])
         model.assert_not_called()
         self.viewer.assert_called_once()
         (target, original), desktop = self.viewer.call_args

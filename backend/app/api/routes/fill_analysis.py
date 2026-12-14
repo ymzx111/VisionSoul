@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from app.api.routes.chat import is_local_browser
 from app.core.config import Settings, get_settings
+from app.services.mistake_memory import collect_mistakes
 from app.services.deepseek import DeepSeekClient, DeepSeekError, image_part
 from app.services.fill_analysis import Language, MAX_BLANKS, analyze_fill
 from app.services.local_ide import open_fill_source
@@ -125,6 +126,7 @@ def analyze(body: AnalysisRequest, request: Request, settings: SettingsDep) -> d
         except (OSError, ValueError):
             logger.warning("填空解析的桌面交付失败", exc_info=True)
             desktop = {"opened": False}
+        collect_mistakes(settings, analysis.review.view, body.template, task_note=body.task_note)
         return {**analysis.report, "desktop": desktop, "wrong_explanation": analysis.review,
                 "review_view": analysis.review.view}
     except ValueError as exc:

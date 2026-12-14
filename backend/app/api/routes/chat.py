@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.core.config import Settings, get_settings
 from app.core.chat_space import ChatSpace, WORK_PROMPT
 from app.core.persona import PERSONA_ID, PERSONA_NAME, PERSONA_STYLE, load_persona
+from app.services.mistake_memory import collect_mistakes
 from app.services.role_store import RoleStore
 from app.services.chat import ChatService, LOCKS
 from app.services.chat_store import ChatStore, ChatConflict
@@ -311,6 +312,11 @@ def send_message(body: SendMessage, request: Request, service: Annotated[ChatSer
                     if grounded_content is not None and body.python_test and body.python_test.has_local_data:
                         grounded_content = grounded_photo_reply(grounded_content, [], None)
                     service.store.save_explanation_result(body.request_id, stored, content=grounded_content)
+                    fill = turn.get("_photo_fill")
+                    if fill and stored.get("fill_review_view") and (stored.get("python_check") or {}).get("status") == "passed":
+                        collect_mistakes(service.settings, stored["fill_review_view"], fill.template,
+                                         request_id=body.request_id, reply=grounded_content or "",
+                                         video_id=turn.get("video_id"))
                 else:
                     stored = result
                     turn["assistant_message"]["content"] = restored_photo_reply(turn["assistant_message"]["content"], stored)

@@ -469,7 +469,7 @@ class ChatSpaceTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix="visionsoul-space-test-")
         self.addCleanup(self.temp.cleanup)
         root = Path(self.temp.name)
-        self.settings = Settings(_env_file=None, deepseek_api_key="test-only-invalid",
+        self.settings = Settings(_env_file=None, mistake_profile="test", deepseek_api_key="test-only-invalid",
             chat_database_path=root / "chat.sqlite3", role_database_path=root / "roles.sqlite3",
             image_storage_dir=root / "images", video_storage_dir=root / "videos", audio_enabled=False,
             local_source_workspace=root / "workspace")
@@ -737,6 +737,15 @@ class ChatSpaceTests(unittest.TestCase):
             self.assertIn("fact", preview["corrected"])
             self.assertNotIn("path", preview)
             self.assertTrue(api.post("/api/chat/messages", json=request).json()["replayed"])
+            path = self.settings.mistake_database_path
+            self.assertTrue(path.exists())
+            self.assertFalse(path.with_name("mistakes.sqlite3").exists())
+            with closing(sqlite3.connect(path)) as db:
+                self.assertEqual(db.execute("SELECT slot, occurrences FROM mistake_counts").fetchall(), [(1, 1)])
+                snapshot = json.loads(db.execute("SELECT snapshot FROM attempts").fetchone()[0])
+                self.assertEqual(snapshot["cards"][0]["context"], context)
+                self.assertEqual(snapshot["evidence"], view["evidence"])
+                self.assertEqual(snapshot["corrected"], preview["corrected"])
             self.assertEqual(len(self.calls), 1)
 
     def test_python_photo_keeps_original_actual_output_and_corrected_result(self):
@@ -877,7 +886,7 @@ class ChatSpaceTests(unittest.TestCase):
             self.skipTest("WASI compiler unavailable")
         data = dict(language="c", template=PHOTO_FILL_TEMPLATE, answers={"1":"&number","2":"number"},
                     references={"1":"&number","2":"number * 2"})
-        clear = {**result_payload(), "fill":data, "reply":EXPLAIN_SOURCE}
+        clear = {**result_payload(), "fill":data, "reply":EXPLAIN_SOURCE, "extra_note":"review"}
         clear["observations"][0]["description"] = "空2原答：`number`"
         first = {**clear, "fill":{**data, "answers":{"1":"&number","2":"number3"}}}
         self.answers.extend([json.dumps(first), json.dumps(clear)])
@@ -892,6 +901,46 @@ class ChatSpaceTests(unittest.TestCase):
             self.assertTrue(api.post("/api/chat/messages", json=request).json()["replayed"])
         self.assertEqual(len(self.calls), 2)
         self.assertIn("已核对的原答数据", str(self.calls[1]["messages"][-1]["content"]))
+
+    def test_video_condition_scope_and_unreadable_placeholder(self):
+        from app.services.videos import _align_video_conditions, _video_slot_check
+        data = dict(language="c", template="if(/*[1]*/) x++; if(/*[2]*/) y++;",
+                    answers={"1": "if(__0__)", "2": "if(a[i] < min)"},
+                    references={"1": "if(x > 0)", "2": "a[i] < min"})
+        aligned = _align_video_conditions(data)
+        checked, _ = _video_slot_check(aligned, [])
+        self.assertEqual(checked["uncertain"], [1])
+        self.assertEqual(checked["answers"]["2"], "a[i] < min")
+        self.assertEqual(checked["references"]["1"], "x > 0")
+
+    def test_video_recheck_suspect_operators_and_output_arguments(self):
+        from app.services.videos import _suspect_video_slots
+        from app.services.photo_fill import PhotoFill
+        template = 'if(/*[1]*/) x++; printf("%d", /*[2]*/);'
+        fill = PhotoFill("c", template, {1:"x % 7 = 3", 2:"0"}, frozenset(),
+                         {1:"x % 7 == 2", 2:"total"}, frozenset({1,2}))
+        self.assertEqual(_suspect_video_slots(fill), {1, 2})
+        fill.answers.update({1:"x % 7 == 3", 2:"total"})
+        self.assertEqual(_suspect_video_slots(fill), set())
+
+    def test_video_history_conflict_requests_review_without_replacing_current_answer(self):
+        from app.services.videos import _video_slot_check
+        fill = {"answers":{"1":"x==2","2":"j ++;"}}
+        obs = [{"frame_index":7, "description":"空1原答：`x==2`"}]
+        checked, frames = _video_slot_check(fill, obs, previous={1:"x==3", 2:"j++"})
+        self.assertEqual(frames, {7})
+        self.assertEqual(checked["uncertain"], [1])
+        self.assertEqual(checked["answers"]["1"], "x==2")
+
+    def test_video_statement_boundary_and_invalid_transcription(self):
+        from app.services.videos import _video_slot_check
+        fill = dict(language="c", template="/*[1]*/", answers={"1":"i--"})
+        self.assertEqual(_video_slot_check(fill, [], previous={1:"i--;"})[0]["uncertain"], [1])
+        fill["template"] += ";"
+        self.assertEqual(_video_slot_check(fill, [], previous={1:"i--;"})[0], fill)
+        for value in ("// 填空5", "a{i} % 3 == 1"):
+            fill["answers"]["1"] = value
+            self.assertEqual(_video_slot_check(fill, [])[0]["uncertain"], [1])
 
     def test_video_reference_prose_requires_matching_source(self):
         from app.services.videos import _video_fill_record
@@ -941,6 +990,8 @@ class ChatSpaceTests(unittest.TestCase):
             self.assertEqual(src["fill_review_view"]["evidence"]["runs"][0]["cases"][0]["actual"].strip(), "4")
             self.assertEqual(src["fill_review_view"]["cards"][0]["ai_context"], why)
             self.assertTrue(api.post("/api/chat/messages", json=request).json()["replayed"])
+        with closing(sqlite3.connect(self.settings.mistake_database_path)) as db:
+            self.assertEqual(db.execute("SELECT slot, occurrences FROM mistake_counts").fetchall(), [(2, 1)])
         self.assertEqual(len(self.calls), 2)
         details = [{part["image_url"]["detail"] for part in call["messages"][-1]["content"]
                     if part["type"] == "image_url"} for call in self.calls]

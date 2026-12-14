@@ -166,7 +166,7 @@ _OBSERVED_SLOT = re.compile(
 )
 
 
-def _video_slot_check(fill, observations, prior=None):
+def _video_slot_check(fill, observations, prior=None, previous=None):
     """Only flag conflicts. Never use a proposed fix or explanation as a transcription."""
     answers = fill.get("answers")
     if not isinstance(answers, dict) or not isinstance(fill.get("uncertain", []), list):
@@ -178,14 +178,26 @@ def _video_slot_check(fill, observations, prior=None):
             value = match[1]
         return re.sub(r"\s+", "", value) if not re.search(r"""['"]""", value) else value
 
-    conflicts, indices = set(), set()
+    from app.services.photo_fill import invalid_video_fragment
+    conflicts = {int(n) for n, value in answers.items() if str(n).isdecimal()
+                 and isinstance(value, str) and fill.get("language") == "c" and invalid_video_fragment(value)}
+    indices = set()
+    for n, original in (previous or {}).items():
+        answer = answers.get(str(n))
+        if isinstance(answer, str) and key(answer) != key(original):
+            conflicts.add(n)
+        elif (isinstance(answer, str) and original.rstrip().endswith(";") and not answer.rstrip().endswith(";")
+              and not re.search(r"/\*\[" + str(n) + r"\]\*/\s*;", str(fill.get("template", "")))):
+            conflicts.add(n)
     for obs in observations if isinstance(observations, list) else []:
         if not isinstance(obs, dict) or type(obs.get("frame_index")) is not int:
             continue
         for match in _OBSERVED_SLOT.finditer(str(obs.get("description", ""))):
             number = match[1]
             answer = answers.get(number)
-            if isinstance(answer, str) and key(answer) != key(match[2] or match[3]):
+            if int(number) in conflicts or (isinstance(answer, str) and (
+                    key(answer) != key(match[2] or match[3]) or
+                    (obs.get("uncertain") and re.search(r"混淆|模糊|不清|存疑|看不准", obs["description"])))):
                 conflicts.add(int(number))
                 indices.add(obs["frame_index"])
     for number, original in (prior or {}).items():
@@ -195,6 +207,52 @@ def _video_slot_check(fill, observations, prior=None):
     if conflicts:
         fill = {**fill, "uncertain": [*fill.get("uncertain", []), *sorted(conflicts)]}
     return fill, indices
+
+
+def _align_video_conditions(fill):
+    """Align a whole condition with a condition-only slot, without guessing missing text."""
+    from app.services.fill_analysis import template_blanks
+
+    template = fill.get("template")
+    if fill.get("language") != "c" or not isinstance(template, str) or not isinstance(fill.get("answers"), dict):
+        return fill
+    try:
+        blanks = template_blanks(template, "c")
+    except ValueError:
+        return fill
+    aligned = dict(fill)
+    for field in ("answers", "references"):
+        if not isinstance(fill.get(field), dict):
+            continue
+        parts = aligned[field] = dict(fill[field])
+        for blank in blanks:
+            key = str(blank.id)
+            if not isinstance(parts.get(key), str):
+                continue
+            head = re.search(r"\b(if|while)\s*\(\s*$", template[:blank.start])
+            if head and template[blank.end:].lstrip().startswith(")"):
+                match = re.fullmatch(head[1] + r"\s*\((.+)\)", parts[key].strip())
+                if match:
+                    parts[key] = match[1].strip()
+    return aligned
+
+
+def _suspect_video_slots(draft):
+    """Check ambiguous operators and output arguments against the actual pixels."""
+    from app.services.fill_analysis import template_blanks
+    if draft.language != "c":
+        return set()
+    suspects = {n for n, value in draft.answers.items()
+                if re.search(r"(?<![=!<>+*/%&|^-])=(?!=)", value) and "==" in draft.references.get(n, "")}
+    for blank in template_blanks(draft.template, "c"):
+        if (re.fullmatch(r"/\*\[\d+\]\*/", blank.context)
+                and re.fullmatch(r"\w+\s*(?:\+\+|--)", draft.answers.get(blank.id, ""))
+                and not draft.references.get(blank.id, "").endswith(";")):
+            suspects.add(blank.id)
+    return suspects | {blank.id for blank in template_blanks(draft.template, "c")
+            if draft.answers.get(blank.id, "").strip().isdecimal()
+            and draft.references.get(blank.id, "").strip().isidentifier()
+            and re.search(r"\bprintf\s*\([^;\n]*,\s*$", draft.template[:blank.start])}
 
 
 def _video_fill_record(fill, reply):
@@ -383,7 +441,10 @@ class VideoService:
         profile = "text" if reading or debug_code or (intervals and not reread) else "general"
         use_detail = inspect or debug_code or reread or visible_task or (reading and READ_AGAIN.search(caption))
         overview = delivery and self.explain_code and not (reread or intervals or READ_AGAIN.search(caption))
+        previous = {}
         if overview:
+            from app.services.mistake_memory import previous_video_reading
+            previous = previous_video_reading(self.settings, info.video_id)
             selection = DetailSelection(profile="text", frame_indices=[])
             detailed = {}
         elif short_video:
@@ -487,6 +548,9 @@ class VideoService:
         if (short_video or use_detail) and not detailed:
             prompt += "\n本轮只有概览图，请依据可见内容作答。"
         if delivery and self.explain_code:
+            if previous:
+                parts.append({"type":"text","text":"本机有同一录屏的识读记录。本轮仍需独立逐帧转写，"
+                              "特别留意常量和整行语句末尾的分号。请对照画面，不要推断学生本意。"})
             if prior_answers:
                 parts.append({"type":"text","text":"已核对的原答数据，保持不变，其余空位请从高清帧重新抄录：" +
                               json.dumps(prior_answers, ensure_ascii=False)})
@@ -494,6 +558,9 @@ class VideoService:
                 '录屏若有填空标号，请务必在 reply 之前先给出根对象中的 "fill":'
                 '{"language":"c","template":"学生原程序，仅填空处用对应编号占位","answers":{"1":"逐字复制观察记录中的学生片段"},'
                 '"references":{"1":"修正片段"},"uncertain":[]}。覆盖每个空，不能把原答改对或省略。'
+                'C 模板严格用 /*[编号]*/ 替换原答，若外层已有 if(...)，原答与参考均只写括号内表达式。'
+                '学生可能有对有错。核实下标括号、等号数量、常量及输出变量。独立语句抄到行末注释前，保留看得见的分号，缺失则勿补。'
+                '修正版严格按模板代入参考，不改空外语句。'
                 '仅非填空题写 fill:null。按注释独立解题，注意正数不含零、偶数余数为零、升序与降序比较方向。'
                 '禁止在 reply 中写 [图片填空] 或嵌套 JSON 骨架。template 可用逐行字符串数组，保留引号和转义。'
                 'fill 内增加 "contexts":{"1":"中文上下文分析"}，不嵌套数组或对象。严格输出单个合法 JSON，'
@@ -540,9 +607,16 @@ class VideoService:
                             template = fill.get("template")
                             if isinstance(template, list) and all(isinstance(line, str) for line in template):
                                 fill["template"] = "\n".join(template)
-                            fill = _video_fill_record(fill, raw["reply"])
-                            fill, conflicts = _video_slot_check(fill, raw.get("observations"), prior_answers)
+                            fill = _align_video_conditions(_video_fill_record(fill, raw["reply"]))
+                            fill, conflicts = _video_slot_check(fill, raw.get("observations"), prior_answers,
+                                                                previous if fill.get("language") == "c" else None)
                             conflict_frames.update(conflicts)
+                            # Preserve strict validation of observations and required fields.
+                            # Ignore only unrelated root metadata for a complete fill delivery.
+                            if (isinstance(fill.get("answers"), dict) and fill.get("template")
+                                    and not any(k in raw and raw[k] != fill.get(k)
+                                                for k in ("answers", "references", "template", "uncertain", "language"))):
+                                raw = {key: value for key, value in raw.items() if key in VideoContent.model_fields}
                             # A duplicate embedded JSON block can lose C string escaping.
                             # Prefer the structured root without copying its broken twin.
                             if raw["reply"].lstrip().startswith("[图片填空]") and "[题意核对]" in raw["reply"]:
@@ -591,10 +665,16 @@ class VideoService:
                 confirmed.clear()
                 from app.services.photo_fill import extract_photo_fill, looks_like_missing_photo_fill
                 _, draft, detected = extract_photo_fill(content.reply)
+                if draft and not draft.blocked and (suspect := _suspect_video_slots(draft)):
+                    confirmed.update({n: a for n, a in draft.answers.items() if n not in suspect})
+                    for obs in content.observations:
+                        if any(int(m[1]) in suspect for m in _OBSERVED_SLOT.finditer(obs.description)):
+                            conflict_frames.add(obs.frame_index)
+                    return True
                 if draft and not draft.blocked and conflict_frames:
                     confirmed.update(draft.answers)
                 missing_fill = not detected and ("填空" in content.summary or looks_like_missing_photo_fill(content.reply, question))
-                return missing_fill or (detected and (not draft or draft.blocked or bool(draft.uncertain)))
+                return missing_fill or (detected and (not draft or bool(draft.problem) or bool(draft.uncertain)))
 
             fill_review = overview and not review_pending and needs_fill_review(content)
             review_pending |= fill_review

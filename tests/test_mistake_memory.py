@@ -1,0 +1,86 @@
+import json
+from contextlib import closing
+from pathlib import Path
+import sqlite3
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+from app.core.config import Settings
+from app.services.mistake_memory import collect_mistakes
+
+
+class MistakeMemoryTests(unittest.TestCase):
+    def setUp(self):
+        temp = self.enterContext(TemporaryDirectory())
+        self.settings = Settings(_env_file=None, chat_database_path=Path(temp) / "chat.sqlite3",
+                                 mistake_profile="test")
+        self.path = self.settings.mistake_database_path
+        self.row = dict(id=1, answer="1", classification="located", comparison_runs=[1], supporting_run=1)
+        self.card = dict(id=1, line=1, classification="located", answer="1", replacement="2", ai_context="why")
+        self.runs = [dict(status="mismatch"), dict(status="passed", changed=[1], compared=[1],
+                                                  cases=[dict(expected="2")])]
+        self.evidence = dict(source="print(1)", submission=dict(id="first", language="python"),
+                             blanks=[self.row], runs=self.runs)
+        self.view = dict(evidence=self.evidence, cards=[self.card], summary="", details="")
+        self.enterContext(patch("app.services.python_result_window.card_result", return_value="result"))
+
+    def record(self):
+        collect_mistakes(self.settings, self.view, "print(___1___)")
+
+    def test_idempotent_attempt_repeat_and_separate_files(self):
+        self.record()
+        self.record()
+        self.evidence["submission"]["id"] = "second"
+        self.record()
+        personal = self.settings.model_copy(update={"mistake_profile": "personal"})
+        self.assertFalse(personal.mistake_database_path.exists())
+        collect_mistakes(personal, self.view, "print(___1___)")
+        for path, count in [(self.path, 2), (personal.mistake_database_path, 1)]:
+            with closing(sqlite3.connect(path)) as db:
+                self.assertEqual(db.execute("SELECT occurrences FROM mistake_counts").fetchall(), [(count,)])
+                saved = json.loads(db.execute("SELECT snapshot FROM attempts").fetchone()[0])
+                self.assertEqual(saved["corrected"], "print(2)")
+
+    def test_inconclusive_or_unverified_never_creates_library(self):
+        for obj, fields in [(self.row, dict(classification="candidate")),
+                            (self.card, dict(classification="unverified")),
+                            (self.row, dict(attribution="combination")),
+                            (self.view, dict(provisional_ids=[1])),
+                            (self.row, dict(supporting_run=None)),
+                            (self.runs[0], dict(status="passed")),
+                            (self.runs[1], dict(status="limit")),
+                            (self.runs[1], dict(cases=[dict(expected=None)]))]:
+            with self.subTest(fields=fields), patch.dict(obj, fields):
+                self.record()
+                self.assertFalse(self.path.exists())
+
+    def test_video_rejects_broken_transcription_and_groups_spacing(self):
+        self.evidence["submission"]["language"] = "c"
+        for source in ("if( __0__ )", "if ( if (x) )"):
+            self.evidence["source"] = source
+            collect_mistakes(self.settings, self.view, "if(/*[1]*/)", video_id="v")
+            self.assertFalse(self.path.exists())
+        self.evidence["source"] = "if(x>1)"
+        with patch.dict(self.view, provisional_ids=[2]):
+            collect_mistakes(self.settings, self.view, "if(/*[1]*/)", video_id="v")
+            self.assertFalse(self.path.exists())
+        for i, answer in enumerate(("x>1", "if(x > 1)")):
+            self.evidence["submission"]["id"] = str(i)
+            self.row["answer"] = answer
+            self.card.update(answer=answer, replacement="x>2")
+            collect_mistakes(self.settings, self.view, "if(/*[1]*/)", task_note=str(i), video_id="v")
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("SELECT occurrences FROM mistake_counts").fetchall(), [(2,)])
+
+        from app.services.mistake_memory import previous_video_reading
+        self.assertEqual(previous_video_reading(self.settings, "v"), {1: "if(x > 1)"})
+        self.assertEqual(previous_video_reading(self.settings, "other"), {})
+        self.assertEqual(previous_video_reading(self.settings.model_copy(update={"mistake_profile":"personal"}), "v"), {})
+
+    def test_storage_error_does_not_break_delivery(self):
+        self.path.mkdir()
+        with self.assertLogs("app.services.mistake_memory", level="WARNING"):
+            self.record()
