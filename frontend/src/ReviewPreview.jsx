@@ -8,7 +8,10 @@ function point(card) {
   const step = from.match(/^(\w+)(\+\+|--);?$/);
   if (step && to.startsWith(step[1] + (step[2] === '--' ? '++' : '--')))
     return step[1] + (step[2] === '--' ? ' 应递增，却写成递减' : ' 应递减，却写成递增');
-  if (/[<>!=]=?/.test(from) && /[<>!=]=?/.test(to)) return '比较条件写错';
+  if (from + ';' === to) return '缺少行末分号';
+  if (from.includes('-=') && from.replace('-=', '+=') === to) return '应累加，却写成了累减';
+  if (/[<>]|[!=]=/.test(from) && /[<>]|[!=]=/.test(to)) return '比较条件写错';
+  if (/^\w+=(?!=)/.test(from) && from.split('=')[0] === to.split('=')[0]) return '赋值表达式写错';
   return card.verdict || '需修改';
 }
 
@@ -46,35 +49,40 @@ function HighlightedCode({code, blanks, cards, source}) {
     : line}{i < lines.length-1 ? '\n' : ''}</span>)}</pre>;
 }
 
-function Exercise({data}) {
+function titleOf(text) {
+  return (text || '代码填空练习').split(/[；;]/).slice(0, 2).join('、');
+}
+
+function when(date) {
+  return new Date(date).toLocaleString('zh-CN', {
+    year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false,
+  });
+}
+
+function useRecord(path) {
+  const [result, setResult] = useState(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(path, {cache:'no-store', signal:controller.signal}).then(response => {
+      if (!response.ok) throw Error();
+      return response.json();
+    }).then(data => setResult({path, data})).catch(() => {
+      if (!controller.signal.aborted) setResult({path, error:true});
+    });
+    return () => controller.abort();
+  }, [path]);
+  return result?.path === path ? result : {};
+}
+
+function Attempt({id}) {
+  const {data, error} = useRecord('/api/chat/mistakes/' + encodeURIComponent(id));
+  if (!data) return <p role="status">{error ? '读取失败，请重新展开详情。' : '正在读取本次作答…'}</p>;
   const {cards, task, evidence, corrected} = data;
-  const {runs, blanks, source, submission} = evidence;
-  const [open, setOpen] = useState(false);
-  const date = new Date(data.created_at).toLocaleDateString('zh-CN',{year:'numeric',month:'long',day:'numeric'});
-  const title = (task['计算与统计口径'] || '代码填空练习').split(/[；;]/).slice(0,2).join('、');
-  return <article className="rp-paper">
-    <div className="rp-core">
-      <div className="rp-meta">
-        <span className="rp-lang">{submission.language === 'c' ? 'C 语言' : 'Python'}</span>
-        <span>填空题</span><span>·</span><time>{date}</time>
-        <span className="rp-pass">✓ 修正版通过</span>
-      </div>
-      <h2>{title}</h2>
-      <div className="rp-count">共 {blanks.length} 空，<strong>{cards.length} 处需修改</strong></div>
-      <ul>{cards.map(c => <li key={c.id}>
-        <span className="rp-index">空 {c.id}</span><b>{point(c)}</b><Change card={c}/>
-      </li>)}</ul>
-    </div>
-    <button type="button" className="rp-toggle" aria-expanded={open} aria-controls="rp-detail" onClick={event=>{
-      const button = event.currentTarget;
-      setOpen(!open);
-      if (!open) requestAnimationFrame(()=>button.scrollIntoView({block:'start'}));
-    }}>
-      {open ? '收起详情' : '查看错题详情'}<span aria-hidden="true">⌄</span>
-    </button>
-    <div id="rp-detail" hidden={!open}>
+  const {runs, blanks, source} = evidence;
+  const title = titleOf(typeof task === 'string' ? task : task?.['计算与统计口径']);
+  return <>
       <details><summary>题目要求与原始作答</summary>
-        <p>本题要求{title.replace('、','，然后').replace('首尾对调逆序','将数组首尾对调，实现逆序').replace(/[。.]$/, '')}。</p>
+        <p>本题要求{title.replace(/[。.]$/, '')}。</p>
         <HighlightedCode code={source} blanks={blanks} source={source}/>
       </details>
       <details className="rp-analysis">
@@ -91,31 +99,63 @@ function Exercise({data}) {
         <HighlightedCode code={corrected} blanks={blanks} cards={cards} source={source}/>
       </details>}
       <details><summary>沙箱验证详情 · {runs.length} 次试跑</summary><pre>{data.details}</pre></details>
+  </>;
+}
+
+function Exercise({data}) {
+  const {cards, attempts, question} = data;
+  const [open, setOpen] = useState(false);
+  const [attempt, setAttempt] = useState(attempts[0].id);
+  const latest = attempts[0].created_at;
+  const detailId = 'rp-detail-' + question;
+  return <article className="rp-paper">
+    <div className="rp-core">
+      <div className="rp-meta">
+        <span className="rp-lang">{data.language === 'c' ? 'C 语言' : 'Python'}</span>
+        <span>填空题</span><time dateTime={latest}>最近出错 {when(latest)}</time>
+        <span className="rp-pass">✓ 修正版通过</span>
+      </div>
+      <h2>{titleOf(data.title)}</h2>
+      <div className="rp-count">共 {data.blanks} 空 · 累计做错 <strong>{attempts.length} 次</strong> · 涉及 {cards.length} 个空位</div>
+      <ul>{cards.map(c => <li key={c.id}>
+        <span className="rp-index">空 {c.id}</span><b>{point(c)}</b>
+        <span className="rp-times">{c.occurrences} 次</span><Change card={c}/>
+      </li>)}</ul>
+    </div>
+    <button type="button" className="rp-toggle" aria-expanded={open} aria-controls={detailId}
+      onClick={() => setOpen(!open)}>
+      {open ? '收起详情' : '查看错题详情'}<span aria-hidden="true">⌄</span>
+    </button>
+    <div id={detailId} className="rp-detail" hidden={!open}>
+      {open && <>
+        {attempts.length > 1 && <label className="rp-history">查看作答
+          <select value={attempt} onChange={e => setAttempt(e.target.value)}>
+            {attempts.map((a, i) => <option key={a.id} value={a.id}>
+              {i === 0 ? '最近一次' : '第 ' + (attempts.length - i) + ' 次'} · {when(a.created_at)}
+            </option>)}
+          </select>
+        </label>}
+        <Attempt key={attempt} id={attempt}/>
+      </>}
     </div>
   </article>;
 }
 
 export default function ReviewPreview({logo}) {
-  const [data, setData] = useState();
-  const [error, setError] = useState(false);
-  useEffect(()=>{
-    document.title = '错题卡片 · VisionSoul';
-    fetch('/api/chat/review-preview',{cache:'no-store'}).then(r=>{
-      if (!r.ok) throw Error();
-      return r.json();
-    }).then(setData).catch(()=>setError(true));
-  },[]);
+  const {data, error} = useRecord('/api/chat/mistakes');
+  useEffect(() => { document.title = '错题卡片 · VisionSoul'; }, []);
   return <div className="rp-page">
     <header className="topbar">
       <a className="brand" href="/app/"><span className="brand-mark">{logo}</span>VisionSoul</a>
       <a href="/app/" className="review-entry">← 工作台</a>
     </header>
     <main>
-      <h1>错题卡片 <small>预览</small></h1>
-      <p className="rp-intro">最近一道错题 · 来自本机讲解记录</p>
-      {data ? <Exercise data={data}/> : <div className="rp-paper rp-core" role="status">
-        {error ? '读取失败，请刷新页面重试。' : data === null ? '暂无符合条件的记录。完成一次填空题讲解后，可以在这里回看。' : '正在读取本机记录…'}
-      </div>}
+      <h1>错题卡片 {data && <small>{data.profile === 'test' ? '测试库' : '个人错题库'}</small>}</h1>
+      {data && <p className="rp-intro">共 {data.items.length} 道错题 · 按最近出错时间排序</p>}
+      {data?.items.length ? data.items.map(item => <Exercise key={item.question} data={item}/>)
+        : <div className="rp-paper rp-core" role="status">
+          {error ? '读取失败，请刷新页面重试。' : data ? '还没有错题。沙箱确认的填空错误会自动收录到这里。' : '正在读取本机记录…'}
+        </div>}
     </main>
   </div>;
 }

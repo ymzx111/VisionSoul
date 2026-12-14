@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.core.config import Settings, get_settings
 from app.core.chat_space import ChatSpace, WORK_PROMPT
 from app.core.persona import PERSONA_ID, PERSONA_NAME, PERSONA_STYLE, load_persona
-from app.services.mistake_memory import collect_mistakes
+from app.services.mistake_memory import collect_mistakes, list_mistakes, mistake_attempt
 from app.services.role_store import RoleStore
 from app.services.chat import ChatService, LOCKS
 from app.services.chat_store import ChatStore, ChatConflict
@@ -119,6 +119,25 @@ def open_store(settings: Settings) -> ChatStore:
     except (OSError, sqlite3.Error) as exc:
         raise HTTPException(503, "本机聊天记录暂不可用，请确认存储目录可写。") from exc
     return store
+
+
+@router.get("/mistakes", summary="本机错题卡片列表")
+def mistake_library(settings: Annotated[Settings, Depends(get_settings)]):
+    try:
+        return {"profile": settings.mistake_profile, "items": list_mistakes(settings)}
+    except (sqlite3.Error, OSError) as exc:
+        raise HTTPException(503, "暂时无法读取本机错题库。") from exc
+
+
+@router.get("/mistakes/{submission_id}", summary="查看单次作答的错题讲解和沙箱证据")
+def mistake_detail(submission_id: str, settings: Annotated[Settings, Depends(get_settings)]):
+    try:
+        attempt = mistake_attempt(settings, submission_id)
+    except (sqlite3.Error, OSError, ValueError) as exc:
+        raise HTTPException(503, "暂时无法读取本次作答。") from exc
+    if attempt is None:
+        raise HTTPException(404, "当前错题库中没有这次作答。")
+    return attempt
 
 
 @router.get("/review-preview", summary="只读预览最近一道有实测证据的错题")

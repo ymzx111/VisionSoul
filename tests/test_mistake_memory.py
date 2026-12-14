@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 from app.core.config import Settings
-from app.services.mistake_memory import collect_mistakes
+from app.services.mistake_memory import collect_mistakes, list_mistakes, mistake_attempt
 
 
 class MistakeMemoryTests(unittest.TestCase):
@@ -79,6 +79,31 @@ class MistakeMemoryTests(unittest.TestCase):
         self.assertEqual(previous_video_reading(self.settings, "v"), {1: "if(x > 1)"})
         self.assertEqual(previous_video_reading(self.settings, "other"), {})
         self.assertEqual(previous_video_reading(self.settings.model_copy(update={"mistake_profile":"personal"}), "v"), {})
+
+    def test_library_groups_history_and_keeps_profiles_isolated(self):
+        personal = self.settings.model_copy(update={"mistake_profile":"personal"})
+        self.assertEqual(list_mistakes(self.settings), [])
+        self.assertFalse(self.path.exists())
+        self.record()
+        self.evidence["submission"]["id"] = "second"
+        self.row["answer"] = self.card["answer"] = "3"
+        self.evidence["source"] = "print(3)"
+        self.record()
+        self.record()
+        items = list_mistakes(self.settings)
+        self.assertEqual(len(items), 1)
+        self.assertEqual([a["id"] for a in items[0]["attempts"]], ["second", "first"])
+        self.assertEqual(items[0]["cards"][0]["occurrences"], 2)
+        self.assertEqual(items[0]["cards"][0]["answer"], "3")
+        self.assertNotIn("evidence", items[0])
+        self.assertEqual(mistake_attempt(self.settings, "first")["evidence"]["source"], "print(1)")
+        self.assertEqual(mistake_attempt(self.settings, "second")["evidence"]["source"], "print(3)")
+        self.assertIsNone(mistake_attempt(personal, "first"))
+        self.assertEqual(list_mistakes(personal), [])
+        self.assertFalse(personal.mistake_database_path.exists())
+        self.evidence["submission"]["id"] = "third"
+        collect_mistakes(self.settings, self.view, "print(___1___)", task_note="another task")
+        self.assertEqual([q["title"] for q in list_mistakes(self.settings)], ["another task", ""])
 
     def test_storage_error_does_not_break_delivery(self):
         self.path.mkdir()

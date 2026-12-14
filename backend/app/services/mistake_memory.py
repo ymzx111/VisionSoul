@@ -146,3 +146,61 @@ def collect_mistakes(settings, view, template, *, request_id=None, reply="", tas
                                [(key, *entry) for entry in entries])
     except Exception as error:
         logger.warning("本次错题未写入本地库 (%s)", type(error).__name__)
+
+
+def _library_connection(settings):
+    path = settings.mistake_database_path.resolve()
+    db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)
+    db.row_factory = sqlite3.Row
+    return db
+
+
+def list_mistakes(settings):
+    """Group by the collector's question key. Keep full source and runs out of the list."""
+    if not settings.mistake_database_path.is_file():
+        return []
+    questions = {}
+    with closing(_library_connection(settings)) as db:
+        rows = db.execute("""
+            SELECT a.question, a.submission_id, a.recorded_at, m.slot,
+                   coalesce(json_extract(a.snapshot, '$.task.计算与统计口径'),
+                            CASE WHEN json_type(a.snapshot, '$.task') = 'text'
+                                 THEN json_extract(a.snapshot, '$.task') END, '') AS title,
+                   json_extract(a.snapshot, '$.evidence.submission.language') AS language,
+                   json_array_length(a.snapshot, '$.evidence.blanks') AS blanks,
+                   json_extract(c.value, '$.answer') AS answer,
+                   json_extract(c.value, '$.replacement') AS replacement,
+                   json_extract(c.value, '$.verdict') AS verdict
+            FROM attempts a JOIN mistakes m ON m.attempt = a.id
+            JOIN json_each(a.snapshot, '$.cards') c ON json_extract(c.value, '$.id') = m.slot
+            ORDER BY a.recorded_at DESC, a.rowid DESC, m.slot
+        """)
+        for row in rows:
+            key = row["question"]
+            if key not in questions:
+                questions[key] = dict(question=key, title=row["title"], language=row["language"],
+                                      blanks=row["blanks"], attempts=[], cards={})
+            item = questions[key]
+            attempts = item["attempts"]
+            if not attempts or attempts[-1]["id"] != row["submission_id"]:
+                attempts.append(dict(id=row["submission_id"], created_at=row["recorded_at"]))
+            slot = row["slot"]
+            if slot not in item["cards"]:
+                item["cards"][slot] = dict(id=slot, answer=row["answer"], replacement=row["replacement"],
+                                           verdict=row["verdict"], occurrences=0)
+            item["cards"][slot]["occurrences"] += 1
+    for item in questions.values():
+        item["cards"] = sorted(item["cards"].values(), key=lambda c: c["id"])
+    return list(questions.values())
+
+
+def mistake_attempt(settings, submission_id):
+    if not settings.mistake_database_path.is_file():
+        return None
+    with closing(_library_connection(settings)) as db:
+        row = db.execute("SELECT snapshot, recorded_at FROM attempts WHERE submission_id=?",
+                         (submission_id,)).fetchone()
+    if not row:
+        return None
+    snapshot = json.loads(row["snapshot"])
+    return {**snapshot, "created_at": row["recorded_at"]}
