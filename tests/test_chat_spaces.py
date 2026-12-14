@@ -462,6 +462,7 @@ class ChatSpaceTests(unittest.TestCase):
             cards = replay["local_source"]["fill_review_view"]["cards"]
             self.assertEqual([c["classification"] for c in cards], ["candidate", "candidate"])
             self.assertTrue(all("ai_context" not in c for c in cards))
+            self.assertIsNone(api.get("/api/chat/review-preview").json())
             self.assertEqual(len(self.calls), 1)
 
     def setUp(self):
@@ -730,6 +731,11 @@ class ChatSpaceTests(unittest.TestCase):
             self.assertEqual([runs[0]["status"], runs[-1]["status"]], ["mismatch","passed"])
             self.assertTrue(all(r["cases"][0]["expected"] == "120" for r in runs))
             self.assertEqual(view["cards"][0]["ai_context"], context)
+            preview = api.get("/api/chat/review-preview").json()
+            self.assertEqual(preview["cards"][0]["context"], context)
+            self.assertEqual(preview["evidence"], view["evidence"])
+            self.assertIn("fact", preview["corrected"])
+            self.assertNotIn("path", preview)
             self.assertTrue(api.post("/api/chat/messages", json=request).json()["replayed"])
             self.assertEqual(len(self.calls), 1)
 

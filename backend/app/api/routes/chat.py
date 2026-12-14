@@ -120,6 +120,12 @@ def open_store(settings: Settings) -> ChatStore:
     return store
 
 
+@router.get("/review-preview", summary="只读预览最近一道有实测证据的错题")
+def review_preview(settings: Annotated[Settings, Depends(get_settings)]):
+    from app.services.review_preview import latest_preview
+    return latest_preview(open_store(settings))
+
+
 @router.get("/status", summary="查看伙伴配置（不调用模型）")
 def chat_status(settings: Annotated[Settings, Depends(get_settings)], space: ChatSpace = "companion") -> dict:
     open_store(settings)

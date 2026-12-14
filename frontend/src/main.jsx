@@ -4,6 +4,7 @@ import { createMediaWorkflow } from './media-workflow.mjs';
 import MediaWorkspace from './MediaWorkspace.jsx';
 import FillAnalysisPanel from './FillAnalysisPanel.jsx';
 import BillingBadge from './BillingBadge.jsx';
+import ReviewPreview from './ReviewPreview.jsx';
 import './style.css';
 import './fill-analysis.css';
 
@@ -47,6 +48,7 @@ function App() {
       <a href="/app/" className="brand" aria-label="VisionSoul 工作台"><span className="brand-mark"><Leaf/></span><span>VisionSoul</span></a>
       <div className="flex items-center gap-5">
         <BillingBadge/>
+        <a href="/app/?review=preview" target="_blank" rel="noopener" className="review-entry">错题卡片 ↗</a>
         <span className="model-state"><span className={`status-dot ${configured ? 'is-ready' : ''}`}/>{configured ? 'DeepSeek Flash · 已配置' : state.image.configError ? '后端连接待检查' : configured === false ? '模型待配置' : '正在检查配置'}</span>
         <a className="docs-link" href="/docs" target="_blank" rel="noreferrer">接口文档 ↗</a>
       </div>
@@ -79,4 +81,5 @@ function App() {
   </div>;
 }
 
-createRoot(document.getElementById('root')).render(<App/>);
+const preview = new URLSearchParams(location.search).get('review') === 'preview';
+createRoot(document.getElementById('root')).render(preview ? <ReviewPreview logo={<Leaf/>}/> : <App/>);
