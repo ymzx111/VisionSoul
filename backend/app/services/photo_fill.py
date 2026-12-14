@@ -1095,6 +1095,14 @@ def _wasi_line_reader(template: str) -> Callable[[str], str] | None:
     return prepare
 
 
+def unmapped_video_labels(fill: PhotoFill) -> set[int]:
+    if fill.language != "c":
+        return set()
+    labels = {int(match[1].translate(_CIRCLED)) for token in TEMPLATE_TOKEN["c"].finditer(fill.template)
+              if token[0].startswith("//") and (match := _END_LABEL.fullmatch(token[0]))}
+    return labels.difference(fill.numbers)
+
+
 def invalid_video_fragment(value: str) -> bool:
     tokens = source_tokens(value, "c")
     return not tokens or any(re.fullmatch(r"__+(?:\d+|[oO])__+", token) or
@@ -1202,6 +1210,14 @@ def verify_photo_fill(settings: Settings, fill: PhotoFill, test: PythonTest,
 
     prepare = _wasi_line_reader(fill.template) if fill.language == "c" else None
     note = "本机 WASI 不支持 gets，原答与对照试跑统一用 fgets 限长读取并去除换行，保留原填内容。" if prepare else ""
+    # An unbound label has no reliable reference. Keep the corrected self-test
+    # available, but don't attribute compiler errors to a partial transcription.
+    if video_reply and (missing := unmapped_video_labels(fill)):
+        start = perf_counter()
+        corrected = run_corrected(test)
+        note = f"录屏中空位 {blank_labels(missing)} 未能对应代码位置，原答未验证。"
+        result = trial_summary("修正版", corrected, start)
+        return corrected, [("原答待核对", note), ("实测试跑证据", evidence_text([result]))]
     incomplete = fill.missing | fill.uncertain
     template, references = fill.template, fill.references
     provisional = None
@@ -1229,7 +1245,8 @@ def verify_photo_fill(settings: Settings, fill: PhotoFill, test: PythonTest,
                     else run_python_sandbox(settings, source, test))
 
     analysis = analyze_fill(settings, fill.language, template, fill.answers, references, test, task,
-                            max_runs=MAX_RUNS - 1, prepare_c=prepare, provisional_run=provisional, photo_lines=True)
+                            max_runs=MAX_RUNS - 1, prepare_c=prepare, provisional_run=provisional, photo_lines=True,
+                            video_lines=bool(video_reply) and fill.language == "c")
     probes = _video_limit_probes(settings, fill, test, video_reply, analysis.report) if not prepare else {}
     start = perf_counter()
     corrected = run_corrected(test)

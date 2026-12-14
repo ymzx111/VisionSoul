@@ -102,6 +102,89 @@ class FillAnalysisTests(unittest.TestCase):
             fill.contexts["2"] = bad
             self.assertEqual(_slot_context(fill, card, source), "")
 
+    def test_scrolling_video_restores_only_observed_control_and_labelled_declaration(self):
+        from app.services.videos import _align_video_conditions, _bind_scrolling_c_slots
+        from app.services.photo_fill import parse_photo_fill
+
+        data = dict(language="c", template="int max = a[0]; // 填空题2\n/*[4]*/\n    max=a[i];",
+                    answers={"4":"a[i] < max"}, references={"2":"int max = a[0];", "4":"if(a[i]>max)"})
+        obs = [dict(description="空4：`if (a[i] < max)` 后标 // 填空题4")]
+        aligned = _align_video_conditions(_bind_scrolling_c_slots(data, obs))
+        draft = parse_photo_fill(json.dumps(aligned))
+        self.assertEqual(draft.answers, {2:"int max = a[0];", 4:"a[i] < max"})
+        self.assertEqual(draft.references[4], "a[i]>max")
+        self.assertIn("if (/*[4]*/)", draft.template)
+        self.assertFalse(draft.uncertain)
+        for observations in ([], [dict(description="空4：`if (a[i] > max)`")],
+                             [dict(description=obs[0]["description"], uncertain=True)]):
+            unconfirmed = _bind_scrolling_c_slots(data, observations)
+            self.assertEqual(unconfirmed["uncertain"], [4])
+            self.assertEqual(unconfirmed["template"], data["template"])
+
+    def test_scrolling_video_uncertain_wrapper_requires_whole_source_match(self):
+        from app.services.videos import _bind_scrolling_c_slots
+        data = dict(language="c", template="int main(){\n/*[1]*/\n return 1;\nreturn 0;}",
+                    answers={"1":"3<2"}, references={"1":"3>2"})
+        obs = [dict(description="空1：`if(3<2)`", uncertain=True)]
+        reply = "[文件名: main.c]\n```c\nint main(){if(3>2) return 1; return 0;}\n```"
+        bound = _bind_scrolling_c_slots(data, obs, reply)
+        self.assertIn("if (/*[1]*/)", bound["template"])
+        self.assertEqual(bound["answers"], data["answers"])
+        self.assertEqual(bound["uncertain"], [])
+        self.assertEqual(_bind_scrolling_c_slots(data, obs, reply.replace("return 0", "return 2"))["uncertain"], [1])
+        self.assertEqual(_bind_scrolling_c_slots(dict(data, uncertain=[1]), obs, reply)["uncertain"], [1])
+
+    def test_scrolling_video_leaves_existing_wrappers_strings_and_doubts_alone(self):
+        from app.services.videos import _bind_scrolling_c_slots
+        template = 'puts("// 填空题1");\nint n=0; // 填空题2\nif (/*[3]*/) x++;'
+        data = dict(language="c", template=template, answers={"3":"n<5"}, uncertain=[2])
+        self.assertEqual(_bind_scrolling_c_slots(data, [dict(description="空3：`if (n<5)`")]), data)
+
+    def test_video_trailing_markers_do_not_duplicate_expressions(self):
+        from app.services.videos import _align_video_conditions
+        data = dict(language="c", template="while(n > 0) { /*[1]*/\n digit = n % 10; /*[2]*/\n}",
+                    answers={"1":"n>0","2":"n%10"})
+        fixed = _align_video_conditions(data)
+        self.assertEqual(fixed["template"], "while(/*[1]*/) {\n digit = /*[2]*/;\n}")
+        other = dict(data, answers={"1":"n<0","2":"n+1"})
+        self.assertEqual(_align_video_conditions(other), other)
+
+    def test_video_unbound_label_keeps_corrected_test_without_false_mistakes(self):
+        from app.services.photo_fill import PhotoFill, verify_photo_fill
+        from app.services.videos import _suspect_video_slots
+        from app.services.python_sandbox import PythonCheck, PythonTest
+        template = 'puts("// 填空题8");\n/*[1]*/ // 填空题1\nx++; // 填空题2'
+        fill = PhotoFill("c", template, {1:"x++;"}, frozenset(), {1:"x++;"}, frozenset({1}))
+        self.assertEqual(_suspect_video_slots(fill), {2})
+        with patch("app.services.photo_fill.analyze_fill") as analyze:
+            check, review = verify_photo_fill(self.settings, fill, PythonTest(),
+                lambda _: PythonCheck(status="passed", detail="ok"), "", video_reply="video")
+        analyze.assert_not_called()
+        self.assertEqual(check.status, "passed")
+        self.assertIn("[2]", review[0][1])
+
+    def test_video_joint_pass_preserves_independent_line_probes(self):
+        from app.services.fill_analysis import analyze_fill
+        from app.services.python_sandbox import PythonCheck, PythonTest, CaseResult
+
+        def result(actual):
+            status = "passed" if actual == "8\n5\n" else "mismatch"
+            case = CaseResult(name="pair", stdin="3 5", stdout=actual, expected="8\n5\n", status=status)
+            return PythonCheck(status=status, detail=status, case_results=[case], phase="run")
+
+        for first, second, verdict in [("8\n3\n", "-2\n5\n", "line"),
+                                       ("8\n3\n", "8\n3\n", "combination"),
+                                       ("8\n2\n", "-2\n5\n", "combination")]:
+            with patch("app.services.fill_analysis.run_c_sandbox",
+                       side_effect=map(result, ("-2\n3\n", first, second, "8\n5\n"))):
+                analysis = analyze_fill(self.settings, "c", "int x=/*[1]*/, y=/*[2]*/;",
+                    {1:"a-b", 2:"a<b?a:b"}, {1:"a+b", 2:"a>b?a:b"},
+                    PythonTest(cases=[dict(name="pair", stdin="3 5", expected="8\n5\n")]),
+                    photo_lines=True, video_lines=True)
+            self.assertEqual([r["attribution"] for r in analysis.report["blanks"]], [verdict]*2)
+            if verdict == "line":
+                self.assertEqual([r["supporting_run"] for r in analysis.report["blanks"]], [1, 2])
+
     def test_video_limit_isolates_only_against_passing_reference(self):
         from app.services.photo_fill import PhotoFill, verify_photo_fill
         from app.services.fill_analysis import PythonCheck, PythonTest

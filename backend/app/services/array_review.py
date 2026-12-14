@@ -1,8 +1,8 @@
-"""Independent stdin oracles for supported C array reversal exercises."""
+"""Independent stdin oracles for supported C array exercises."""
 import json
 import re
 
-from app.services.source_files import FENCE_BLOCK
+from app.services.source_files import FENCE_BLOCK, parse_task_checklist
 from app.services.python_sandbox import CaseSpec
 from app.services.fill_analysis import TEMPLATE_TOKEN
 
@@ -55,14 +55,70 @@ def _expected(fmt, values):
             + fmt[7 + n % 2] % n)
 
 
+def _review_array_statistics(reply, test, code, block):
+    """Independently check the three-line sum / maximum / even count contract."""
+    task = parse_task_checklist(reply)
+    if not task:
+        return reply, test
+    inputs = re.sub(r"\s+", "", task["输入来源与字段"])
+    rule = re.sub(r"\s+", "", task["计算与统计口径"])
+    output = re.sub(r"\s+", "", task["输出格式要求"])
+    # Match the three operations in order; qualifiers such as "positive only"
+    # or "distinct" must not be silently treated as whole-array statistics.
+    operations = (r"(?:计算|统计)?(?:数组|全部|所有)?(?:元素)?(?:总和|之和|求和)(?:累加(?:全部元素)?)?"
+                  r"[、,，;；](?:取|求)?最大值(?:为(?:全部元素中)?最大值)?"
+                  r"[、,，;；和及](?:统计)?偶数(?:个数|数量)?(?:[为按]余数?0(?:的个数|计数))?[。.]?")
+    if ("n个整数" not in inputs or task["字段分隔符"] not in {"空白", "换行"}
+            or not re.fullmatch(operations, rule)
+            or not re.search(r"(?:总和|元素之和|sum|total)[、,，](?:最大值|max)[、,，和及](?:偶数个数|偶数数量|even)", output)
+            or not re.search(r"逐行|三行|3行|换行|各占一行", output)
+            or re.search(r"去重|不重复|不同的|非零|正偶数|下标|位置|不含|排除|忽略|绝对值|多组|取模|分组|过滤|奇数|倒序|逆序",
+                         str(task))):
+        return reply, test
+    clean = TEMPLATE_TOKEN["c"].sub(lambda m: " " if m[0].startswith(("//", "/*")) else m[0], code)
+    arrays = re.findall(r"\bint\s+\w+\s*\[\s*([1-9]\d{0,5})\s*\]", clean)
+    formats = re.findall(r'\bprintf\s*\(\s*"([^"]*)"', clean)
+    if (len(arrays) != 1 or formats != [r"%d\n"] * 3
+            or len(re.findall(r"\b(?:printf|putchar|puts|fprintf)\s*\(", clean)) != 3):
+        return reply, test
+
+    updated = []
+    for case in test.cases:
+        parts = case.stdin.split()
+        if (not parts or not all(re.fullmatch(r"[+-]?[0-9]{1,9}", p) for p in parts)
+                or not re.fullmatch(r"-?\d+\r?\n-?\d+\r?\n-?\d+(?:\r?\n)?", case.expected or "")):
+            return reply, test
+        n, *values = map(int, parts)
+        if n != len(values) or not 1 <= n <= int(arrays[0]):
+            return reply, test
+        total = 0
+        for value in values:
+            total += value
+            if not -(2**31) <= total < 2**31:
+                return reply, test
+        # Count each element, including repeated values, negatives and zero.
+        expected = [total, max(values), sum(x % 2 == 0 for x in values)]
+        if list(map(int, case.expected.splitlines())) != expected:
+            case = case.model_copy(update={"expected": "".join(f"{v}\n" for v in expected),
+                                           "name": ("本机核算·" + (case.name or "数组统计"))[:40]})
+        updated.append(case)
+    if updated == test.cases:
+        return reply, test
+    payload = json.dumps([c.model_dump() for c in updated], ensure_ascii=False)
+    return (reply[:block.start("code")] + payload + "\n" + reply[block.end("code"):],
+            test.model_copy(update={"cases": updated}))
+
+
 def review_array_reply(reply, test, fill):
     if fill.language != "c" or not test.cases or test.approved_file:
         return reply, test
     blocks = list(FENCE_BLOCK.finditer(reply))
     source = next((b for b in blocks if b["language"] == "c"), None)
     cases = next((b for b in blocks if b["language"] == "visionsoul-cases"), None)
-    if not source or not cases or "逆序" not in fill.template:
+    if not source or not cases:
         return reply, test
+    if "逆序" not in fill.template:
+        return _review_array_statistics(reply, test, source["code"], cases)
     fmt = _formats(source["code"])
     if not fmt:
         return reply, test

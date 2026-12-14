@@ -209,6 +209,98 @@ def _video_slot_check(fill, observations, prior=None, previous=None):
     return fill, indices
 
 
+def _bind_scrolling_c_slots(fill, observations, reply=""):
+    """Keep statement boundaries from numbered C lines and independent frame readings."""
+    from app.services.fill_analysis import TEMPLATE_TOKEN, marker_matches
+    from app.services.photo_fill import _CIRCLED, _END_LABEL, source_tokens
+
+    template = fill.get("template")
+    if (fill.get("language") != "c" or not isinstance(template, str)
+            or not isinstance(fill.get("answers"), dict) or not isinstance(fill.get("uncertain", []), list)):
+        return fill
+    answers = fill["answers"].copy()
+    doubts = set(map(str, fill.get("uncertain", [])))
+    observed, tentative = {}, {}
+    for obs in observations if isinstance(observations, list) else []:
+        if not isinstance(obs, dict):
+            continue
+        readings = tentative if obs.get("uncertain") else observed
+        for hit in _OBSERVED_SLOT.finditer(str(obs.get("description", ""))):
+            readings.setdefault(hit[1], set()).add(hit[2] or hit[3])
+
+    # A visible labelled statement can survive even if its answers entry was omitted.
+    # Do not take text from the proposed solution or from a C string literal.
+    markers = list(marker_matches(template, "c"))
+    marked = {m[1] or m[2] for m in markers}
+    labelled = {}
+    for token in TEMPLATE_TOKEN["c"].finditer(template):
+        if token[0].startswith("//") and (label := _END_LABEL.fullmatch(token[0])):
+            key = label[1].translate(_CIRCLED)
+            line = template[template.rfind("\n", 0, token.start())+1:token.start()].strip()
+            labelled.setdefault(key, []).append(line)
+    for key, lines in labelled.items():
+        if key in marked or key in doubts or len(lines) != 1 or str(answers.get(key, "")).strip():
+            continue
+        line = lines[0]
+        if (re.fullmatch(r"(?:int|long|double|float|char)\s+\w+\s*=\s*[^;{}]+;", line)
+                and not list(marker_matches(line, "c"))):
+            answers[key] = line
+
+    # When a whole-line marker contains only a predicate, retain the observed
+    # control keyword outside the slot. Never infer it from the corrected code.
+    edits, pending = [], set()
+    uncertain = list(fill.get("uncertain", []))
+    for m in markers:
+        key = m[1] or m[2]
+        answer = answers.get(key)
+        if not isinstance(answer, str) or not answer.strip() or key in doubts:
+            continue
+        left = template[template.rfind("\n", 0, m.start())+1:m.start()]
+        right = template[m.end():].partition("\n")[0].split("//", 1)[0].strip()
+        if left.strip() or right not in ("", "{"):
+            continue
+        tokens = source_tokens(answer, "c")
+        if not tokens or tokens[0] in ("if", "while") or ";" in tokens:
+            continue
+        readings = observed.get(key) or tentative.get(key, ())
+        wrappers = {match[1] for value in readings
+                    if (match := re.fullmatch(r"\s*(if|while)\s*\((.+)\)\s*\{?\s*", value))
+                    and source_tokens(match[2], "c") == tokens}
+        if len(wrappers) == 1:
+            edits.append((m.start(), m.end(), f"{wrappers.pop()} ({m[0]})", int(key)))
+            if key not in observed:
+                pending.add(int(key))
+        elif any(t in tokens for t in ("==", "!=", "<", ">", "<=", ">=")):
+            uncertain.append(int(key))
+    def render(exclude=()):
+        text = fill["template"]
+        for start, end, replacement, number in reversed(edits):
+            if number not in exclude:
+                text = text[:start] + replacement + text[end:]
+        return text
+
+    template = render()
+    if pending:
+        # Frame uncertainty alone cannot establish a wrapper. Require an exact
+        # whole-program cross-check, keeping the student's own condition unchanged.
+        from app.services.photo_fill import _same_solution
+        from app.services.fill_analysis import filled_source, template_blanks
+        refs = fill.get("references")
+        try:
+            _, delivered = parse_generated_code_or_infer(reply)
+            blanks = template_blanks(template, "c")
+            if not isinstance(refs, dict) or not all(isinstance(refs.get(str(b.id)), str) for b in blanks):
+                raise ValueError("missing reference")
+            reference, _ = filled_source(template, blanks, {b.id: refs[str(b.id)] for b in blanks})
+            verified = _same_solution(reference, delivered, "c")
+        except ValueError:
+            verified = False
+        if not verified:
+            template = render(pending)
+            uncertain.extend(sorted(pending))
+    return {**fill, "template": template, "answers": answers, "uncertain": uncertain}
+
+
 def _align_video_conditions(fill):
     """Align a whole condition with a condition-only slot, without guessing missing text."""
     from app.services.fill_analysis import template_blanks
@@ -220,7 +312,29 @@ def _align_video_conditions(fill):
         blanks = template_blanks(template, "c")
     except ValueError:
         return fill
-    aligned = dict(fill)
+    # A trailing marker sometimes labels the preceding expression instead of
+    # replacing it. Relocate only an exact, complete predicate or assignment RHS.
+    from app.services.photo_fill import source_tokens
+    edits = []
+    for blank in blanks:
+        answer = fill["answers"].get(str(blank.id))
+        if not isinstance(answer, str) or not answer.strip():
+            continue
+        start = template.rfind("\n", 0, blank.start) + 1
+        prefix = template[start:blank.start]
+        suffix = template[blank.end:].partition("\n")[0].strip()
+        if suffix and not suffix.startswith("//"):
+            continue
+        match = (re.fullmatch(r"\s*(?:while|if)\s*\(([^;{}]+)\)\s*\{\s*", prefix)
+                 or re.fullmatch(r"\s*[A-Za-z_]\w*\s*=\s*([^;{}]+);\s*", prefix))
+        if match and source_tokens(match[1], "c") == source_tokens(answer, "c"):
+            edits.append((start + match.start(1), blank.end,
+                          template[blank.start:blank.end] + prefix[match.end(1):].rstrip()))
+    for start, end, text in reversed(edits):
+        template = template[:start] + text + template[end:]
+    if edits:
+        blanks = template_blanks(template, "c")
+    aligned = dict(fill, template=template)
     for field in ("answers", "references"):
         if not isinstance(fill.get(field), dict):
             continue
@@ -242,6 +356,7 @@ def _suspect_video_slots(draft):
     from app.services.fill_analysis import template_blanks
     if draft.language != "c":
         return set()
+    from app.services.photo_fill import unmapped_video_labels
     suspects = {n for n, value in draft.answers.items()
                 if re.search(r"(?<![=!<>+*/%&|^-])=(?!=)", value) and "==" in draft.references.get(n, "")}
     for blank in template_blanks(draft.template, "c"):
@@ -249,7 +364,7 @@ def _suspect_video_slots(draft):
                 and re.fullmatch(r"\w+\s*(?:\+\+|--)", draft.answers.get(blank.id, ""))
                 and not draft.references.get(blank.id, "").endswith(";")):
             suspects.add(blank.id)
-    return suspects | {blank.id for blank in template_blanks(draft.template, "c")
+    return suspects | unmapped_video_labels(draft) | {blank.id for blank in template_blanks(draft.template, "c")
             if draft.answers.get(blank.id, "").strip().isdecimal()
             and draft.references.get(blank.id, "").strip().isidentifier()
             and re.search(r"\bprintf\s*\([^;\n]*,\s*$", draft.template[:blank.start])}
@@ -548,6 +663,10 @@ class VideoService:
         if (short_video or use_detail) and not detailed:
             prompt += "\n本轮只有概览图，请依据可见内容作答。"
         if delivery and self.explain_code:
+            if not short_video:
+                parts.append({"type": "text", "text": "滚动 C 题逐个核对行尾编号，已填的声明行也要记录。"
+                              "观察写空号和反引号内的完整原句。条件只挖括号内部，模板保留 if/while、括号和花括号。"
+                              "若整行挖空，原答和参考都要保留整句。"})
             if previous:
                 parts.append({"type":"text","text":"本机有同一录屏的识读记录。本轮仍需独立逐帧转写，"
                               "特别留意常量和整行语句末尾的分号。请对照画面，不要推断学生本意。"})
@@ -607,7 +726,10 @@ class VideoService:
                             template = fill.get("template")
                             if isinstance(template, list) and all(isinstance(line, str) for line in template):
                                 fill["template"] = "\n".join(template)
-                            fill = _align_video_conditions(_video_fill_record(fill, raw["reply"]))
+                            fill = _video_fill_record(fill, raw["reply"])
+                            if not short_video:
+                                fill = _bind_scrolling_c_slots(fill, raw.get("observations"), raw["reply"])
+                            fill = _align_video_conditions(fill)
                             fill, conflicts = _video_slot_check(fill, raw.get("observations"), prior_answers,
                                                                 previous if fill.get("language") == "c" else None)
                             conflict_frames.update(conflicts)

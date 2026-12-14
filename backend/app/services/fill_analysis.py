@@ -231,7 +231,8 @@ def _isolated_line_changes(before, after):
 def analyze_fill(settings: Settings, language: Language, template: str, answers: dict[int, str],
                  references: dict[int, str], test: PythonTest, task: str = "", *, max_runs: int = MAX_RUNS,
                  prepare_c: Callable[[str], str] | None = None,
-                 provisional_run: Callable[[str], PythonCheck] | None = None, photo_lines=False) -> FillAnalysis:
+                 provisional_run: Callable[[str], PythonCheck] | None = None, photo_lines=False,
+                 video_lines=False) -> FillAnalysis:
     started = perf_counter()
     template = template.replace("\r\n", "\n").replace("\r", "\n")
     blanks = template_blanks(template, language)
@@ -347,6 +348,14 @@ def analyze_fill(settings: Settings, language: Language, template: str, answers:
     unique_lines = {n: (index, text) for n, (index, fixes) in line_probes.items()
                     for key, text in fixes.items()
                     if sum(key in other for _, other in line_probes.values()) == 1}
+    # A passing pair confirms the group, but cannot erase disjoint single-slot
+    # evidence. Require every member to repair separate output lines with no regressions.
+    independent_group = False
+    if video_lines and joint_probe is not None:
+        group = runs[joint_probe]["compared"]
+        if all(n in unique_lines for n in group):
+            fixes = [set(line_probes[n][1]) for n in group]
+            independent_group = sum(map(len, fixes)) == len(set().union(*fixes))
     passing = next((index for index, item in enumerate(runs) if item["status"] == "passed"), None)
     unique_recoveries = {number: probe[1] - set().union(*(other[1] for key, other in changed_probes.items() if key != number))
                          for number, probe in changed_probes.items()}
@@ -383,7 +392,8 @@ def analyze_fill(settings: Settings, language: Language, template: str, answers:
             status = "suspect"
             reason = "其他空位保持不变，单独替换本空使 " + "、".join(runs[supporting_run]["cases"][index]["name"] for index in sorted(recovered)) + " 从失败变为通过，未破坏原已通过的用例。"
             hint = f"本空对列出的用例有独立影响，建议将 {short(answers[number])} 改为 {short(references[number])} 后复验。"
-        elif number in unique_lines and joint_probe is None:
+        elif number in unique_lines and (joint_probe is None or
+                                        (independent_group and number in runs[joint_probe]["compared"])):
             supporting_run, reason = unique_lines[number]
             status = "line_fixed"
             hint = "单改本空恢复了对应输出行，其他输出仍需分别检查。"
