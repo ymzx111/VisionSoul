@@ -61,7 +61,9 @@ def recover_reverse_delivery(reply):
     Only the delivered solution is changed. Never infer a student answer from it.
     """
     task = parse_task_checklist(reply)
-    if not task or not all(word in task["计算与统计口径"] for word in ("逆序", "偶数", "最大", "奇偶")):
+    if not task or not all(word in task["计算与统计口径"] for word in ("逆序", "偶数", "最大")):
+        return reply
+    if "奇偶" not in task["计算与统计口径"] and "奇偶" not in task["输出格式要求"]:
         return reply
     blocks = list(FENCE_BLOCK.finditer(reply))
     if (len(blocks) not in (1, 2) or blocks[0]["language"] != "c"
@@ -170,6 +172,173 @@ def _review_array_statistics(reply, test, code, block):
             test.model_copy(update={"cases": updated}))
 
 
+def review_count_max(reply, fill):
+    """Check a threshold count, sum, maximum and parity from the stated output labels."""
+    if not fill or fill.language != "c" or fill.missing or fill.uncertain:
+        return reply
+    from app.services.fill_analysis import filled_source, template_blanks
+    from app.services.local_ide import split_model_cases
+    original, _ = filled_source(fill.template, template_blanks(fill.template, "c"), fill.answers)
+    blocks = list(FENCE_BLOCK.finditer(reply))
+    if not blocks or blocks[0]["language"] != "c" or len(blocks) > 2:
+        return reply
+    if len(blocks) == 2 and blocks[1]["language"] != "visionsoul-cases":
+        return reply
+    source = blocks[0]
+    code = source["code"]
+    pattern = r'\bprintf\s*\(\s*("(?:\\.|[^"\\])*")\s*[,)]'
+    raw = list(re.finditer(pattern, original))
+    out = list(re.finditer(pattern, code))
+    if len(raw) != 7 or len(out) != 7:
+        return reply
+    try:
+        fmt = [json.loads(m[1]) for m in raw]
+    except ValueError:
+        return reply
+    threshold = re.search(r"大于\s*(-?\d{1,8})\s*的个数", fmt[2])
+    if not threshold or not all(label in s for label, s in zip(
+            ("输入", "输入", "大于", "总和", "最大值", "是偶数", "是奇数"), fmt)):
+        return reply
+    if any(s.count("%") != n or s.count("%d") != n for s,n in zip(fmt, (0,1,1,1,1,1,1))):
+        return reply
+    def normalize(text):
+        return re.sub(r"\s+", "", text.replace("：", ":"))
+    # The original output label is part of the question, not an editable
+    # answer. A generated minimum label must not reverse the grading target.
+    label_drift = ("最小值" in out[4][1] and "最大值" in raw[4][1]
+                   and normalize(out[4][1].replace("最小值", "最大值")) == normalize(raw[4][1])
+                   and re.match(r"\s*max\s*\)", original[raw[4].end():])
+                   and re.match(r"\s*max\s*\)", code[out[4].end():]))
+    if any(normalize(a[1]) != normalize(b[1]) and not (i == 4 and label_drift)
+           for i, (a, b) in enumerate(zip(raw, out))):
+        return reply
+    clean = TEMPLATE_TOKEN["c"].sub(lambda m: " " if m[0].startswith(("//", "/*")) else m[0], code)
+    compact = normalize(clean)
+    if not all(s in compact for s in ("a[50]", "max=a[0];", "max=a[i];", "n%2==0",
+                                       "a[i]>" + threshold[1] + ")", "count++", "sum=0")):
+        return reply
+    for a,b in reversed(list(zip(raw, out))):
+        code = code[:b.start(1)] + a[1] + code[b.end(1):]
+    masked = TEMPLATE_TOKEN["c"].sub(lambda m: " " * len(m[0]), code)
+    comparisons = list(re.finditer(
+        r"\bif\s*\(\s*a\s*\[\s*i\s*\]\s*([<>])\s*max\s*\)\s*\{?\s*max\s*=\s*a\s*\[\s*i\s*\]\s*;", masked))
+    if len(comparisons) != 1:
+        return reply
+    pos = comparisons[0].start(1)
+    code = code[:pos] + ">" + code[pos+1:]
+    if label_drift:
+        code = TEMPLATE_TOKEN["c"].sub(
+            lambda m: "// 维护当前最大值" if m[0].startswith("//") and "最小值" in m[0] else m[0], code)
+    test = split_model_cases(reply)[1]
+    if test.approved_file:
+        return reply
+    cases = []
+    inputs = [(c.name, c.stdin) for c in test.cases] or [
+        ("正负混合", "4\n-2 0 18 5\n"), ("单个元素", "1\n7\n")]
+    for name, stdin in inputs:
+        parts = stdin.split()
+        if not parts or not all(re.fullmatch(r"-?\d{1,7}", p) for p in parts):
+            return reply
+        n, *values = map(int, parts)
+        if not 1 <= n <= 50 or len(values) != n:
+            return reply
+        expected = (fmt[0] + fmt[1] % n + fmt[2] % sum(x > int(threshold[1]) for x in values)
+                    + fmt[3] % sum(values) + fmt[4] % max(values) + fmt[5 + n%2] % n)
+        cases.append(dict(name=name, stdin=stdin, expected=expected))
+    payload = json.dumps(cases, ensure_ascii=False) + "\n"
+    if len(blocks) == 2:
+        reply = reply[:blocks[1].start("code")] + payload + reply[blocks[1].end("code"):]
+    else:
+        fence = chr(96)*3
+        reply = reply[:source.end()] + "\n" + fence + "visionsoul-cases\n" + payload + fence + "\n" + reply[source.end():]
+    prefix = reply[:source.start("code")]
+    if label_drift:
+        prefix = prefix.replace("最小值", "最大值")
+    return prefix + code + reply[source.end("code"):]
+
+
+def _ten_integer_stats(reply, test, source, block):
+    """Recompute whole-array extrema and mean only for the fixed ten-input contract."""
+    code = source["code"]
+    task = parse_task_checklist(reply)
+    if not task or not re.search(r"(?:10|十)\s*个整数", task["输入来源与字段"]):
+        return reply, test
+    clean = TEMPLATE_TOKEN["c"].sub(lambda m: " " if m[0].startswith(("//", "/*")) else m[0], code)
+    compact = re.sub(r"\s+", "", clean)
+    if not all(s in compact for s in ("a[10]", "max=a[0];", "min=a[0];", "sum=0;",
+                                      "if(max>min)", 'scanf("%d",&a[i])')):
+        return reply, test
+    if not any(s in compact for s in ("sum/10.0", "(float)sum/10", "(double)sum/10", "sum*1.0/10",
+                                       "(sum+a[0])/10.0")):
+        return reply, test
+    if not ("sum=sum+a[i];" in compact or "sum+=a[i];" in compact):
+        return reply, test
+    literals = re.findall(r'\bprintf\s*\(\s*("(?:\\.|[^"\\])*")\s*[,)]', clean)
+    if len(literals) != 6:
+        return reply, test
+    try:
+        fmt = [json.loads(s) for s in literals]
+    except ValueError:
+        return reply, test
+    if (not all(label in s for label, s in zip(("输入", "最大", "最小", "平均", "大于", "不大于"), fmt))
+            or [re.findall(r"%[^%]*?[df]", s) for s in fmt] != [[], ["%d"], ["%d"], ["%.2f"], [], []]
+            or sum(s.count("%") for s in fmt) != 3):
+        return reply, test
+    # Fix only the delivered program, leaving the original student run intact.
+    loop = re.compile(r"\bfor\s*\(\s*i\s*=\s*(1)\s*;\s*i\s*<\s*10\s*;\s*i\+\+\s*\)")
+    masked = TEMPLATE_TOKEN["c"].sub(lambda m: " " * len(m[0]), code)
+    loops = list(loop.finditer(masked))
+    if len(loops) == 1 and "sum=a[0];" not in compact and "sum+=a[0];" not in compact:
+        i = loops[0].start(1)
+        if not re.search(r"\bsum\s*(?:\+=|=\s*sum\s*\+)\s*a\s*\[\s*i\s*\]", masked[i:].split("}")[0]):
+            return reply, test
+        code = code[:i] + "0 /* 首项也参与求和 */" + code[i+1:]
+    cases = []
+    for case in test.cases:
+        parts = case.stdin.split()
+        if len(parts) != 10 or not all(re.fullmatch(r"[+-]?\d{1,8}", p) for p in parts):
+            return reply, test
+        values = list(map(int, parts))
+        hi, lo = max(values), min(values)
+        expected = fmt[0] + fmt[1] % hi + fmt[2] % lo + fmt[3] % (sum(values)/10) + fmt[4 if hi > lo else 5]
+        cases.append(case.model_copy(update={"expected": expected}))
+    if source.end() > block.start():
+        return reply, test
+    payload = json.dumps([c.model_dump() for c in cases], ensure_ascii=False)
+    reply = reply[:block.start("code")] + payload + "\n" + reply[block.end("code"):]
+    return reply[:source.start("code")] + code + reply[source.end("code"):], test.model_copy(update={"cases": cases})
+
+
+def _negative_mean(reply, test, code, block):
+    clean = TEMPLATE_TOKEN["c"].sub(lambda m: " " if m[0].startswith(("//", "/*")) else m[0], code)
+    compact = re.sub(r"\s+", "", clean)
+    if not all(s in compact for s in ("a[50]", "a[i]<0", "negCount++", "sum=0", "floatavg;", "avg=")):
+        return reply, test
+    if not ("sum=sum+a[i];" in compact or "sum+=a[i];" in compact):
+        return reply, test
+    try:
+        fmt = [json.loads(s) for s in re.findall(r'\bprintf\s*\(\s*("(?:\\.|[^"\\])*")\s*[,)]', clean)]
+    except ValueError:
+        return reply, test
+    if len(fmt) != 5 or not all(label in s for label, s in zip(("输入", "输入", "负数", "总和", "平均"), fmt)):
+        return reply, test
+    if not all(s.count("%") == int(bool(f)) and f in s for s,f in zip(fmt, ("", "%d", "%d", "%d", "%.2f"))):
+        return reply, test
+    cases = []
+    for case in test.cases:
+        parts = case.stdin.split()
+        if not parts or not all(re.fullmatch(r"-?\d{1,5}", p) for p in parts):
+            return reply, test
+        n, *values = map(int, parts)
+        if not 1 <= n <= 50 or n != len(values):
+            return reply, test
+        total = sum(values)
+        expected = fmt[0] + fmt[1] % n + fmt[2] % sum(x < 0 for x in values) + fmt[3] % total + fmt[4] % (total/n)
+        cases.append(case.model_copy(update={"expected": expected}))
+    payload = json.dumps([c.model_dump() for c in cases], ensure_ascii=False)
+    return reply[:block.start("code")] + payload + "\n" + reply[block.end("code"):], test.model_copy(update={"cases": cases})
+
+
 def review_array_reply(reply, test, fill):
     if (fill is not None and fill.language != "c") or not test.cases or test.approved_file:
         return reply, test
@@ -180,6 +349,10 @@ def review_array_reply(reply, test, fill):
         return reply, test
     template = fill.template if fill is not None else source["code"]
     if "逆序" not in template:
+        if "平均" in source["code"] and "负数" in source["code"]:
+            return _negative_mean(reply, test, source["code"], cases)
+        if "平均" in source["code"] and "最大" in source["code"] and "最小" in source["code"]:
+            return _ten_integer_stats(reply, test, source, cases)
         return _review_array_statistics(reply, test, source["code"], cases)
     fmt = _formats(source["code"])
     if not fmt:

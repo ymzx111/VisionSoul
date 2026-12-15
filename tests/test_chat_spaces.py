@@ -385,6 +385,53 @@ class ChatSpaceTests(unittest.TestCase):
         self.assertEqual([call["messages"][-1]["content"][-1]["image_url"]["detail"] for call in self.calls],
                          ["low", "low", "low"])
 
+    def test_marked_code_misclassified_as_inapplicable_gets_one_high_review(self):
+        request = self.photo_request(dict(language="c", template=PHOTO_FILL_TEMPLATE,
+            answers={"1":"&number","2":"number"}, references={"1":"&number","2":"number * 2"}))
+        self.answers.insert(0, "[讲解不适用]\n图片是一道 C 语言代码填空/纠错题，右侧有浅色行尾注释标号。")
+        with (self.api() as api, patch("app.api.routes.chat.is_local_browser", return_value=True),
+              patch("app.services.local_ide.open_source_editor", return_value=("saved", "已保存")),
+              patch("app.services.local_ide.show_sandbox_result", return_value=True)):
+            response = api.post("/api/chat/messages", json=request)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["local_source"]["python_check"]["status"], "passed")
+        self.assertEqual([c["messages"][-1]["content"][-1]["image_url"]["detail"]
+                          for c in self.calls], ["low", "high"])
+
+    def test_photo_slot_review_is_bounded_and_skips_unrelated_images(self):
+        buffer = BytesIO()
+        Image.new("RGB", (24, 24), "white").save(buffer, "PNG")
+        image = save_image(buffer.getvalue(), self.settings).image_id
+        self.answers.extend(["[讲解不适用]\n这是一张风景照。", "int i; // 填空①",
+                             "[讲解不适用]\n可见代码填空标号。"])
+        self.send(space="explain", image_id=image)
+        self.assertEqual(len(self.calls), 1)
+        result = self.send(space="explain", image_id=image)
+        self.assertIn("[需确认题意]", result["assistant_message"]["content"])
+        self.assertEqual(len(self.calls), 3)
+        self.assertEqual(self.calls[-1]["messages"][-1]["content"][-1]["image_url"]["detail"], "high")
+
+    def test_incomplete_photo_reuses_low_detail_delivery_retry(self):
+        buffer = BytesIO()
+        Image.new("RGB", (24, 24), "white").save(buffer, "PNG")
+        image = save_image(buffer.getvalue(), self.settings).image_id
+        self.answers.extend(["```c\nint main(", EXPLAIN_SOURCE])
+        self.send(space="explain", image_id=image)
+        self.assertEqual([call["messages"][-1]["content"][-1]["image_url"]["detail"]
+                          for call in self.calls], ["low", "low"])
+
+    def test_incomplete_review_does_not_discard_complete_photo_source(self):
+        request = self.photo_request(dict(language="c", template=PHOTO_FILL_TEMPLATE,
+            answers={"1":"&number"}, uncertain=[2], references={"1":"&number","2":"number * 2"}))
+        self.answers.append("只能看清第一空。")
+        with (self.api() as api, patch("app.api.routes.chat.is_local_browser", return_value=True),
+              patch("app.services.local_ide.open_source_editor", return_value=("saved", "已保存")),
+              patch("app.services.local_ide.show_sandbox_result", return_value=True)):
+            response = api.post("/api/chat/messages", json=request)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["local_source"]["python_check"]["status"], "passed")
+        self.assertEqual(len(self.calls), 2)
+
     def test_complete_photo_visual_blocker_reviews_but_semantic_question_does_not(self):
         buffer = BytesIO()
         Image.new("RGB", (24, 24), "white").save(buffer, "PNG")
@@ -912,6 +959,29 @@ class ChatSpaceTests(unittest.TestCase):
         path = Path(self.temp.name) / "clip.mp4"
         make_video(path)
         return self.chat.videos.upload(BytesIO(path.read_bytes())).video_id
+
+    def test_video_structured_checklist_and_legacy_reply(self):
+        from app.services.videos import _video_checklist
+        from app.services.source_files import parse_task_checklist
+        fields = parse_task_checklist(EXPLAIN_SOURCE)
+        self.assertTrue(fields)
+        body = "[文件名: main.c]\n```c\nint main(){}\n```"
+        fields["输出格式要求"] = '输出 "逆序" 和数字'
+        assembled = _video_checklist(body, fields)
+        self.assertEqual(parse_task_checklist(assembled), fields)
+        self.assertEqual(_video_checklist(assembled, fields), assembled)
+        self.assertEqual(_video_checklist("[题意核对]{\n" + body, fields), assembled)
+        self.assertEqual(_video_checklist(body, {}), body)
+        with self.assertRaises(ValueError):
+            _video_checklist(assembled, dict(fields, 输出格式要求="不同"))
+
+    def test_video_slot_matches_exact_original_statement_only(self):
+        from app.services.videos import _video_slot_check
+        fill = dict(language="c", template="a[n-1-i] = /*[2]*/;", answers={"2":"a[i]"})
+        obs = [{"frame_index":2, "description":"空2原答 a[n-1-i]=a[i];"}]
+        self.assertEqual(_video_slot_check(fill, obs), (fill, set()))
+        obs[0]["description"] = "空2原答 a[n-1-i]=temp;"
+        self.assertEqual(_video_slot_check(fill, obs)[1], {2})
 
     def test_video_slot_conflicts_target_only_disputed_frames(self):
         from app.services.videos import _video_slot_check

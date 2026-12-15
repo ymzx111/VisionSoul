@@ -287,6 +287,147 @@ if(n%i) printf("%d是质数\n",n); else printf("%d不是质数\n",n);'''
         self.assertEqual(checked.cases[0].expected, "请输入n: 请输入5个整数:\n逆序:6 4 3 2 1 \n能被3整除:2\n最小:1\n5是质数\n")
         self.assertTrue(checked.cases[1].expected.endswith("能被3整除:3\n最小:-6\n4不是质数\n"))
 
+    def test_conflicting_array_rhs_only_marks_that_slot_uncertain(self):
+        import json
+        from app.services.photo_fill import parse_photo_fill
+        data = dict(language="c", template="if(/*[1]*/) n++;\na[n-1-i]=a[i]; // 填空题2",
+                    answers={"1": "i<1", "2": "temp"}, references={"1": "i>1", "2": "temp"})
+        fill = parse_photo_fill(json.dumps(data))
+        self.assertEqual(fill.answers, {1: "i<1"})
+        self.assertEqual(fill.uncertain, {2})
+        self.assertIn("a[n-1-i]=/*[2]*/;", fill.template)
+        data["template"] = 'if(i<1) /*[1]*/\nn++;\na[n-1-i]=a[i]; /*[2]*/\nprintf("%d",n); /*[3]*/'
+        data["answers"]["3"] = data["references"]["3"] = "n"
+        fill = parse_photo_fill(json.dumps(data))
+        self.assertEqual(fill.answers, {1: "i<1", 3: "n"})
+        self.assertEqual(fill.uncertain, {2})
+        self.assertIn("if(/*[1]*/)", fill.template)
+
+    def test_recover_numbered_c_rows_without_inventing_empty_answers(self):
+        from app.services.photo_fill import parse_photo_fill, _align_statements
+        src = ('if(a[i] < max) // 填空题②\navg = sum / n; // 填空③\n'
+               'printf("平均值: %.2f\\n", avg); // 填空题④\n/*[5]*/ // 填空题⑤')
+        fill = parse_photo_fill(json.dumps(dict(language="c", template=src, answers={},
+            references={"2":"if(a[i] > max)", "3":"avg = sum / n;"})))
+        self.assertEqual(fill.answers[2], "a[i] < max")
+        self.assertEqual(fill.references[2], "a[i] > max")
+        self.assertEqual(fill.answers[3], "avg = sum / n;")
+        self.assertEqual(fill.missing, {5})
+        self.assertEqual(_align_statements(fill, "avg = sum / (float)n;").references[3], "avg = sum / (float)n;")
+        shifted = dict(language="c", template="avg = sum / n;", answers={"3":"sum / n"},
+                       anchors={"3":{"line":38, "text":"avg = sum / n; // 填空题③"}})
+        self.assertEqual(parse_photo_fill(json.dumps(shifted)).answers, {3:"sum / n"})
+        self.assertEqual(parse_photo_fill(json.dumps(shifted)[:-1]+",}").answers, {3:"sum / n"})
+
+    def test_numbered_printf_partial_format_requires_same_anchor_and_reference(self):
+        from app.services.photo_fill import parse_photo_fill
+        line = r'printf("数量：%d\n", count);'
+        src = line + " // 填空题③\nif(n%2=0) // 填空题④"
+        for fragment in ("%d", r'数量：%d\n", count'):
+            data = dict(language="c", template=src, anchors={"3":{"text":line}},
+                        answers={"3":fragment,"4":"n%2=0"}, references={"3":fragment,"4":"n%2==0"})
+            fill = parse_photo_fill(json.dumps(data))
+            self.assertEqual(fill.answers, {3:line, 4:"n%2=0"})
+            data["anchors"]["3"]["text"] = line.replace("count", "other")
+            with self.assertRaises(ValueError):
+                parse_photo_fill(json.dumps(data))
+
+    def test_paired_output_slots_and_optional_input_guard(self):
+        from app.services.photo_fill import parse_photo_fill, _align_statements
+        src = '/*[1]*/\nprintf("平均值: %.2f\\n", sum / 10); // 填空题③ 和 填空题④'
+        scan = 'scanf("%d", &a[i]);'
+        fill = parse_photo_fill(json.dumps(dict(language="c", template=src, answers={"1":scan},
+            references={"1":'if(scanf("%d", &a[i]) != 1) return 0;'})))
+        self.assertEqual(fill.answers, {1:scan, 3:r'"平均值: %.2f\n"', 4:"sum / 10"})
+        supplied = parse_photo_fill(json.dumps(dict(language="c", template=src, answers=fill.answers)))
+        self.assertEqual(supplied.answers, fill.answers)
+        self.assertEqual(_align_statements(fill, "").references[1], scan)
+        anchor = {"text":src.splitlines()[1]}
+        paired = parse_photo_fill(json.dumps(dict(language="c", version=2, visible_ids=[3,4],
+            template='printf(/*[3]*/, ); /*[4]*/', answers={}, anchors={"3":anchor,"4":anchor})))
+        self.assertEqual(paired.answers, {3:r'"平均值: %.2f\n"', 4:"sum / 10"})
+        self.assertFalse(paired.uncertain)
+
+    def test_shifted_id_requires_matching_original_line(self):
+        from app.services.photo_fill import parse_photo_fill
+        src = 'printf("计数%d", count); // 填空题③\nif(/*[3]*/) // 填空题④'
+        data = dict(language="c", version=2, template=src, visible_ids=[3],
+                    answers={"3":"n%2=0"}, references={"3":"n%2==0"},
+                    anchors={"3":{"text":"if(n%2=0) // 填空题④"}})
+        fill = parse_photo_fill(json.dumps(data))
+        self.assertEqual(fill.answers, {3:'printf("计数%d", count);', 4:"n%2=0"})
+        self.assertEqual(fill.references[4], "n%2==0")
+        self.assertFalse(fill.problem)
+        data["anchors"]["3"]["text"] = "if(n%2=0) // 填空题③"
+        self.assertNotIn(4, parse_photo_fill(json.dumps(data)).answers)
+
+    def test_threshold_count_missing_cases_uses_original_labels_and_maximum(self):
+        from app.services.array_review import review_count_max
+        from app.services.local_ide import split_model_cases
+        from app.services.photo_fill import parse_photo_fill
+        code = r'''int main(){int n,i,a[50],sum=0,max,count=0;
+printf("输入n");scanf("%d",&n);printf("输入%d个整数",n);
+for(i=0;i<n;i++)scanf("%d",&a[i]);
+max=a[0];for(i=0;i<n;i++){if(a[i]>10)count++;sum+=a[i];if(a[i]<max) // 填空题②
+max=a[i];}
+printf("大于10的个数%d\n",count);printf("总和%d\n",sum);printf("最大值%d\n",max);
+if(n%2==0)printf("%d是偶数",n);else printf("%d是奇数",n);}'''
+        fill = parse_photo_fill(json.dumps(dict(language="c",template=code.replace("a[i]<max","/*[2]*/"),
+                                                answers={"2":"a[i]<max"})))
+        fence = chr(96)*3
+        raw = fence+"c\n"+code+"\n"+fence+"\n"
+        checked = review_count_max(raw, fill)
+        self.assertIn("a[i]>max", checked)
+        self.assertIn("最大值18", split_model_cases(checked)[1].cases[0].expected)
+        self.assertEqual(fill.answers[2], "a[i]<max")
+        other = raw.replace("最大值","最小值")
+        self.assertIn("最大值18", split_model_cases(review_count_max(other, fill))[1].cases[0].expected)
+        genuine_min = parse_photo_fill(json.dumps(dict(language="c",template=fill.template.replace("最大值","最小值"),
+                                                      answers={"2":"a[i]<max"})))
+        self.assertEqual(review_count_max(other, genuine_min), other)
+
+    def test_negative_mean_includes_input_prompts(self):
+        from app.services.array_review import review_array_reply
+        from app.services.python_sandbox import CaseSpec, PythonTest
+        code = r'''int a[50],sum=0; float avg;
+printf("输入n");printf("输入%d个整数\n",n);
+if(a[i]<0)negCount++;sum+=a[i];avg=(float)sum/n;
+printf("负数%d\n",negCount);printf("总和%d\n",sum);printf("平均%.2f\n",avg);'''
+        fence = chr(96)*3
+        raw = fence + "c\n" + code + "\n" + fence + "\n" + fence + "visionsoul-cases\n[]\n" + fence
+        test = PythonTest(cases=[CaseSpec(stdin="3\n1 2 4", expected="平均2.33")])
+        _, checked = review_array_reply(raw, test, None)
+        self.assertEqual(checked.cases[0].expected, "输入n输入3个整数\n负数0\n总和7\n平均2.33\n")
+
+    def test_ten_integer_expected_is_independent_of_original_loop(self):
+        from app.services.array_review import review_array_reply
+        from app.services.python_sandbox import CaseSpec, PythonTest
+        from test_code_delivery import checklist
+        code = r'''int main(){int a[10],max,min,i,sum=0;
+printf("输入");for(i=0;i<10;i++)scanf("%d",&a[i]);
+max=a[0];min=a[0];for(i=1;i<10;i++){if(a[i]>max)max=a[i];if(a[i]<min)min=a[i];sum+=a[i];}
+printf("最大%d\n",max);printf("最小%d\n",min);printf("平均%.2f\n",sum/10.0);
+if(max>min)printf("大于");else printf("不大于");}'''
+        fence = chr(96)*3
+        raw = checklist(inputs="标准输入 10 个整数") + fence + "c\n" + code + "\n" + fence + "\n" + fence + "visionsoul-cases\n[]\n" + fence
+        test = PythonTest(cases=[CaseSpec(stdin="1 2 3 4 5 6 7 8 9 10", expected="4.95")])
+        fixed, checked = review_array_reply(raw, test, None)
+        self.assertIn("首项也参与求和", fixed)
+        self.assertIn("平均5.50", checked.cases[0].expected)
+        self.assertEqual(test.cases[0].expected, "4.95")
+
+    def test_declared_quoted_slot_with_duplicate_end_label(self):
+        import json
+        from app.services.photo_fill import parse_photo_fill
+        data = dict(language="c", template='printf("/*[3]*/", evenCount); // 填空题3',
+                    answers={"3": "偶数个数：%d"}, references={"3": "偶数个数：%d"})
+        fill = parse_photo_fill(json.dumps(data))
+        self.assertIn('printf(/*[3]*/, evenCount);', fill.template)
+        self.assertEqual(fill.answers[3], '"偶数个数：%d"')
+        self.assertEqual(parse_photo_fill(json.dumps(data)[:-1]).answers, fill.answers)
+        with self.assertRaises(ValueError):
+            parse_photo_fill(json.dumps(data)[:-3])
+
     def test_reverse_fallback_checks_whole_contract_and_keeps_inputs(self):
         from app.services.array_review import recover_reverse_delivery
         from app.services.local_ide import split_model_cases
@@ -310,6 +451,8 @@ int main(){
         fixed = recover_reverse_delivery(raw)
         self.assertEqual(len(split_model_cases(fixed)[1].cases), 2)
         self.assertIn("n / 2", parse_generated_code_or_infer(fixed)[1])
+        split = checklist(inputs="标准输入 n 和 n 个整数", calculation="统计偶数、逆序、求最大值", output="输出n奇偶")
+        self.assertIn("n / 2", recover_reverse_delivery(raw.replace(head, split)))
         other = raw.replace("最大", "最小")
         self.assertEqual(recover_reverse_delivery(other), other)
         given = raw + fence + 'visionsoul-cases\n[{"stdin":"3 1 2 4","expected":"wrong"}]\n' + fence

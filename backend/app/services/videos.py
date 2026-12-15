@@ -61,7 +61,7 @@ VIDEO_FILL_TASK = """
 template 逐字保留空外代码，行尾标号仅把所填片段换成 /*[1]*/（Python 用 ___1___），
 包含写错的运算符和变量。if 只取括号内条件，赋值只取右值，printf 只取最后变量。references 只写同范围可直接替换的源码，禁止附带说明或后续语句。
 空白题用 /*[1]*/ 或 ___1___ 占位，answers 留空。uncertain 仅列读不清的编号。概览读不清时按视频规则给出时间段复核。
-reply 单独输出题意核对、文件名、完整修正版源码、自测和四段讲解，不要在 reply 嵌入 fill。
+视频讲解的题意核对六个中文字段放在根对象 checklist 中，由系统生成 [题意核对] 行。reply 输出文件名、完整修正版源码、自测和四段讲解，不要在 reply 嵌入 fill 或清单。
 修正版须修正空外错误。自测包含所有提示和换行，使用含零、正负混合且统计数不对称的合法样例，按题意独立计算预期。
 """
 MAX_CODE_REPLY_CHARS = 32_000
@@ -166,6 +166,27 @@ _OBSERVED_SLOT = re.compile(
 )
 
 
+def _video_checklist(reply, checklist):
+    """Serialize structured video metadata locally; preserve legacy inline replies."""
+    from app.services.source_files import TASK_CHECKLIST_LINE, validate_task_checklist
+    if not isinstance(checklist, dict):
+        return reply
+    line = "[题意核对]" + json.dumps(checklist, ensure_ascii=False)
+    try:
+        fields = validate_task_checklist(line)
+    except ValueError:
+        return reply
+    if TASK_CHECKLIST_LINE.search(reply.partition("```")[0]):
+        existing = parse_task_checklist(reply)
+        if existing and existing != fields:
+            raise ValueError("视频题意清单不一致")
+        head, _, rest = reply.partition("\n")
+        if not existing and TASK_CHECKLIST_LINE.match(head) and rest.lstrip().startswith("[文件名"):
+            return line + "\n" + rest
+        return reply
+    return line + "\n" + reply
+
+
 def _video_slot_check(fill, observations, prior=None, previous=None):
     """Only flag conflicts. Never use a proposed fix or explanation as a transcription."""
     answers = fill.get("answers")
@@ -189,6 +210,20 @@ def _video_slot_check(fill, observations, prior=None, previous=None):
         elif (isinstance(answer, str) and original.rstrip().endswith(";") and not answer.rstrip().endswith(";")
               and not re.search(r"/\*\[" + str(n) + r"\]\*/\s*;", str(fill.get("template", "")))):
             conflicts.add(n)
+    # Observations can quote the full marked statement instead of its RHS.
+    # Accept only the exact statement reconstructed with the student's answer.
+    lines = {}
+    if fill.get("language") == "c" and isinstance(fill.get("template"), str):
+        from app.services.photo_fill import source_tokens
+        from app.services.fill_analysis import marker_matches
+        for line in fill["template"].splitlines():
+            slots = list(marker_matches(line, "c"))
+            if len(slots) == 1:
+                slot = slots[0]
+                number = slot[1] or slot[2]
+                value = answers.get(number)
+                if isinstance(value, str) and value.strip():
+                    lines[number] = source_tokens(line[:slot.start()] + value + line[slot.end():], "c")
     for obs in observations if isinstance(observations, list) else []:
         if not isinstance(obs, dict) or type(obs.get("frame_index")) is not int:
             continue
@@ -196,7 +231,8 @@ def _video_slot_check(fill, observations, prior=None, previous=None):
             number = match[1]
             answer = answers.get(number)
             if int(number) in conflicts or (isinstance(answer, str) and (
-                    key(answer) != key(match[2] or match[3]) or
+                    (key(answer) != key(match[2] or match[3]) and
+                     (number not in lines or source_tokens(match[2] or match[3], "c") != lines[number])) or
                     (obs.get("uncertain") and re.search(r"混淆|模糊|不清|存疑|看不准", obs["description"])))):
                 conflicts.add(int(number))
                 indices.add(obs["frame_index"])
@@ -679,9 +715,13 @@ class VideoService:
                 '{"language":"c","template":"学生原程序，仅填空处用对应编号占位","answers":{"1":"逐字复制观察记录中的学生片段"},'
                 '"references":{"1":"修正片段"},"uncertain":[]}。覆盖每个空，不能把原答改对或省略。'
                 'C 模板严格用 /*[编号]*/ 替换原答，若外层已有 if(...)，原答与参考均只写括号内表达式。'
-                '学生可能有对有错。核实下标括号、等号数量、常量及输出变量。独立语句抄到行末注释前，保留看得见的分号，缺失则勿补。'
+                '行尾标号的赋值只取等号右侧表达式，printf只取末个变量，分号留在模板。只有整句占空时才连同可见分号抄录。'
+                '观察记录和 answers 使用同一片段。占位符替换片段，不能追加在完整语句后。'
+                '题意清单用根字段 checklist 对象（输入来源与字段、字段分隔符、输入样例结构、异常与边界规则、计算与统计口径、输出格式要求），reply 内不重复写 [题意核对]。'
                 '修正版严格按模板代入参考，不改空外语句。'
                 '仅非填空题写 fill:null。按注释独立解题，注意正数不含零、偶数余数为零、升序与降序比较方向。'
+                'C 填空题 reply 源码只代入 references，原答保留在 fill。标准输入必附 visionsoul-cases，按题意独立计算 expected，单个整数的字段分隔符写空白。'
+                '逐字核对题头列举的输出项顺序，按该顺序逐行计算，禁止根据错答倒推或调换题意。行尾标号对应的原语句与 answers 必须相符。'
                 '禁止在 reply 中写 [图片填空] 或嵌套 JSON 骨架。template 可用逐行字符串数组，保留引号和转义。'
                 'fill 内增加 "contexts":{"1":"中文上下文分析"}，不嵌套数组或对象。严格输出单个合法 JSON，'
                 '字符串内双引号、反斜线必须转义，检查 contexts 和 fill 闭合后再写 reply。'
@@ -714,7 +754,8 @@ class VideoService:
                 if delivery and isinstance(raw.get("reply"), str):
                     if self.explain_code:
                         from app.services.source_files import strip_repeated_checklist
-                        raw["reply"] = strip_repeated_checklist(raw["reply"].replace("\r\n", "\n"))
+                        raw["reply"] = _video_checklist(
+                            strip_repeated_checklist(raw["reply"].replace("\r\n", "\n")), raw.pop("checklist", None))
                         fill = raw.pop("fill", None)
                         contexts = raw.pop("contexts", None)
                         raw.pop("comparison", None)  # Only explicit comparison requests use this field.
