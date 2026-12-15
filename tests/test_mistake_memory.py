@@ -168,6 +168,38 @@ class MistakeMemoryTests(unittest.TestCase):
         collect_mistakes(self.settings, self.view, "print(___1___)", task_note="another task")
         self.assertEqual([q["title"] for q in list_mistakes(self.settings)], ["another task", ""])
 
+    def test_same_exercise_across_template_photo_video_keeps_attempts(self):
+        self.evidence["submission"]["language"] = "c"
+        template = "int main(void) { int i=0; /*[1]*/ return i; }"
+        self.evidence["source"] = template.replace("/*[1]*/", "i--;")
+        for key, suffix in (("paste", ""), ("image", ";"), ("video", "")):
+            self.evidence["submission"]["id"] = key
+            self.row.update(answer="i--" if suffix else "i--;")
+            self.card.update(answer=self.row["answer"], replacement="i++" if suffix else "i++;")
+            collect_mistakes(self.settings, self.view, template.replace("*/", "*/" + suffix),
+                             task_note=key, video_id="clip" if key == "video" else None)
+        item, = list_mistakes(self.settings)
+        self.assertEqual([a["id"] for a in item["attempts"]], ["video", "image", "paste"])
+        stats = mistake_stats(self.settings)
+        self.assertEqual((stats["questions"], stats["attempts"], stats["occurrences"]), (1, 3, 3))
+        self.assertFalse(stats["items"][0]["cross_question"])
+        self.assertEqual(history_prompt(self.settings), "")
+        self.evidence["submission"]["id"] = "different"
+        self.card["replacement"] = "i+=2;"
+        collect_mistakes(self.settings, self.view, template, task_note="different")
+        self.assertEqual(len(list_mistakes(self.settings)), 2)
+
+    def test_python_cross_entry_preserves_literals_and_slot_position(self):
+        template = 'x = int(input())\nprint("answer", x + ___1___)\n'
+        for key, code in (("paste", template), ("photo", template.replace("x + ", "x+")),
+                          ("literal", template.replace("answer", "result")),
+                          ("moved", template.replace("x + ___1___", "___1___ + x"))):
+            self.evidence["submission"]["id"] = key
+            self.evidence["source"] = code.replace("___1___", "1")
+            collect_mistakes(self.settings, self.view, code, task_note=key)
+        self.assertEqual([len(item["attempts"]) for item in list_mistakes(self.settings)], [1, 1, 2])
+        self.assertEqual(mistake_stats(self.settings)["questions"], 3)
+
     def test_storage_error_does_not_break_delivery(self):
         self.path.mkdir()
         with self.assertLogs("app.services.mistake_memory", level="WARNING"):

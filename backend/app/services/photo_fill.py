@@ -89,6 +89,16 @@ _UNNUMBERED_END_LABEL = re.compile(r"[ \t]*(?://|#)[ \t]*填空题?[ \t]*(?=$|\r
 
 def _recover_end_labels(text: str, language: Language, answers: dict, data: dict) -> str:
     """Only replace an unambiguous original answer on its own labelled line."""
+    if language == "c":
+        # OCR sometimes wraps the line number in a second comment: // /*[1]*/.
+        # Only normalize actual line comments, never strings or executable code.
+        def normalize_label(token):
+            match = re.fullmatch(r"//[ \t]*/\*\[([1-9]\d{0,2})\]\*/[ \t]*", token[0])
+            if match and match[1] in answers:
+                return f"// [{match[1]}]"
+            return token[0]
+
+        text = TEMPLATE_TOKEN["c"].sub(normalize_label, text)
     marked = {int(m[1] or m[2]) for m in marker_matches(text, language)}
     if not _END_LABEL.search(text):
         # 兼容模型漏抄行尾圆圈数字、只写了 `// 填空题` 的情况：当数量与 answers 一致时按序编号。
@@ -115,6 +125,9 @@ def _recover_end_labels(text: str, language: Language, answers: dict, data: dict
             continue
         number = label[1].translate(_CIRCLED)
         if int(number) in marked:
+            start = text.rfind("\n", 0, label.start()) + 1
+            if any((m[1] or m[2]) == number for m in marker_matches(text[start:label.start()], language)):
+                edits.append((label.start(), label.end(), ""))
             continue
         value = answers.get(number)
         if isinstance(value, (int, float)) and not isinstance(value, bool):

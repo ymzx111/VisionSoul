@@ -91,6 +91,20 @@ int main(void) {
 
 
 class FillAnalysisTests(unittest.TestCase):
+    def test_end_label_pins_only_the_marked_branch(self):
+        from app.services.photo_fill import parse_photo_fill
+        source = 'puts("// /*[1]*/");\nif (up) {\n    floorNo--; // /*[1]*/\n} else {\n    floorNo--;\n}'
+        data = dict(language="c", template=source, answers={"1":"floorNo--"}, references={"1":"floorNo++"})
+        parsed = parse_photo_fill(json.dumps(data))
+        self.assertEqual(parsed.template, source.replace("floorNo--; // /*[1]*/", "/*[1]*/;"))
+        self.assertEqual(parsed.answers, {1:"floorNo--"})
+        data.update(template="if (x > 0) /*[1]*/ // [1]", answers={"1":"positive--;"},
+                    references={"1":"positive++;"}, version=2, visible_ids=[1],
+                    anchors={"1":{"line":1,"text":"if (x > 0) positive--; // [1]"}})
+        parsed = parse_photo_fill(json.dumps(data))
+        self.assertEqual(parsed.answers, {1:"positive--;"})
+        self.assertFalse(parsed.problem)
+
     def test_slot_context_is_optional_and_cannot_report_results(self):
         from app.services.photo_fill import PhotoFill, _slot_context
         source = "return n + fact(n-1);"

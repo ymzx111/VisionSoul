@@ -3,7 +3,7 @@ import re
 import sqlite3
 from contextlib import closing
 
-from app.services.mistake_memory import _library_connection, confirmed_cards
+from app.services.mistake_memory import _library_connection, _question_keys, confirmed_cards
 
 LABELS = {
     "direction": "递增与递减方向",
@@ -58,6 +58,7 @@ def mistake_stats(settings):
         return result
     groups, questions, attempts = {}, set(), set()
     with closing(_library_connection(settings)) as db:
+        aliases = _question_keys(db)
         rows = db.execute("""
             SELECT a.question, a.submission_id, a.recorded_at, m.slot,
                    coalesce(json_extract(a.snapshot, '$.task.计算与统计口径'),
@@ -70,7 +71,8 @@ def mistake_stats(settings):
         """)
         for row in rows:
             key = category(row["answer"], row["replacement"], row["language"])
-            question, attempt = row["question"], row["submission_id"]
+            question = aliases.get(row["question"], row["question"])
+            attempt = row["submission_id"]
             questions.add(question)
             attempts.add(attempt)
             result["occurrences"] += 1

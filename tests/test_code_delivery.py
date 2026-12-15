@@ -41,6 +41,9 @@ class DeliveryPromptTests(unittest.TestCase):
         fence = chr(96) * 3
         source = f"[文件名: main.py]\n{fence}python\nprint(1)\n{fence}"
         self.assertEqual(parse_task_checklist(checklist() + source)["输入来源与字段"], "无输入")
+        for separator in ("：", ": "):
+            decorated = checklist().replace("[题意核对]", "[题意核对]" + separator)
+            self.assertEqual(validate_task_checklist(decorated + source), validate_task_checklist(checklist() + source))
         self.assertIsNone(parse_task_checklist(source + "\n" + checklist()))
         self.assertIsNone(parse_task_checklist('[题意核对]{"输入来源与字段":"无"}\n' + source))
         with self.assertRaisesRegex(ValueError, "缺少 字段分隔符、输入样例结构"):

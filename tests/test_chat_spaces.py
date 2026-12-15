@@ -314,6 +314,25 @@ class ChatSpaceTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(), original)
         self.assertEqual(image_part(image_id, self.settings)["image_url"]["detail"], self.settings.deepseek_image_detail)
 
+    def test_nested_end_label_and_checklist_colon_need_no_retry(self):
+        template = PHOTO_FILL_TEMPLATE.replace("/*[2]*/);", "number); // /*[2]*/")
+        request = self.photo_request(dict(language="c", template=template,
+                                          answers={"1": "&number", "2": "number"},
+                                          references={"1": "&number", "2": "number * 2"}),
+                                     EXPLAIN_SOURCE.replace("[题意核对]", "[题意核对]："))
+        with (self.api() as api, patch("app.api.routes.chat.is_local_browser", return_value=True),
+              patch("app.services.local_ide.open_source_editor", return_value=("saved", "已保存")),
+              patch("app.services.local_ide.show_sandbox_result", return_value=True)):
+            response = api.post("/api/chat/messages", json=request)
+            self.assertEqual(response.status_code, 200, response.text[:200])
+            source = response.json()["local_source"]
+            self.assertEqual(source["python_check"]["status"], "passed")
+            runs = source["fill_review_view"]["evidence"]["runs"]
+            self.assertEqual(runs[0]["cases"][0]["actual"].strip(), "4")
+            self.assertEqual(runs[-1]["cases"][0]["actual"].strip(), "8")
+            self.assertTrue(api.post("/api/chat/messages", json=request).json()["replayed"])
+        self.assertEqual(len(self.calls), 1)
+
     def test_uncertain_photo_upgrades_once_and_keeps_real_sandbox_and_replay(self):
         data = {"language": "c", "template": PHOTO_FILL_TEMPLATE, "answers": {"1": "&number"},
                 "uncertain": [2], "references": {"1": "&number", "2": "number * 2"}}

@@ -4,6 +4,7 @@ import json
 import logging
 import re
 import sqlite3
+import tokenize
 from contextlib import closing
 from datetime import datetime, timezone
 
@@ -156,12 +157,50 @@ def _library_connection(settings):
     return db
 
 
+def _exercise_key(language, template, rows, cards):
+    """Compare the marked exercise with verified fills, not the model's rewritten solution."""
+    from app.services.photo_fill import source_tokens
+
+    blanks = template_blanks(template, language)
+    values = {b["id"]: b["answer"] for b in rows if b.get("classification") == "matches"}
+    values.update({c["id"]: c["replacement"] for c in cards})
+    # Keep slot positions even when one transcription puts the semicolon outside the blank.
+    marked = {b.id: f"VS_SLOT_{b.id} " + values[b.id].strip() for b in blanks}
+    source = filled_source(template, blanks, marked)[0]
+    tokens = source_tokens(source, language)
+    if len(tokens) < 12 or "VS_SLOT_" in template:
+        return None  # Very short generic skeletons cannot disambiguate different tasks.
+    return _fingerprint([language, tokens])
+
+
+def _question_keys(db):
+    """Read-only aliases. Preserve existing recording groups and all submission IDs."""
+    aliases, first = {}, {}
+    for row in db.execute("""
+        SELECT question, json_extract(snapshot, '$.template') AS template,
+               json_extract(snapshot, '$.evidence.submission.language') AS language,
+               json_extract(snapshot, '$.evidence.blanks') AS blanks,
+               json_extract(snapshot, '$.cards') AS cards FROM attempts
+        WHERE rowid IN (SELECT min(rowid) FROM attempts GROUP BY question) ORDER BY rowid
+    """):
+        question = row["question"]
+        try:
+            key = _exercise_key(row["language"], row["template"], json.loads(row["blanks"]),
+                                json.loads(row["cards"]))
+        except (KeyError, TypeError, ValueError, AttributeError, SyntaxError, tokenize.TokenError):
+            continue
+        if key:
+            aliases[question] = first.setdefault(key, question)
+    return aliases
+
+
 def list_mistakes(settings):
-    """Group by the collector's question key. Keep full source and runs out of the list."""
+    """Keep full source and runs out of the list."""
     if not settings.mistake_database_path.is_file():
         return []
     questions = {}
     with closing(_library_connection(settings)) as db:
+        aliases = _question_keys(db)
         rows = db.execute("""
             SELECT a.question, a.submission_id, a.recorded_at, m.slot,
                    coalesce(json_extract(a.snapshot, '$.task.计算与统计口径'),
@@ -177,7 +216,7 @@ def list_mistakes(settings):
             ORDER BY a.recorded_at DESC, a.rowid DESC, m.slot
         """)
         for row in rows:
-            key = row["question"]
+            key = aliases.get(row["question"], row["question"])
             if key not in questions:
                 questions[key] = dict(question=key, title=row["title"], language=row["language"],
                                       blanks=row["blanks"], attempts=[], cards={})
