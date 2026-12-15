@@ -1,0 +1,497 @@
+{
+  "base_40": [
+    {
+      "problem_id": "C01",
+      "attempt_id": "C01-B",
+      "file": "assets\\base_40\\C01_clear.png",
+      "variant": "clear_filled_end_label",
+      "wrong_slots": [
+        1,
+        5
+      ]
+    },
+    {
+      "problem_id": "C02",
+      "attempt_id": "C02-B",
+      "file": "assets\\base_40\\C02_clear.png",
+      "variant": "clear_filled_end_label",
+      "wrong_slots": [
+        3,
+        4
+      ]
+    },
+    {
+      "problem_id": "C03",
+      "attempt_id": "C03-B",
+      "file": "assets\\base_40\\C03_clear.png",
+      "variant": "clear_filled_end_label",
+      "wrong_slots": [
+        4,
+        5
+      ]
+    },
+    {
+      "problem_id": "C04",
+      "attempt_id": "C04-B",
+      "file": "assets\\base_40\\C04_clear.png",
+      "variant": "clear_filled_end_label",
+      "wrong_slots": [
+        1,
+        2
+      ]
+    },
+    {
+      "problem_id": "C05",
+      "attempt_id": "C05-B",
+      "file": "assets\\base_40\\C05_clear.png",
+      "variant": "clear_filled_end_label",
+      "wrong_slots": [
+        1,
+        5
+      ]
+    },
+    {
+      "problem_id": "C06",
+      "attempt_id": "C06-B",
+      "file": "assets\\base_40\\C06_clear.png",
+      "variant": "clear_filled_end_label",
+      "wrong_slots": [
+        1,
+        5
+      ]
+    },
+    {
+      "problem_id": "C07",
+      "attempt_id": "C07-B",
+      "file": "assets\\base_40\\C07_clear.png",
+      "variant": "clear_filled_end_label",
+      "wrong_slots": [
+        3,
+        5
+      ]
+    },
+    {
+      "problem_id": "C08",
+      "attempt_id": "C08-B",
+      "file": "assets\\base_40\\C08_clear.png",
+      "variant": "clear_filled_end_label",
+      "wrong_slots": [
+        3,
+        4
+      ]
+    },
+    {
+      "problem_id": "C09",
+      "attempt_id": "C09-B",
+      "file": "assets\\base_40\\C09_clear.png",
+      "variant": "clear_filled_end_label",
+      "wrong_slots": [
+        2,
+        4
+      ]
+    },
+    {
+      "problem_id": "C10",
+      "attempt_id": "C10-B",
+      "file": "assets\\base_40\\C10_clear.png",
+      "variant": "clear_filled_end_label",
+      "wrong_slots": [
+        3,
+        4
+      ]
+    },
+    {
+      "problem_id": "C11",
+      "attempt_id": "C11-B",
+      "file": "assets\\base_40\\C11_clear.png",
+      "variant": "clear_filled_end_label",
+      "wrong_slots": [
+        1,
+        2
+      ]
+    },
+    {
+      "problem_id": "C12",
+      "attempt_id": "C12-B",
+      "file": "assets\\base_40\\C12_clear.png",
+      "variant": "clear_filled_end_label",
+      "wrong_slots": [
+        3,
+        5
+      ]
+    },
+    {
+      "problem_id": "C13",
+      "attempt_id": "C13-B",
+      "file": "assets\\base_40\\C13_clear.png",
+      "variant": "clear_filled_end_label",
+      "wrong_slots": [
+        2,
+        5
+      ]
+    },
+    {
+      "problem_id": "C14",
+      "attempt_id": "C14-B",
+      "file": "assets\\base_40\\C14_clear.png",
+      "variant": "clear_filled_end_label",
+      "wrong_slots": [
+        2,
+        4
+      ]
+    },
+    {
+      "problem_id": "C15",
+      "attempt_id": "C15-B",
+      "file": "assets\\base_40\\C15_clear.png",
+      "variant": "clear_filled_end_label",
+      "wrong_slots": [
+        1,
+        5
+      ]
+    },
+    {
+      "problem_id": "C16",
+      "attempt_id": "C16-B",
+      "file": "assets\\base_40\\C16_clear.png",
+      "variant": "clear_filled_end_label",
+      "wrong_slots": [
+        1,
+        3
+      ]
+    },
+    {
+      "problem_id": "C17",
+      "attempt_id": "C17-B",
+      "file": "assets\\base_40\\C17_clear.png",
+      "variant": "clear_filled_end_label",
+      "wrong_slots": [
+        1,
+        4
+      ]
+    },
+    {
+      "problem_id": "C18",
+      "attempt_id": "C18-B",
+      "file": "assets\\base_40\\C18_clear.png",
+      "variant": "clear_filled_end_label",
+      "wrong_slots": [
+        3,
+        4
+      ]
+    },
+    {
+      "problem_id": "C19",
+      "attempt_id": "C19-B",
+      "file": "assets\\base_40\\C19_clear.png",
+      "variant": "clear_filled_end_label",
+      "wrong_slots": [
+        1,
+        3
+      ]
+    },
+    {
+      "problem_id": "C20",
+      "attempt_id": "C20-B",
+      "file": "assets\\base_40\\C20_clear.png",
+      "variant": "clear_filled_end_label",
+      "wrong_slots": [
+        3,
+        4
+      ]
+    },
+    {
+      "problem_id": "C21",
+      "attempt_id": "C21-B",
+      "file": "assets\\base_40\\C21_clear.png",
+      "variant": "clear_filled_end_label",
+      "wrong_slots": [
+        3,
+        4
+      ]
+    },
+    {
+      "problem_id": "C22",
+      "attempt_id": "C22-B",
+      "file": "assets\\base_40\\C22_clear.png",
+      "variant": "clear_filled_end_label",
+      "wrong_slots": [
+        2,
+        3
+      ]
+    },
+    {
+      "problem_id": "C23",
+      "attempt_id": "C23-B",
+      "file": "assets\\base_40\\C23_clear.png",
+      "variant": "clear_filled_end_label",
+      "wrong_slots": [
+        4,
+        5
+      ]
+    },
+    {
+      "problem_id": "C24",
+      "attempt_id": "C24-B",
+      "file": "assets\\base_40\\C24_clear.png",
+      "variant": "clear_filled_end_label",
+      "wrong_slots": [
+        3,
+        4
+      ]
+    },
+    {
+      "problem_id": "C25",
+      "attempt_id": "C25-B",
+      "file": "assets\\base_40\\C25_clear.png",
+      "variant": "clear_filled_end_label",
+      "wrong_slots": [
+        1,
+        3
+      ]
+    },
+    {
+      "problem_id": "C26",
+      "attempt_id": "C26-B",
+      "file": "assets\\base_40\\C26_clear.png",
+      "variant": "clear_filled_end_label",
+      "wrong_slots": [
+        3,
+        5
+      ]
+    },
+    {
+      "problem_id": "C27",
+      "attempt_id": "C27-B",
+      "file": "assets\\base_40\\C27_clear.png",
+      "variant": "clear_filled_end_label",
+      "wrong_slots": [
+        1,
+        3
+      ]
+    },
+    {
+      "problem_id": "C28",
+      "attempt_id": "C28-B",
+      "file": "assets\\base_40\\C28_clear.png",
+      "variant": "clear_filled_end_label",
+      "wrong_slots": [
+        2,
+        3
+      ]
+    },
+    {
+      "problem_id": "C29",
+      "attempt_id": "C29-B",
+      "file": "assets\\base_40\\C29_clear.png",
+      "variant": "clear_filled_end_label",
+      "wrong_slots": [
+        1,
+        4
+      ]
+    },
+    {
+      "problem_id": "C30",
+      "attempt_id": "C30-B",
+      "file": "assets\\base_40\\C30_clear.png",
+      "variant": "clear_filled_end_label",
+      "wrong_slots": [
+        3,
+        4
+      ]
+    },
+    {
+      "problem_id": "C31",
+      "attempt_id": "C31-B",
+      "file": "assets\\base_40\\C31_clear.png",
+      "variant": "clear_filled_end_label",
+      "wrong_slots": [
+        1,
+        3
+      ]
+    },
+    {
+      "problem_id": "C32",
+      "attempt_id": "C32-B",
+      "file": "assets\\base_40\\C32_clear.png",
+      "variant": "clear_filled_end_label",
+      "wrong_slots": [
+        2,
+        3
+      ]
+    },
+    {
+      "problem_id": "C33",
+      "attempt_id": "C33-B",
+      "file": "assets\\base_40\\C33_clear.png",
+      "variant": "clear_filled_end_label",
+      "wrong_slots": [
+        4,
+        5
+      ]
+    },
+    {
+      "problem_id": "C34",
+      "attempt_id": "C34-B",
+      "file": "assets\\base_40\\C34_clear.png",
+      "variant": "clear_filled_end_label",
+      "wrong_slots": [
+        2,
+        4
+      ]
+    },
+    {
+      "problem_id": "C35",
+      "attempt_id": "C35-B",
+      "file": "assets\\base_40\\C35_clear.png",
+      "variant": "clear_filled_end_label",
+      "wrong_slots": [
+        1,
+        4
+      ]
+    },
+    {
+      "problem_id": "C36",
+      "attempt_id": "C36-B",
+      "file": "assets\\base_40\\C36_clear.png",
+      "variant": "clear_filled_end_label",
+      "wrong_slots": [
+        2,
+        4
+      ]
+    },
+    {
+      "problem_id": "C37",
+      "attempt_id": "C37-B",
+      "file": "assets\\base_40\\C37_clear.png",
+      "variant": "clear_filled_end_label",
+      "wrong_slots": [
+        2,
+        4
+      ]
+    },
+    {
+      "problem_id": "C38",
+      "attempt_id": "C38-B",
+      "file": "assets\\base_40\\C38_clear.png",
+      "variant": "clear_filled_end_label",
+      "wrong_slots": [
+        1,
+        3
+      ]
+    },
+    {
+      "problem_id": "C39",
+      "attempt_id": "C39-B",
+      "file": "assets\\base_40\\C39_clear.png",
+      "variant": "clear_filled_end_label",
+      "wrong_slots": [
+        2,
+        5
+      ]
+    },
+    {
+      "problem_id": "C40",
+      "attempt_id": "C40-B",
+      "file": "assets\\base_40\\C40_clear.png",
+      "variant": "clear_filled_end_label",
+      "wrong_slots": [
+        3,
+        5
+      ]
+    }
+  ],
+  "variants": [
+    {
+      "problem_id": "C01",
+      "attempt_id": "C01-B",
+      "file": "assets\\variants\\C01_small_font.png",
+      "variant": "small_font",
+      "wrong_slots": [
+        1,
+        5
+      ]
+    },
+    {
+      "problem_id": "C03",
+      "attempt_id": "C03-B",
+      "file": "assets\\variants\\C03_light_end_label.png",
+      "variant": "light_end_label",
+      "wrong_slots": [
+        4,
+        5
+      ]
+    },
+    {
+      "problem_id": "C23",
+      "attempt_id": "C23-B",
+      "file": "assets\\variants\\C23_circled_labels.png",
+      "variant": "circled_labels",
+      "wrong_slots": [
+        4,
+        5
+      ]
+    },
+    {
+      "problem_id": "C38",
+      "attempt_id": "C38-B",
+      "file": "assets\\variants\\C38_two_blanks_same_line.png",
+      "variant": "two_blanks_same_line",
+      "wrong_slots": [
+        1,
+        3
+      ]
+    },
+    {
+      "problem_id": "C37",
+      "attempt_id": "C37-B",
+      "file": "assets\\variants\\C37_filled_with_end_label.png",
+      "variant": "filled_with_end_label",
+      "wrong_slots": [
+        2,
+        4
+      ]
+    },
+    {
+      "problem_id": "C14",
+      "attempt_id": null,
+      "file": "assets\\variants\\C14_blank_template.png",
+      "variant": "blank_template",
+      "wrong_slots": []
+    },
+    {
+      "problem_id": "C28",
+      "attempt_id": "C28-B",
+      "file": "assets\\variants\\C28_blur_and_tilt.png",
+      "variant": "blur_and_tilt",
+      "wrong_slots": [
+        2,
+        3
+      ]
+    },
+    {
+      "problem_id": "C37",
+      "attempt_id": "C37-B",
+      "file": [
+        "assets/variants/C37_split_top.png",
+        "assets/variants/C37_split_bottom.png"
+      ],
+      "variant": "vertical_split_two_images",
+      "wrong_slots": [
+        2,
+        4
+      ]
+    },
+    {
+      "problem_id": "C23",
+      "attempt_id": "C23-B",
+      "file": "assets\\variants\\C23_two_column.png",
+      "variant": "multi_column",
+      "wrong_slots": [
+        4,
+        5
+      ]
+    }
+  ],
+  "videos": []
+}

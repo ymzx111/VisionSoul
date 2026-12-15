@@ -308,8 +308,25 @@ def analyze_fill(settings: Settings, language: Language, template: str, answers:
     changed_probes = {}
     line_probes = {}
     joint_probe = None
-    if failures and active.status in {"mismatch", "failed"} and not runs[baseline_index]["syntax"]:
-        eligible = [blank.id for blank in blanks if blank.id in references and references[blank.id] != base[blank.id]]
+    eligible = [blank.id for blank in blanks if blank.id in references and references[blank.id] != base[blank.id]]
+    counterfactual_probes = {}
+    # A passing reference program provides a controlled baseline even when the
+    # original has several errors on one output line (or never terminates).
+    # Revert one blank at a time; only a measured regression locates that blank.
+    if (language == "c" and active.status in {"mismatch", "failed", "limit"} and not runs[baseline_index]["syntax"]
+            and (len(eligible) == 3 or
+                 not any(len((case.expected or "").splitlines()) > 1 for case in test.cases))
+            and 2 <= len(eligible) <= 3 and len(runs) + 1 + len(eligible) <= max_runs):
+        repaired = {**base, **{number: references[number] for number in eligible}}
+        repaired_result, _, _ = run(repaired, "参考组合对照", eligible)
+        if repaired_result.status == "passed":
+            for number in eligible:
+                reverted = {**repaired, number: base[number]}
+                result, _, _ = run(reverted, f"空位 {number} 回退对照", [number])
+                if result.status in {"mismatch", "failed", "limit"}:
+                    counterfactual_probes[number] = len(runs) - 1
+    if (not counterfactual_probes and failures and active.status in {"mismatch", "failed"}
+            and not runs[baseline_index]["syntax"] and len(runs) < max_runs):
         remaining = max_runs - len(runs)
         reserve = int(len(eligible) >= 2 and remaining >= 3)
         multiline = (photo_lines or language == "c") and any(
@@ -372,6 +389,11 @@ def analyze_fill(settings: Settings, language: Language, template: str, answers:
         status, evidence, reason = "not_compared", [0], "本空尚未与参考片段做对照。"
         if original.status == "passed":
             status, reason, hint = "matches", "原作答在所给用例中输出符合预期。", "可增加边界输入再验证。"
+        elif number in counterfactual_probes:
+            supporting_run = counterfactual_probes[number]
+            status = "suspect"
+            reason = "参考组合已通过；只将本空退回原答后，同组用例再次失败，说明本空原答对失败有独立影响。"
+            hint = f"将 {short(answers[number])} 改为 {short(references[number])} 后复验。"
         elif original.status in UNASSESSED:
             status = original.status
             reason = hint = UNASSESSED[status]
@@ -427,7 +449,7 @@ def analyze_fill(settings: Settings, language: Language, template: str, answers:
         classification = "unverified"
         if status == "matches":
             classification = "matches"
-        elif number in compile_probes or status == "line_fixed":
+        elif number in compile_probes or number in counterfactual_probes or status == "line_fixed":
             classification = "located"
         elif number in changed_probes and unique_recoveries[number] and status == "suspect":
             classification = "located"
@@ -447,9 +469,11 @@ def analyze_fill(settings: Settings, language: Language, template: str, answers:
             "supporting_run": supporting_run,
             "line_evidence": reason if status == "line_fixed" else "",
             "attribution": ("line" if status == "line_fixed" else
-                            "single" if number in changed_probes and unique_recoveries[number] and classification == "located"
+                            "single" if (number in counterfactual_probes or
+                                         (number in changed_probes and unique_recoveries[number] and classification == "located"))
                             else "combination" if status == "coupled" else classification),
             "recovered_cases": sorted(changed_probes[number][1]) if number in changed_probes else [],
+            "counterfactual": number in counterfactual_probes,
             "related_blanks": runs[joint_probe]["compared"] if status == "coupled" else [],
             "analysis": (context + "。 " if context else "") + reason, "hint": hint,
             "experiences": [{"id": entry.id, "category": entry.category, "reminder": entry.reminder} for entry in hits],

@@ -702,22 +702,18 @@ int main(void) {
             self.skipTest("WASM compiler is optional on this machine")
         analysis = analyze_sign_counts(self.settings)
         runs = analysis.report["runs"]
-        self.assertEqual([run["changed"] for run in runs], [[], [3], [4], [5], [3, 4, 5]])
-        self.assertEqual([run["status"] for run in runs], ["mismatch"] * 4 + ["passed"])
+        self.assertEqual([run["changed"] for run in runs], [[], [3, 4, 5], [4, 5], [3, 5], [3, 4]])
+        self.assertEqual(runs[1]["status"], "passed")
+        self.assertTrue(all(run["status"] == "mismatch" for run in runs[2:]))
         self.assertEqual([row["attribution"] for row in analysis.report["blanks"]], ["matches"] * 2 + ["single"] * 3)
         context, advice = analysis.review[1][1], analysis.review[3][1]
         self.assertNotIn("现有证据不足", context)
         self.assertNotIn("该对照尚未通过全部验收", advice)
-        self.assertIn("同时替换 [3]、[4]、[5] 后，全部 5 组用例通过", advice)
-        for card, name, cause, delta in zip(analysis.review.view["cards"], ("neg", "zero", "pos"),
-                ("x = -1", "多加了 1", "x = 1"),
-                ("`0 0 0` 变为 `1 0 0`", "`0 2 0` 变为 `0 1 0`", "`0 0 0` 变为 `0 0 1`"), strict=True):
-            self.assertIn(f"用例 {name} 恢复通过", advice)
-            for text in (card["reason"], context):
-                self.assertIn(cause, text)
-                self.assertIn(delta, text)
+        for row in analysis.report["blanks"][2:]:
+            self.assertTrue(row["counterfactual"])
+            self.assertIn("参考组合已通过", row["analysis"])
 
-    def test_photo_advice_distinguishes_corrected_result_from_single_probe(self):
+    def test_photo_advice_distinguishes_corrected_result_from_counterfactual_probe(self):
         from app.services.photo_fill import PhotoFill, verify_photo_fill
         from app.services.python_sandbox import PythonTest, PythonCheck, CaseResult
 
@@ -729,13 +725,16 @@ int main(void) {
                                 stdout=value, expected="1", exit_code=0) for name, value in zip("ab", values)]
             return PythonCheck(status="passed" if values == "11" else "mismatch", case_results=cases, detail="")
 
+        def sandbox(_settings, source, _language, _test):
+            expression = source.split("int x = ", 1)[1].split(";", 1)[0]
+            return result("".join(expression.split(" + ")))
+
         for final in ("11", "10"):
-            with self.subTest(final=final), patch("app.services.fill_analysis.run_c_sandbox",
-                                                  side_effect=[result(v) for v in ("00", "10", "01", "00")]):
+            with self.subTest(final=final), patch("app.services.fill_analysis.run_c_sandbox", side_effect=sandbox):
                 _, review = verify_photo_fill(self.settings, fill, PythonTest(), lambda _: result(final), "")
                 advice = review[3][1]
-                self.assertIn("用例 a 恢复通过", advice)
-                self.assertNotIn("联合修正结果", advice)
+                self.assertIn("单独退回本空则失败", advice)
+                self.assertIn("同时替换 [1]、[2] 后，全部 2 组用例通过", advice)
                 self.assertEqual("修正版复验（试跑 5）：全部 2 组用例通过" in advice, final == "11")
 
     def test_alternative_single_fixes_do_not_claim_a_unique_wrong_blank(self):
@@ -850,7 +849,7 @@ int main(void) {
         model.assert_not_called()
         result = response.json()
         self.assertEqual(len(result["runs"]), 4)
-        self.assertEqual(result["runs"][-1]["status"], "passed")
+        self.assertEqual(result["runs"][1]["status"], "passed")
         self.assertEqual([row["classification"] for row in result["blanks"]],
                          ["matches", "matches", "matches", "located", "located"])
         self.assertEqual([row["attribution"] for row in result["blanks"]],

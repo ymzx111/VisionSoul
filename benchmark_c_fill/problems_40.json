@@ -1,0 +1,1282 @@
+[
+  {
+    "id": "C01",
+    "category": "数组与遍历",
+    "title": "统计数组正数个数与总和",
+    "template": "#include <stdio.h>\nint main(void) {\n    int n, a[50], i, cnt = /*[1]*/, sum = 0;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    for (i = 0; /*[2]*/; i++) {\n        scanf(\"%d\", /*[3]*/);\n        if (/*[4]*/) {\n            cnt++;\n            /*[5]*/;\n        }\n    }\n    printf(\"%d %d\\n\", cnt, sum);\n    return 0;\n}\n",
+    "references": {
+      "1": "0",
+      "2": "i < n",
+      "3": "&a[i]",
+      "4": "a[i] > 0",
+      "5": "sum += a[i]"
+    },
+    "standard_source": "#include <stdio.h>\nint main(void) {\n    int n, a[50], i, cnt = 0, sum = 0;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    for (i = 0; i < n; i++) {\n        scanf(\"%d\", &a[i]);\n        if (a[i] > 0) {\n            cnt++;\n            sum += a[i];\n        }\n    }\n    printf(\"%d %d\\n\", cnt, sum);\n    return 0;\n}\n",
+    "cases": [
+      {
+        "label": "混合正负零",
+        "stdin": "5\n-2 0 3 5 -1\n",
+        "expected": "2 8"
+      },
+      {
+        "label": "全非正数",
+        "stdin": "3\n-5 0 -1\n",
+        "expected": "0 0"
+      },
+      {
+        "label": "含边界0与大正数",
+        "stdin": "4\n0 10 0 20\n",
+        "expected": "2 30"
+      }
+    ],
+    "standard_sandbox_status": "passed"
+  },
+  {
+    "id": "C02",
+    "category": "数组与遍历",
+    "title": "数组原地逆序输出",
+    "template": "#include <stdio.h>\nint main(void) {\n    int n, a[50], i, t;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    for (i = 0; i < n; i++) scanf(\"%d\", &a[i]);\n    for (i = 0; /*[1]*/; i++) {\n        t = /*[2]*/;\n        a[i] = /*[3]*/;\n        a[n - 1 - i] = /*[4]*/;\n    }\n    for (i = 0; i < n; i++) printf(\"%d%c\", a[i], /*[5]*/);\n    return 0;\n}\n",
+    "references": {
+      "1": "i < n / 2",
+      "2": "a[i]",
+      "3": "a[n - 1 - i]",
+      "4": "t",
+      "5": "i == n - 1 ? '\\n' : ' '"
+    },
+    "standard_source": "#include <stdio.h>\nint main(void) {\n    int n, a[50], i, t;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    for (i = 0; i < n; i++) scanf(\"%d\", &a[i]);\n    for (i = 0; i < n / 2; i++) {\n        t = a[i];\n        a[i] = a[n - 1 - i];\n        a[n - 1 - i] = t;\n    }\n    for (i = 0; i < n; i++) printf(\"%d%c\", a[i], i == n - 1 ? '\\n' : ' ');\n    return 0;\n}\n",
+    "cases": [
+      {
+        "label": "偶数长度",
+        "stdin": "4\n1 2 3 4\n",
+        "expected": "4 3 2 1"
+      },
+      {
+        "label": "奇数长度",
+        "stdin": "5\n10 20 30 40 50\n",
+        "expected": "50 40 30 20 10"
+      },
+      {
+        "label": "单元素",
+        "stdin": "1\n7\n",
+        "expected": "7"
+      }
+    ],
+    "standard_sandbox_status": "passed"
+  },
+  {
+    "id": "C03",
+    "category": "数组与遍历",
+    "title": "求数组最大值最小值及其下标",
+    "template": "#include <stdio.h>\nint main(void) {\n    int n, a[50], i, max_i = /*[1]*/, min_i = 0;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    for (i = 0; i < n; i++) scanf(\"%d\", &a[i]);\n    for (i = /*[2]*/; i < n; i++) {\n        if (/*[3]*/) max_i = i;\n        if (/*[4]*/) min_i = i;\n    }\n    printf(\"%d %d %d %d\\n\", a[max_i], max_i, /*[5]*/, min_i);\n    return 0;\n}\n",
+    "references": {
+      "1": "0",
+      "2": "1",
+      "3": "a[i] > a[max_i]",
+      "4": "a[i] < a[min_i]",
+      "5": "a[min_i]"
+    },
+    "standard_source": "#include <stdio.h>\nint main(void) {\n    int n, a[50], i, max_i = 0, min_i = 0;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    for (i = 0; i < n; i++) scanf(\"%d\", &a[i]);\n    for (i = 1; i < n; i++) {\n        if (a[i] > a[max_i]) max_i = i;\n        if (a[i] < a[min_i]) min_i = i;\n    }\n    printf(\"%d %d %d %d\\n\", a[max_i], max_i, a[min_i], min_i);\n    return 0;\n}\n",
+    "cases": [
+      {
+        "label": "首最大末最小",
+        "stdin": "5\n9 4 7 2 -3\n",
+        "expected": "9 0 -3 4"
+      },
+      {
+        "label": "全负数",
+        "stdin": "4\n-10 -2 -8 -5\n",
+        "expected": "-2 1 -10 0"
+      },
+      {
+        "label": "单元素",
+        "stdin": "1\n42\n",
+        "expected": "42 0 42 0"
+      }
+    ],
+    "standard_sandbox_status": "passed"
+  },
+  {
+    "id": "C04",
+    "category": "数组与遍历",
+    "title": "数组循环左移1位",
+    "template": "#include <stdio.h>\nint main(void) {\n    int n, a[50], i, first;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    for (i = 0; i < n; i++) scanf(\"%d\", &a[i]);\n    first = /*[1]*/;\n    for (i = 0; /*[2]*/; i++) {\n        /*[3]*/ = a[i + 1];\n    }\n    /*[4]*/ = first;\n    for (i = 0; i < n; i++) printf(\"%d%c\", a[i], /*[5]*/);\n    return 0;\n}\n",
+    "references": {
+      "1": "a[0]",
+      "2": "i < n - 1",
+      "3": "a[i]",
+      "4": "a[n - 1]",
+      "5": "i == n - 1 ? '\\n' : ' '"
+    },
+    "standard_source": "#include <stdio.h>\nint main(void) {\n    int n, a[50], i, first;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    for (i = 0; i < n; i++) scanf(\"%d\", &a[i]);\n    first = a[0];\n    for (i = 0; i < n - 1; i++) {\n        a[i] = a[i + 1];\n    }\n    a[n - 1] = first;\n    for (i = 0; i < n; i++) printf(\"%d%c\", a[i], i == n - 1 ? '\\n' : ' ');\n    return 0;\n}\n",
+    "cases": [
+      {
+        "label": "常规5元素",
+        "stdin": "5\n1 2 3 4 5\n",
+        "expected": "2 3 4 5 1"
+      },
+      {
+        "label": "两元素",
+        "stdin": "2\n8 9\n",
+        "expected": "9 8"
+      },
+      {
+        "label": "单元素",
+        "stdin": "1\n6\n",
+        "expected": "6"
+      }
+    ],
+    "standard_sandbox_status": "passed"
+  },
+  {
+    "id": "C05",
+    "category": "数组与遍历",
+    "title": "求二维矩阵主对角线之和",
+    "template": "#include <stdio.h>\nint main(void) {\n    int n, a[10][10], i, j, sum = /*[1]*/;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    for (i = 0; i < n; i++)\n        for (j = 0; /*[2]*/; j++)\n            scanf(\"%d\", /*[3]*/);\n    for (i = 0; i < n; /*[4]*/)\n        sum += /*[5]*/;\n    printf(\"%d\\n\", sum);\n    return 0;\n}\n",
+    "references": {
+      "1": "0",
+      "2": "j < n",
+      "3": "&a[i][j]",
+      "4": "i++",
+      "5": "a[i][i]"
+    },
+    "standard_source": "#include <stdio.h>\nint main(void) {\n    int n, a[10][10], i, j, sum = 0;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    for (i = 0; i < n; i++)\n        for (j = 0; j < n; j++)\n            scanf(\"%d\", &a[i][j]);\n    for (i = 0; i < n; i++)\n        sum += a[i][i];\n    printf(\"%d\\n\", sum);\n    return 0;\n}\n",
+    "cases": [
+      {
+        "label": "3x3矩阵",
+        "stdin": "3\n1 2 3\n4 5 6\n7 8 9\n",
+        "expected": "15"
+      },
+      {
+        "label": "2x2含负数",
+        "stdin": "2\n-3 5\n2 8\n",
+        "expected": "5"
+      },
+      {
+        "label": "1x1矩阵",
+        "stdin": "1\n9\n",
+        "expected": "9"
+      }
+    ],
+    "standard_sandbox_status": "passed"
+  },
+  {
+    "id": "C06",
+    "category": "数组与遍历",
+    "title": "删除有序数组中的重复元素并统计新长度",
+    "template": "#include <stdio.h>\nint main(void) {\n    int n, a[50], i, k = /*[1]*/;\n    if (scanf(\"%d\", &n) != 1 || n <= 0) return 0;\n    for (i = 0; i < n; i++) scanf(\"%d\", &a[i]);\n    for (i = /*[2]*/; i < n; i++) {\n        if (/*[3]*/) {\n            /*[4]*/ = a[i];\n            k++;\n        }\n    }\n    printf(\"%d\\n\", /*[5]*/);\n    return 0;\n}\n",
+    "references": {
+      "1": "1",
+      "2": "1",
+      "3": "a[i] != a[k - 1]",
+      "4": "a[k]",
+      "5": "k"
+    },
+    "standard_source": "#include <stdio.h>\nint main(void) {\n    int n, a[50], i, k = 1;\n    if (scanf(\"%d\", &n) != 1 || n <= 0) return 0;\n    for (i = 0; i < n; i++) scanf(\"%d\", &a[i]);\n    for (i = 1; i < n; i++) {\n        if (a[i] != a[k - 1]) {\n            a[k] = a[i];\n            k++;\n        }\n    }\n    printf(\"%d\\n\", k);\n    return 0;\n}\n",
+    "cases": [
+      {
+        "label": "有重复",
+        "stdin": "6\n1 1 2 2 2 5\n",
+        "expected": "3"
+      },
+      {
+        "label": "全相同",
+        "stdin": "4\n7 7 7 7\n",
+        "expected": "1"
+      },
+      {
+        "label": "无重复",
+        "stdin": "4\n1 3 5 9\n",
+        "expected": "4"
+      }
+    ],
+    "standard_sandbox_status": "passed"
+  },
+  {
+    "id": "C07",
+    "category": "指针与地址",
+    "title": "使用指针交换两个整数",
+    "template": "#include <stdio.h>\nvoid swap(int *x, int *y) {\n    int t = /*[1]*/;\n    /*[2]*/ = *y;\n    *y = /*[3]*/;\n}\nint main(void) {\n    int a, b;\n    if (scanf(\"%d %d\", /*[4]*/, &b) != 2) return 0;\n    swap(&a, /*[5]*/);\n    printf(\"%d %d\\n\", a, b);\n    return 0;\n}\n",
+    "references": {
+      "1": "*x",
+      "2": "*x",
+      "3": "t",
+      "4": "&a",
+      "5": "&b"
+    },
+    "standard_source": "#include <stdio.h>\nvoid swap(int *x, int *y) {\n    int t = *x;\n    *x = *y;\n    *y = t;\n}\nint main(void) {\n    int a, b;\n    if (scanf(\"%d %d\", &a, &b) != 2) return 0;\n    swap(&a, &b);\n    printf(\"%d %d\\n\", a, b);\n    return 0;\n}\n",
+    "cases": [
+      {
+        "label": "正负交换",
+        "stdin": "3 -7\n",
+        "expected": "-7 3"
+      },
+      {
+        "label": "一大一小",
+        "stdin": "100 5\n",
+        "expected": "5 100"
+      },
+      {
+        "label": "相等值",
+        "stdin": "4 4\n",
+        "expected": "4 4"
+      }
+    ],
+    "standard_sandbox_status": "passed"
+  },
+  {
+    "id": "C08",
+    "category": "指针与地址",
+    "title": "指针遍历数组求和",
+    "template": "#include <stdio.h>\nint main(void) {\n    int n, a[50], *p, sum = 0;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    for (p = /*[1]*/; p < a + n; /*[2]*/) scanf(\"%d\", /*[3]*/);\n    for (p = a; /*[4]*/; p++) sum += /*[5]*/;\n    printf(\"%d\\n\", sum);\n    return 0;\n}\n",
+    "references": {
+      "1": "a",
+      "2": "p++",
+      "3": "p",
+      "4": "p < a + n",
+      "5": "*p"
+    },
+    "standard_source": "#include <stdio.h>\nint main(void) {\n    int n, a[50], *p, sum = 0;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    for (p = a; p < a + n; p++) scanf(\"%d\", p);\n    for (p = a; p < a + n; p++) sum += *p;\n    printf(\"%d\\n\", sum);\n    return 0;\n}\n",
+    "cases": [
+      {
+        "label": "常规5数",
+        "stdin": "5\n1 2 3 4 5\n",
+        "expected": "15"
+      },
+      {
+        "label": "含负数",
+        "stdin": "3\n-4 10 -2\n",
+        "expected": "4"
+      },
+      {
+        "label": "单元素",
+        "stdin": "1\n99\n",
+        "expected": "99"
+      }
+    ],
+    "standard_sandbox_status": "passed"
+  },
+  {
+    "id": "C09",
+    "category": "指针与地址",
+    "title": "指针实现字符串长度计算",
+    "template": "#include <stdio.h>\nint my_strlen(const char *s) {\n    const char *p = /*[1]*/;\n    while (/*[2]*/) {\n        /*[3]*/;\n    }\n    return (int)(/*[4]*/);\n}\nint main(void) {\n    char buf[100];\n    if (scanf(\"%99s\", /*[5]*/) != 1) return 0;\n    printf(\"%d\\n\", my_strlen(buf));\n    return 0;\n}\n",
+    "references": {
+      "1": "s",
+      "2": "*p != '\\0'",
+      "3": "p++",
+      "4": "p - s",
+      "5": "buf"
+    },
+    "standard_source": "#include <stdio.h>\nint my_strlen(const char *s) {\n    const char *p = s;\n    while (*p != '\\0') {\n        p++;\n    }\n    return (int)(p - s);\n}\nint main(void) {\n    char buf[100];\n    if (scanf(\"%99s\", buf) != 1) return 0;\n    printf(\"%d\\n\", my_strlen(buf));\n    return 0;\n}\n",
+    "cases": [
+      {
+        "label": "普通单词",
+        "stdin": "hello\n",
+        "expected": "5"
+      },
+      {
+        "label": "单字符",
+        "stdin": "A\n",
+        "expected": "1"
+      },
+      {
+        "label": "数字串",
+        "stdin": "12345678\n",
+        "expected": "8"
+      }
+    ],
+    "standard_sandbox_status": "passed"
+  },
+  {
+    "id": "C10",
+    "category": "指针与地址",
+    "title": "指针函数查找数组最大值地址",
+    "template": "#include <stdio.h>\nint *find_max(int *a, int n) {\n    int *best = /*[1]*/;\n    for (int i = 1; i < n; i++) {\n        if (/*[2]*/) best = /*[3]*/;\n    }\n    return /*[4]*/;\n}\nint main(void) {\n    int n, a[50];\n    if (scanf(\"%d\", &n) != 1) return 0;\n    for (int i = 0; i < n; i++) scanf(\"%d\", &a[i]);\n    printf(\"%d\\n\", /*[5]*/);\n    return 0;\n}\n",
+    "references": {
+      "1": "a",
+      "2": "a[i] > *best",
+      "3": "&a[i]",
+      "4": "best",
+      "5": "*find_max(a, n)"
+    },
+    "standard_source": "#include <stdio.h>\nint *find_max(int *a, int n) {\n    int *best = a;\n    for (int i = 1; i < n; i++) {\n        if (a[i] > *best) best = &a[i];\n    }\n    return best;\n}\nint main(void) {\n    int n, a[50];\n    if (scanf(\"%d\", &n) != 1) return 0;\n    for (int i = 0; i < n; i++) scanf(\"%d\", &a[i]);\n    printf(\"%d\\n\", *find_max(a, n));\n    return 0;\n}\n",
+    "cases": [
+      {
+        "label": "中间最大",
+        "stdin": "5\n3 9 2 7 1\n",
+        "expected": "9"
+      },
+      {
+        "label": "全负数",
+        "stdin": "3\n-8 -2 -5\n",
+        "expected": "-2"
+      },
+      {
+        "label": "末尾最大",
+        "stdin": "4\n1 2 3 10\n",
+        "expected": "10"
+      }
+    ],
+    "standard_sandbox_status": "passed"
+  },
+  {
+    "id": "C11",
+    "category": "指针与地址",
+    "title": "指针参数同时返回商和余数",
+    "template": "#include <stdio.h>\nvoid divmod(int a, int b, int *q, int *r) {\n    /*[1]*/ = a / b;\n    /*[2]*/ = a % b;\n}\nint main(void) {\n    int a, b, q = 0, r = 0;\n    if (scanf(\"%d %d\", &a, &b) != 2 || b == 0) return 0;\n    divmod(a, b, /*[3]*/, /*[4]*/);\n    printf(\"%d %d\\n\", /*[5]*/, r);\n    return 0;\n}\n",
+    "references": {
+      "1": "*q",
+      "2": "*r",
+      "3": "&q",
+      "4": "&r",
+      "5": "q"
+    },
+    "standard_source": "#include <stdio.h>\nvoid divmod(int a, int b, int *q, int *r) {\n    *q = a / b;\n    *r = a % b;\n}\nint main(void) {\n    int a, b, q = 0, r = 0;\n    if (scanf(\"%d %d\", &a, &b) != 2 || b == 0) return 0;\n    divmod(a, b, &q, &r);\n    printf(\"%d %d\\n\", q, r);\n    return 0;\n}\n",
+    "cases": [
+      {
+        "label": "有余数",
+        "stdin": "17 5\n",
+        "expected": "3 2"
+      },
+      {
+        "label": "整除",
+        "stdin": "20 4\n",
+        "expected": "5 0"
+      },
+      {
+        "label": "小于除数",
+        "stdin": "3 7\n",
+        "expected": "0 3"
+      }
+    ],
+    "standard_sandbox_status": "passed"
+  },
+  {
+    "id": "C12",
+    "category": "指针与地址",
+    "title": "双指针反转字符串",
+    "template": "#include <stdio.h>\n#include <string.h>\nint main(void) {\n    char s[100], *l, *r, t;\n    if (scanf(\"%99s\", s) != 1) return 0;\n    l = /*[1]*/;\n    r = /*[2]*/;\n    while (/*[3]*/) {\n        t = *l; *l = *r; *r = t;\n        /*[4]*/;\n        /*[5]*/;\n    }\n    printf(\"%s\\n\", s);\n    return 0;\n}\n",
+    "references": {
+      "1": "s",
+      "2": "s + strlen(s) - 1",
+      "3": "l < r",
+      "4": "l++",
+      "5": "r--"
+    },
+    "standard_source": "#include <stdio.h>\n#include <string.h>\nint main(void) {\n    char s[100], *l, *r, t;\n    if (scanf(\"%99s\", s) != 1) return 0;\n    l = s;\n    r = s + strlen(s) - 1;\n    while (l < r) {\n        t = *l; *l = *r; *r = t;\n        l++;\n        r--;\n    }\n    printf(\"%s\\n\", s);\n    return 0;\n}\n",
+    "cases": [
+      {
+        "label": "奇数串",
+        "stdin": "abcde\n",
+        "expected": "edcba"
+      },
+      {
+        "label": "偶数串",
+        "stdin": "abcd\n",
+        "expected": "dcba"
+      },
+      {
+        "label": "单字符",
+        "stdin": "z\n",
+        "expected": "z"
+      }
+    ],
+    "standard_sandbox_status": "passed"
+  },
+  {
+    "id": "C13",
+    "category": "循环与条件判断",
+    "title": "求1到N中能被3或5整除的数之和",
+    "template": "#include <stdio.h>\nint main(void) {\n    int n, i, sum = /*[1]*/;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    for (i = 1; /*[2]*/; /*[3]*/) {\n        if (/*[4]*/) {\n            /*[5]*/;\n        }\n    }\n    printf(\"%d\\n\", sum);\n    return 0;\n}\n",
+    "references": {
+      "1": "0",
+      "2": "i <= n",
+      "3": "i++",
+      "4": "i % 3 == 0 || i % 5 == 0",
+      "5": "sum += i"
+    },
+    "standard_source": "#include <stdio.h>\nint main(void) {\n    int n, i, sum = 0;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    for (i = 1; i <= n; i++) {\n        if (i % 3 == 0 || i % 5 == 0) {\n            sum += i;\n        }\n    }\n    printf(\"%d\\n\", sum);\n    return 0;\n}\n",
+    "cases": [
+      {
+        "label": "N=10",
+        "stdin": "10\n",
+        "expected": "33"
+      },
+      {
+        "label": "N=15含公倍数",
+        "stdin": "15\n",
+        "expected": "60"
+      },
+      {
+        "label": "N=2无满足",
+        "stdin": "2\n",
+        "expected": "0"
+      }
+    ],
+    "standard_sandbox_status": "passed"
+  },
+  {
+    "id": "C14",
+    "category": "循环与条件判断",
+    "title": "判断整数是否为素数",
+    "template": "#include <stdio.h>\nint main(void) {\n    int n, i, is_prime = /*[1]*/;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    if (/*[2]*/) is_prime = 0;\n    for (i = 2; /*[3]*/; i++) {\n        if (/*[4]*/) {\n            is_prime = /*[5]*/;\n            break;\n        }\n    }\n    printf(\"%s\\n\", is_prime ? \"YES\" : \"NO\");\n    return 0;\n}\n",
+    "references": {
+      "1": "1",
+      "2": "n < 2",
+      "3": "i * i <= n",
+      "4": "n % i == 0",
+      "5": "0"
+    },
+    "standard_source": "#include <stdio.h>\nint main(void) {\n    int n, i, is_prime = 1;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    if (n < 2) is_prime = 0;\n    for (i = 2; i * i <= n; i++) {\n        if (n % i == 0) {\n            is_prime = 0;\n            break;\n        }\n    }\n    printf(\"%s\\n\", is_prime ? \"YES\" : \"NO\");\n    return 0;\n}\n",
+    "cases": [
+      {
+        "label": "素数17",
+        "stdin": "17\n",
+        "expected": "YES"
+      },
+      {
+        "label": "合数9完全平方",
+        "stdin": "9\n",
+        "expected": "NO"
+      },
+      {
+        "label": "边界1",
+        "stdin": "1\n",
+        "expected": "NO"
+      }
+    ],
+    "standard_sandbox_status": "passed"
+  },
+  {
+    "id": "C15",
+    "category": "循环与条件判断",
+    "title": "反转正整数的各位数字",
+    "template": "#include <stdio.h>\nint main(void) {\n    int n, rev = /*[1]*/;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    while (/*[2]*/) {\n        rev = rev * 10 + /*[3]*/;\n        /*[4]*/;\n    }\n    printf(\"%d\\n\", /*[5]*/);\n    return 0;\n}\n",
+    "references": {
+      "1": "0",
+      "2": "n > 0",
+      "3": "n % 10",
+      "4": "n /= 10",
+      "5": "rev"
+    },
+    "standard_source": "#include <stdio.h>\nint main(void) {\n    int n, rev = 0;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    while (n > 0) {\n        rev = rev * 10 + n % 10;\n        n /= 10;\n    }\n    printf(\"%d\\n\", rev);\n    return 0;\n}\n",
+    "cases": [
+      {
+        "label": "四位数",
+        "stdin": "1234\n",
+        "expected": "4321"
+      },
+      {
+        "label": "末尾有0",
+        "stdin": "1200\n",
+        "expected": "21"
+      },
+      {
+        "label": "一位数",
+        "stdin": "7\n",
+        "expected": "7"
+      }
+    ],
+    "standard_sandbox_status": "passed"
+  },
+  {
+    "id": "C16",
+    "category": "循环与条件判断",
+    "title": "判断闰年",
+    "template": "#include <stdio.h>\nint main(void) {\n    int y, leap = 0;\n    if (scanf(\"%d\", &y) != 1) return 0;\n    if ((/*[1]*/ && /*[2]*/) || /*[3]*/) {\n        leap = /*[4]*/;\n    }\n    printf(\"%s\\n\", /*[5]*/ ? \"YES\" : \"NO\");\n    return 0;\n}\n",
+    "references": {
+      "1": "y % 4 == 0",
+      "2": "y % 100 != 0",
+      "3": "y % 400 == 0",
+      "4": "1",
+      "5": "leap"
+    },
+    "standard_source": "#include <stdio.h>\nint main(void) {\n    int y, leap = 0;\n    if (scanf(\"%d\", &y) != 1) return 0;\n    if ((y % 4 == 0 && y % 100 != 0) || y % 400 == 0) {\n        leap = 1;\n    }\n    printf(\"%s\\n\", leap ? \"YES\" : \"NO\");\n    return 0;\n}\n",
+    "cases": [
+      {
+        "label": "世纪闰年2000",
+        "stdin": "2000\n",
+        "expected": "YES"
+      },
+      {
+        "label": "世纪平年1900",
+        "stdin": "1900\n",
+        "expected": "NO"
+      },
+      {
+        "label": "普通闰年2024",
+        "stdin": "2024\n",
+        "expected": "YES"
+      }
+    ],
+    "standard_sandbox_status": "passed"
+  },
+  {
+    "id": "C17",
+    "category": "循环与条件判断",
+    "title": "成绩百分制转五级制",
+    "template": "#include <stdio.h>\nint main(void) {\n    int s;\n    char g;\n    if (scanf(\"%d\", &s) != 1) return 0;\n    if (/*[1]*/) g = 'A';\n    else if (/*[2]*/) g = 'B';\n    else if (/*[3]*/) g = 'C';\n    else if (/*[4]*/) g = 'D';\n    else g = 'E';\n    printf(\"%c\\n\", /*[5]*/);\n    return 0;\n}\n",
+    "references": {
+      "1": "s >= 90",
+      "2": "s >= 80",
+      "3": "s >= 70",
+      "4": "s >= 60",
+      "5": "g"
+    },
+    "standard_source": "#include <stdio.h>\nint main(void) {\n    int s;\n    char g;\n    if (scanf(\"%d\", &s) != 1) return 0;\n    if (s >= 90) g = 'A';\n    else if (s >= 80) g = 'B';\n    else if (s >= 70) g = 'C';\n    else if (s >= 60) g = 'D';\n    else g = 'E';\n    printf(\"%c\\n\", g);\n    return 0;\n}\n",
+    "cases": [
+      {
+        "label": "边界90",
+        "stdin": "90\n",
+        "expected": "A"
+      },
+      {
+        "label": "边界60",
+        "stdin": "60\n",
+        "expected": "D"
+      },
+      {
+        "label": "不及格59",
+        "stdin": "59\n",
+        "expected": "E"
+      }
+    ],
+    "standard_sandbox_status": "passed"
+  },
+  {
+    "id": "C18",
+    "category": "循环与条件判断",
+    "title": "统计输入中奇数和偶数的个数",
+    "template": "#include <stdio.h>\nint main(void) {\n    int n, x, i = 0, odd = 0, even = /*[1]*/;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    while (i < n) {\n        scanf(\"%d\", &x);\n        if (/*[2]*/) /*[3]*/;\n        else /*[4]*/;\n        /*[5]*/;\n    }\n    printf(\"%d %d\\n\", odd, even);\n    return 0;\n}\n",
+    "references": {
+      "1": "0",
+      "2": "x % 2 == 0",
+      "3": "even++",
+      "4": "odd++",
+      "5": "i++"
+    },
+    "standard_source": "#include <stdio.h>\nint main(void) {\n    int n, x, i = 0, odd = 0, even = 0;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    while (i < n) {\n        scanf(\"%d\", &x);\n        if (x % 2 == 0) even++;\n        else odd++;\n        i++;\n    }\n    printf(\"%d %d\\n\", odd, even);\n    return 0;\n}\n",
+    "cases": [
+      {
+        "label": "奇偶混合",
+        "stdin": "5\n1 2 3 4 5\n",
+        "expected": "3 2"
+      },
+      {
+        "label": "含0与负奇",
+        "stdin": "3\n0 -3 -5\n",
+        "expected": "2 1"
+      },
+      {
+        "label": "全偶数",
+        "stdin": "2\n2 8\n",
+        "expected": "0 2"
+      }
+    ],
+    "standard_sandbox_status": "passed"
+  },
+  {
+    "id": "C19",
+    "category": "函数与递归",
+    "title": "递归计算阶乘",
+    "template": "#include <stdio.h>\nlong long fact(int n) {\n    if (/*[1]*/) return /*[2]*/;\n    return /*[3]*/ * fact(/*[4]*/);\n}\nint main(void) {\n    int n;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    printf(\"%lld\\n\", /*[5]*/);\n    return 0;\n}\n",
+    "references": {
+      "1": "n <= 1",
+      "2": "1",
+      "3": "(long long)n",
+      "4": "n - 1",
+      "5": "fact(n)"
+    },
+    "standard_source": "#include <stdio.h>\nlong long fact(int n) {\n    if (n <= 1) return 1;\n    return (long long)n * fact(n - 1);\n}\nint main(void) {\n    int n;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    printf(\"%lld\\n\", fact(n));\n    return 0;\n}\n",
+    "cases": [
+      {
+        "label": "5的阶乘",
+        "stdin": "5\n",
+        "expected": "120"
+      },
+      {
+        "label": "0的阶乘",
+        "stdin": "0\n",
+        "expected": "1"
+      },
+      {
+        "label": "10的阶乘",
+        "stdin": "10\n",
+        "expected": "3628800"
+      }
+    ],
+    "standard_sandbox_status": "passed"
+  },
+  {
+    "id": "C20",
+    "category": "函数与递归",
+    "title": "欧几里得递归求最大公约数",
+    "template": "#include <stdio.h>\nint gcd(int a, int b) {\n    if (/*[1]*/) return /*[2]*/;\n    return gcd(/*[3]*/, /*[4]*/);\n}\nint main(void) {\n    int a, b;\n    if (scanf(\"%d %d\", &a, &b) != 2) return 0;\n    printf(\"%d\\n\", /*[5]*/);\n    return 0;\n}\n",
+    "references": {
+      "1": "b == 0",
+      "2": "a",
+      "3": "b",
+      "4": "a % b",
+      "5": "gcd(a, b)"
+    },
+    "standard_source": "#include <stdio.h>\nint gcd(int a, int b) {\n    if (b == 0) return a;\n    return gcd(b, a % b);\n}\nint main(void) {\n    int a, b;\n    if (scanf(\"%d %d\", &a, &b) != 2) return 0;\n    printf(\"%d\\n\", gcd(a, b));\n    return 0;\n}\n",
+    "cases": [
+      {
+        "label": "常规48与18",
+        "stdin": "48 18\n",
+        "expected": "6"
+      },
+      {
+        "label": "互质7与13",
+        "stdin": "7 13\n",
+        "expected": "1"
+      },
+      {
+        "label": "整除24与8",
+        "stdin": "24 8\n",
+        "expected": "8"
+      }
+    ],
+    "standard_sandbox_status": "passed"
+  },
+  {
+    "id": "C21",
+    "category": "函数与递归",
+    "title": "递归求斐波那契数列第N项",
+    "template": "#include <stdio.h>\nint fib(int n) {\n    if (/*[1]*/) return /*[2]*/;\n    return fib(/*[3]*/) + fib(/*[4]*/);\n}\nint main(void) {\n    int n;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    printf(\"%d\\n\", /*[5]*/);\n    return 0;\n}\n",
+    "references": {
+      "1": "n <= 1",
+      "2": "n",
+      "3": "n - 1",
+      "4": "n - 2",
+      "5": "fib(n)"
+    },
+    "standard_source": "#include <stdio.h>\nint fib(int n) {\n    if (n <= 1) return n;\n    return fib(n - 1) + fib(n - 2);\n}\nint main(void) {\n    int n;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    printf(\"%d\\n\", fib(n));\n    return 0;\n}\n",
+    "cases": [
+      {
+        "label": "第6项",
+        "stdin": "6\n",
+        "expected": "8"
+      },
+      {
+        "label": "第0项",
+        "stdin": "0\n",
+        "expected": "0"
+      },
+      {
+        "label": "第1项",
+        "stdin": "1\n",
+        "expected": "1"
+      }
+    ],
+    "standard_sandbox_status": "passed"
+  },
+  {
+    "id": "C22",
+    "category": "函数与递归",
+    "title": "函数实现整数幂计算",
+    "template": "#include <stdio.h>\nlong long power(int base, int exp) {\n    long long res = /*[1]*/;\n    for (int i = 0; /*[2]*/; i++) {\n        res = /*[3]*/;\n    }\n    return /*[4]*/;\n}\nint main(void) {\n    int a, b;\n    if (scanf(\"%d %d\", &a, &b) != 2) return 0;\n    printf(\"%lld\\n\", /*[5]*/);\n    return 0;\n}\n",
+    "references": {
+      "1": "1",
+      "2": "i < exp",
+      "3": "res * base",
+      "4": "res",
+      "5": "power(a, b)"
+    },
+    "standard_source": "#include <stdio.h>\nlong long power(int base, int exp) {\n    long long res = 1;\n    for (int i = 0; i < exp; i++) {\n        res = res * base;\n    }\n    return res;\n}\nint main(void) {\n    int a, b;\n    if (scanf(\"%d %d\", &a, &b) != 2) return 0;\n    printf(\"%lld\\n\", power(a, b));\n    return 0;\n}\n",
+    "cases": [
+      {
+        "label": "2的5次方",
+        "stdin": "2 5\n",
+        "expected": "32"
+      },
+      {
+        "label": "0次方",
+        "stdin": "7 0\n",
+        "expected": "1"
+      },
+      {
+        "label": "3的4次方",
+        "stdin": "3 4\n",
+        "expected": "81"
+      }
+    ],
+    "standard_sandbox_status": "passed"
+  },
+  {
+    "id": "C23",
+    "category": "字符串与字符处理",
+    "title": "统计字符串中大写、小写、数字和其他字符个数",
+    "template": "#include <stdio.h>\nint main(void) {\n    char s[100];\n    int i = 0, up = 0, low = 0, dig = 0, oth = 0;\n    if (scanf(\"%99s\", s) != 1) return 0;\n    while (/*[1]*/) {\n        if (s[i] >= 'A' && s[i] <= 'Z') up++;\n        else if (/*[2]*/) low++;\n        else if (s[i] >= '0' && s[i] <= '9') /*[3]*/;\n        else oth++;\n        /*[4]*/\n    }\n    printf(\"%d %d %d %d\\n\", up, /*[5]*/, dig, oth);\n    return 0;\n}\n",
+    "references": {
+      "1": "s[i] != '\\0'",
+      "2": "s[i] >= 'a' && s[i] <= 'z'",
+      "3": "dig++",
+      "4": "i++;",
+      "5": "low"
+    },
+    "standard_source": "#include <stdio.h>\nint main(void) {\n    char s[100];\n    int i = 0, up = 0, low = 0, dig = 0, oth = 0;\n    if (scanf(\"%99s\", s) != 1) return 0;\n    while (s[i] != '\\0') {\n        if (s[i] >= 'A' && s[i] <= 'Z') up++;\n        else if (s[i] >= 'a' && s[i] <= 'z') low++;\n        else if (s[i] >= '0' && s[i] <= '9') dig++;\n        else oth++;\n        i++;\n    }\n    printf(\"%d %d %d %d\\n\", up, low, dig, oth);\n    return 0;\n}\n",
+    "cases": [
+      {
+        "label": "混合字符",
+        "stdin": "Aa12!#\n",
+        "expected": "1 1 2 2"
+      },
+      {
+        "label": "大小写不对称",
+        "stdin": "Abb9\n",
+        "expected": "1 2 1 0"
+      },
+      {
+        "label": "纯数字",
+        "stdin": "0123\n",
+        "expected": "0 0 4 0"
+      }
+    ],
+    "standard_sandbox_status": "passed"
+  },
+  {
+    "id": "C24",
+    "category": "字符串与字符处理",
+    "title": "小写字母转大写字母",
+    "template": "#include <stdio.h>\nint main(void) {\n    char s[100];\n    int i;\n    if (scanf(\"%99s\", s) != 1) return 0;\n    for (i = 0; /*[1]*/; /*[2]*/) {\n        if (/*[3]*/ && /*[4]*/) {\n            s[i] = /*[5]*/;\n        }\n    }\n    printf(\"%s\\n\", s);\n    return 0;\n}\n",
+    "references": {
+      "1": "s[i] != '\\0'",
+      "2": "i++",
+      "3": "s[i] >= 'a'",
+      "4": "s[i] <= 'z'",
+      "5": "s[i] - 'a' + 'A'"
+    },
+    "standard_source": "#include <stdio.h>\nint main(void) {\n    char s[100];\n    int i;\n    if (scanf(\"%99s\", s) != 1) return 0;\n    for (i = 0; s[i] != '\\0'; i++) {\n        if (s[i] >= 'a' && s[i] <= 'z') {\n            s[i] = s[i] - 'a' + 'A';\n        }\n    }\n    printf(\"%s\\n\", s);\n    return 0;\n}\n",
+    "cases": [
+      {
+        "label": "混合大小写",
+        "stdin": "aBz12\n",
+        "expected": "ABZ12"
+      },
+      {
+        "label": "全小写",
+        "stdin": "hello\n",
+        "expected": "HELLO"
+      },
+      {
+        "label": "无小写",
+        "stdin": "C99!\n",
+        "expected": "C99!"
+      }
+    ],
+    "standard_sandbox_status": "passed"
+  },
+  {
+    "id": "C25",
+    "category": "字符串与字符处理",
+    "title": "判断字符串是否为回文",
+    "template": "#include <stdio.h>\n#include <string.h>\nint main(void) {\n    char s[100];\n    int i, n, ok = /*[1]*/;\n    if (scanf(\"%99s\", s) != 1) return 0;\n    n = (int)strlen(s);\n    for (i = 0; /*[2]*/; i++) {\n        if (/*[3]*/) {\n            ok = /*[4]*/;\n            break;\n        }\n    }\n    printf(\"%s\\n\", /*[5]*/ ? \"YES\" : \"NO\");\n    return 0;\n}\n",
+    "references": {
+      "1": "1",
+      "2": "i < n / 2",
+      "3": "s[i] != s[n - 1 - i]",
+      "4": "0",
+      "5": "ok"
+    },
+    "standard_source": "#include <stdio.h>\n#include <string.h>\nint main(void) {\n    char s[100];\n    int i, n, ok = 1;\n    if (scanf(\"%99s\", s) != 1) return 0;\n    n = (int)strlen(s);\n    for (i = 0; i < n / 2; i++) {\n        if (s[i] != s[n - 1 - i]) {\n            ok = 0;\n            break;\n        }\n    }\n    printf(\"%s\\n\", ok ? \"YES\" : \"NO\");\n    return 0;\n}\n",
+    "cases": [
+      {
+        "label": "回文串",
+        "stdin": "abccba\n",
+        "expected": "YES"
+      },
+      {
+        "label": "非回文串",
+        "stdin": "abca\n",
+        "expected": "NO"
+      },
+      {
+        "label": "单字符",
+        "stdin": "x\n",
+        "expected": "YES"
+      }
+    ],
+    "standard_sandbox_status": "passed"
+  },
+  {
+    "id": "C26",
+    "category": "字符串与字符处理",
+    "title": "手动实现字符串拼接",
+    "template": "#include <stdio.h>\nint main(void) {\n    char a[200], b[100];\n    int i = 0, j = 0;\n    if (scanf(\"%99s %99s\", a, b) != 2) return 0;\n    while (/*[1]*/) i++;\n    while (/*[2]*/) {\n        /*[3]*/ = b[j];\n        i++;\n        /*[4]*/;\n    }\n    a[i] = /*[5]*/;\n    printf(\"%s\\n\", a);\n    return 0;\n}\n",
+    "references": {
+      "1": "a[i] != '\\0'",
+      "2": "b[j] != '\\0'",
+      "3": "a[i]",
+      "4": "j++",
+      "5": "'\\0'"
+    },
+    "standard_source": "#include <stdio.h>\nint main(void) {\n    char a[200], b[100];\n    int i = 0, j = 0;\n    if (scanf(\"%99s %99s\", a, b) != 2) return 0;\n    while (a[i] != '\\0') i++;\n    while (b[j] != '\\0') {\n        a[i] = b[j];\n        i++;\n        j++;\n    }\n    a[i] = '\\0';\n    printf(\"%s\\n\", a);\n    return 0;\n}\n",
+    "cases": [
+      {
+        "label": "两单词拼接",
+        "stdin": "hello world\n",
+        "expected": "helloworld"
+      },
+      {
+        "label": "短拼长",
+        "stdin": "a bcde\n",
+        "expected": "abcde"
+      },
+      {
+        "label": "数字字母",
+        "stdin": "C 99\n",
+        "expected": "C99"
+      }
+    ],
+    "standard_sandbox_status": "passed"
+  },
+  {
+    "id": "C27",
+    "category": "字符串与字符处理",
+    "title": "统计字符串中元音字母个数",
+    "template": "#include <stdio.h>\nint is_vowel(char c) {\n    if (c >= 'A' && c <= 'Z') c = c - 'A' + /*[1]*/;\n    return c == 'a' || c == 'e' || c == 'i' || c == 'o' || /*[2]*/;\n}\nint main(void) {\n    char s[100];\n    int i, cnt = /*[3]*/;\n    if (scanf(\"%99s\", s) != 1) return 0;\n    for (i = 0; s[i] != '\\0'; i++) {\n        if (/*[4]*/) /*[5]*/;\n    }\n    printf(\"%d\\n\", cnt);\n    return 0;\n}\n",
+    "references": {
+      "1": "'a'",
+      "2": "c == 'u'",
+      "3": "0",
+      "4": "is_vowel(s[i])",
+      "5": "cnt++"
+    },
+    "standard_source": "#include <stdio.h>\nint is_vowel(char c) {\n    if (c >= 'A' && c <= 'Z') c = c - 'A' + 'a';\n    return c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u';\n}\nint main(void) {\n    char s[100];\n    int i, cnt = 0;\n    if (scanf(\"%99s\", s) != 1) return 0;\n    for (i = 0; s[i] != '\\0'; i++) {\n        if (is_vowel(s[i])) cnt++;\n    }\n    printf(\"%d\\n\", cnt);\n    return 0;\n}\n",
+    "cases": [
+      {
+        "label": "大小写元音",
+        "stdin": "AEiouXYZ\n",
+        "expected": "5"
+      },
+      {
+        "label": "无元音",
+        "stdin": "bcdfg\n",
+        "expected": "0"
+      },
+      {
+        "label": "含u与U",
+        "stdin": "umbrellaU\n",
+        "expected": "4"
+      }
+    ],
+    "standard_sandbox_status": "passed"
+  },
+  {
+    "id": "C28",
+    "category": "排序与查找",
+    "title": "冒泡排序（升序）",
+    "template": "#include <stdio.h>\nint main(void) {\n    int n, a[50], i, j, t;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    for (i = 0; i < n; i++) scanf(\"%d\", &a[i]);\n    for (i = 0; /*[1]*/; i++) {\n        for (j = 0; /*[2]*/; j++) {\n            if (/*[3]*/) {\n                t = a[j]; a[j] = /*[4]*/; a[j + 1] = t;\n            }\n        }\n    }\n    for (i = 0; i < n; i++) printf(\"%d%c\", a[i], /*[5]*/);\n    return 0;\n}\n",
+    "references": {
+      "1": "i < n - 1",
+      "2": "j < n - 1 - i",
+      "3": "a[j] > a[j + 1]",
+      "4": "a[j + 1]",
+      "5": "i == n - 1 ? '\\n' : ' '"
+    },
+    "standard_source": "#include <stdio.h>\nint main(void) {\n    int n, a[50], i, j, t;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    for (i = 0; i < n; i++) scanf(\"%d\", &a[i]);\n    for (i = 0; i < n - 1; i++) {\n        for (j = 0; j < n - 1 - i; j++) {\n            if (a[j] > a[j + 1]) {\n                t = a[j]; a[j] = a[j + 1]; a[j + 1] = t;\n            }\n        }\n    }\n    for (i = 0; i < n; i++) printf(\"%d%c\", a[i], i == n - 1 ? '\\n' : ' ');\n    return 0;\n}\n",
+    "cases": [
+      {
+        "label": "乱序5数",
+        "stdin": "5\n4 1 5 2 3\n",
+        "expected": "1 2 3 4 5"
+      },
+      {
+        "label": "逆序含负",
+        "stdin": "4\n3 0 -2 -5\n",
+        "expected": "-5 -2 0 3"
+      },
+      {
+        "label": "已有序",
+        "stdin": "3\n1 2 3\n",
+        "expected": "1 2 3"
+      }
+    ],
+    "standard_sandbox_status": "passed"
+  },
+  {
+    "id": "C29",
+    "category": "排序与查找",
+    "title": "选择排序（升序）",
+    "template": "#include <stdio.h>\nint main(void) {\n    int n, a[50], i, j, min_i, t;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    for (i = 0; i < n; i++) scanf(\"%d\", &a[i]);\n    for (i = 0; i < n - 1; i++) {\n        min_i = /*[1]*/;\n        for (j = /*[2]*/; j < n; j++) {\n            if (/*[3]*/) min_i = /*[4]*/;\n        }\n        t = a[i]; a[i] = a[min_i]; a[min_i] = /*[5]*/;\n    }\n    for (i = 0; i < n; i++) printf(\"%d%c\", a[i], i == n - 1 ? '\\n' : ' ');\n    return 0;\n}\n",
+    "references": {
+      "1": "i",
+      "2": "i + 1",
+      "3": "a[j] < a[min_i]",
+      "4": "j",
+      "5": "t"
+    },
+    "standard_source": "#include <stdio.h>\nint main(void) {\n    int n, a[50], i, j, min_i, t;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    for (i = 0; i < n; i++) scanf(\"%d\", &a[i]);\n    for (i = 0; i < n - 1; i++) {\n        min_i = i;\n        for (j = i + 1; j < n; j++) {\n            if (a[j] < a[min_i]) min_i = j;\n        }\n        t = a[i]; a[i] = a[min_i]; a[min_i] = t;\n    }\n    for (i = 0; i < n; i++) printf(\"%d%c\", a[i], i == n - 1 ? '\\n' : ' ');\n    return 0;\n}\n",
+    "cases": [
+      {
+        "label": "乱序5数",
+        "stdin": "5\n9 2 7 1 5\n",
+        "expected": "1 2 5 7 9"
+      },
+      {
+        "label": "含重复",
+        "stdin": "4\n3 1 3 1\n",
+        "expected": "1 1 3 3"
+      },
+      {
+        "label": "两元素",
+        "stdin": "2\n8 2\n",
+        "expected": "2 8"
+      }
+    ],
+    "standard_sandbox_status": "passed"
+  },
+  {
+    "id": "C30",
+    "category": "排序与查找",
+    "title": "二分查找目标值下标",
+    "template": "#include <stdio.h>\nint main(void) {\n    int n, a[50], key, l = 0, r, mid, pos = -1;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    for (int i = 0; i < n; i++) scanf(\"%d\", &a[i]);\n    scanf(\"%d\", &key);\n    r = /*[1]*/;\n    while (/*[2]*/) {\n        mid = l + (r - l) / 2;\n        if (a[mid] == key) { pos = mid; break; }\n        else if (/*[3]*/) l = /*[4]*/;\n        else r = /*[5]*/;\n    }\n    printf(\"%d\\n\", pos);\n    return 0;\n}\n",
+    "references": {
+      "1": "n - 1",
+      "2": "l <= r",
+      "3": "a[mid] < key",
+      "4": "mid + 1",
+      "5": "mid - 1"
+    },
+    "standard_source": "#include <stdio.h>\nint main(void) {\n    int n, a[50], key, l = 0, r, mid, pos = -1;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    for (int i = 0; i < n; i++) scanf(\"%d\", &a[i]);\n    scanf(\"%d\", &key);\n    r = n - 1;\n    while (l <= r) {\n        mid = l + (r - l) / 2;\n        if (a[mid] == key) { pos = mid; break; }\n        else if (a[mid] < key) l = mid + 1;\n        else r = mid - 1;\n    }\n    printf(\"%d\\n\", pos);\n    return 0;\n}\n",
+    "cases": [
+      {
+        "label": "命中末尾",
+        "stdin": "5\n1 3 5 7 9\n9\n",
+        "expected": "4"
+      },
+      {
+        "label": "命中首元素",
+        "stdin": "5\n1 3 5 7 9\n1\n",
+        "expected": "0"
+      },
+      {
+        "label": "未找到",
+        "stdin": "4\n2 4 6 8\n5\n",
+        "expected": "-1"
+      }
+    ],
+    "standard_sandbox_status": "passed"
+  },
+  {
+    "id": "C31",
+    "category": "排序与查找",
+    "title": "顺序查找目标值首次出现位置",
+    "template": "#include <stdio.h>\nint main(void) {\n    int n, a[50], key, i, pos = /*[1]*/;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    for (i = 0; i < n; i++) scanf(\"%d\", &a[i]);\n    scanf(\"%d\", &key);\n    for (i = 0; /*[2]*/; i++) {\n        if (/*[3]*/) {\n            pos = /*[4]*/;\n            /*[5]*/;\n        }\n    }\n    printf(\"%d\\n\", pos);\n    return 0;\n}\n",
+    "references": {
+      "1": "-1",
+      "2": "i < n",
+      "3": "a[i] == key",
+      "4": "i",
+      "5": "break"
+    },
+    "standard_source": "#include <stdio.h>\nint main(void) {\n    int n, a[50], key, i, pos = -1;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    for (i = 0; i < n; i++) scanf(\"%d\", &a[i]);\n    scanf(\"%d\", &key);\n    for (i = 0; i < n; i++) {\n        if (a[i] == key) {\n            pos = i;\n            break;\n        }\n    }\n    printf(\"%d\\n\", pos);\n    return 0;\n}\n",
+    "cases": [
+      {
+        "label": "重复目标取首次",
+        "stdin": "5\n4 7 2 7 9\n7\n",
+        "expected": "1"
+      },
+      {
+        "label": "未找到",
+        "stdin": "4\n1 2 3 4\n9\n",
+        "expected": "-1"
+      },
+      {
+        "label": "首元素命中",
+        "stdin": "3\n5 6 7\n5\n",
+        "expected": "0"
+      }
+    ],
+    "standard_sandbox_status": "passed"
+  },
+  {
+    "id": "C32",
+    "category": "排序与查找",
+    "title": "插入排序（升序）",
+    "template": "#include <stdio.h>\nint main(void) {\n    int n, a[50], i, j, key;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    for (i = 0; i < n; i++) scanf(\"%d\", &a[i]);\n    for (i = 1; i < n; i++) {\n        key = /*[1]*/;\n        j = /*[2]*/;\n        while (j >= 0 && /*[3]*/) {\n            a[j + 1] = a[j];\n            /*[4]*/;\n        }\n        /*[5]*/ = key;\n    }\n    for (i = 0; i < n; i++) printf(\"%d%c\", a[i], i == n - 1 ? '\\n' : ' ');\n    return 0;\n}\n",
+    "references": {
+      "1": "a[i]",
+      "2": "i - 1",
+      "3": "a[j] > key",
+      "4": "j--",
+      "5": "a[j + 1]"
+    },
+    "standard_source": "#include <stdio.h>\nint main(void) {\n    int n, a[50], i, j, key;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    for (i = 0; i < n; i++) scanf(\"%d\", &a[i]);\n    for (i = 1; i < n; i++) {\n        key = a[i];\n        j = i - 1;\n        while (j >= 0 && a[j] > key) {\n            a[j + 1] = a[j];\n            j--;\n        }\n        a[j + 1] = key;\n    }\n    for (i = 0; i < n; i++) printf(\"%d%c\", a[i], i == n - 1 ? '\\n' : ' ');\n    return 0;\n}\n",
+    "cases": [
+      {
+        "label": "乱序5数",
+        "stdin": "5\n5 2 4 1 3\n",
+        "expected": "1 2 3 4 5"
+      },
+      {
+        "label": "逆序3数",
+        "stdin": "3\n9 5 1\n",
+        "expected": "1 5 9"
+      },
+      {
+        "label": "已有序",
+        "stdin": "3\n2 4 6\n",
+        "expected": "2 4 6"
+      }
+    ],
+    "standard_sandbox_status": "passed"
+  },
+  {
+    "id": "C33",
+    "category": "数学计算与统计",
+    "title": "求N个整数的平均值（保留2位小数）",
+    "template": "#include <stdio.h>\nint main(void) {\n    int n, x, sum = /*[1]*/;\n    double avg;\n    if (scanf(\"%d\", &n) != 1 || n <= 0) return 0;\n    for (int i = 0; /*[2]*/; i++) {\n        scanf(\"%d\", /*[3]*/);\n        sum += x;\n    }\n    avg = /*[4]*/;\n    printf(/*[5]*/, avg);\n    return 0;\n}\n",
+    "references": {
+      "1": "0",
+      "2": "i < n",
+      "3": "&x",
+      "4": "(double)sum / n",
+      "5": "\"%.2f\\n\""
+    },
+    "standard_source": "#include <stdio.h>\nint main(void) {\n    int n, x, sum = 0;\n    double avg;\n    if (scanf(\"%d\", &n) != 1 || n <= 0) return 0;\n    for (int i = 0; i < n; i++) {\n        scanf(\"%d\", &x);\n        sum += x;\n    }\n    avg = (double)sum / n;\n    printf(\"%.2f\\n\", avg);\n    return 0;\n}\n",
+    "cases": [
+      {
+        "label": "非整除平均",
+        "stdin": "3\n1 2 4\n",
+        "expected": "2.33"
+      },
+      {
+        "label": "含负数",
+        "stdin": "4\n-1 2 3 5\n",
+        "expected": "2.25"
+      },
+      {
+        "label": "整除",
+        "stdin": "2\n4 6\n",
+        "expected": "5.00"
+      }
+    ],
+    "standard_sandbox_status": "passed"
+  },
+  {
+    "id": "C34",
+    "category": "数学计算与统计",
+    "title": "求交错调和级数前N项和",
+    "template": "#include <stdio.h>\nint main(void) {\n    int n, sign = /*[1]*/;\n    double sum = 0.0;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    for (int i = 1; /*[2]*/; i++) {\n        sum += /*[3]*/;\n        sign = /*[4]*/;\n    }\n    printf(\"%.3f\\n\", /*[5]*/);\n    return 0;\n}\n",
+    "references": {
+      "1": "1",
+      "2": "i <= n",
+      "3": "(double)sign / i",
+      "4": "-sign",
+      "5": "sum"
+    },
+    "standard_source": "#include <stdio.h>\nint main(void) {\n    int n, sign = 1;\n    double sum = 0.0;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    for (int i = 1; i <= n; i++) {\n        sum += (double)sign / i;\n        sign = -sign;\n    }\n    printf(\"%.3f\\n\", sum);\n    return 0;\n}\n",
+    "cases": [
+      {
+        "label": "N=3",
+        "stdin": "3\n",
+        "expected": "0.833"
+      },
+      {
+        "label": "N=4",
+        "stdin": "4\n",
+        "expected": "0.583"
+      },
+      {
+        "label": "N=1",
+        "stdin": "1\n",
+        "expected": "1.000"
+      }
+    ],
+    "standard_sandbox_status": "passed"
+  },
+  {
+    "id": "C35",
+    "category": "数学计算与统计",
+    "title": "求水仙花数判定（三位数）",
+    "template": "#include <stdio.h>\nint main(void) {\n    int n, a, b, c;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    a = /*[1]*/;\n    b = /*[2]*/;\n    c = /*[3]*/;\n    if (/*[4]*/) printf(\"YES\\n\");\n    else /*[5]*/;\n    return 0;\n}\n",
+    "references": {
+      "1": "n / 100",
+      "2": "n / 10 % 10",
+      "3": "n % 10",
+      "4": "a * a * a + b * b * b + c * c * c == n",
+      "5": "printf(\"NO\\n\")"
+    },
+    "standard_source": "#include <stdio.h>\nint main(void) {\n    int n, a, b, c;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    a = n / 100;\n    b = n / 10 % 10;\n    c = n % 10;\n    if (a * a * a + b * b * b + c * c * c == n) printf(\"YES\\n\");\n    else printf(\"NO\\n\");\n    return 0;\n}\n",
+    "cases": [
+      {
+        "label": "水仙花数153",
+        "stdin": "153\n",
+        "expected": "YES"
+      },
+      {
+        "label": "非水仙花数123",
+        "stdin": "123\n",
+        "expected": "NO"
+      },
+      {
+        "label": "水仙花数370",
+        "stdin": "370\n",
+        "expected": "YES"
+      }
+    ],
+    "standard_sandbox_status": "passed"
+  },
+  {
+    "id": "C36",
+    "category": "数学计算与统计",
+    "title": "求两个正整数的最小公倍数",
+    "template": "#include <stdio.h>\nint gcd(int a, int b) {\n    while (/*[1]*/) {\n        int r = /*[2]*/;\n        a = b;\n        b = /*[3]*/;\n    }\n    return /*[4]*/;\n}\nint main(void) {\n    int a, b;\n    if (scanf(\"%d %d\", &a, &b) != 2) return 0;\n    printf(\"%d\\n\", /*[5]*/);\n    return 0;\n}\n",
+    "references": {
+      "1": "b != 0",
+      "2": "a % b",
+      "3": "r",
+      "4": "a",
+      "5": "a / gcd(a, b) * b"
+    },
+    "standard_source": "#include <stdio.h>\nint gcd(int a, int b) {\n    while (b != 0) {\n        int r = a % b;\n        a = b;\n        b = r;\n    }\n    return a;\n}\nint main(void) {\n    int a, b;\n    if (scanf(\"%d %d\", &a, &b) != 2) return 0;\n    printf(\"%d\\n\", a / gcd(a, b) * b);\n    return 0;\n}\n",
+    "cases": [
+      {
+        "label": "12与18",
+        "stdin": "12 18\n",
+        "expected": "36"
+      },
+      {
+        "label": "互质5与7",
+        "stdin": "5 7\n",
+        "expected": "35"
+      },
+      {
+        "label": "倍数关系4与16",
+        "stdin": "4 16\n",
+        "expected": "16"
+      }
+    ],
+    "standard_sandbox_status": "passed"
+  },
+  {
+    "id": "C37",
+    "category": "综合编程题",
+    "title": "统计大于10的元素个数、总和、最大值与长度奇偶",
+    "template": "#include <stdio.h>\nint main(void) {\n    int n, a[50], i, cnt = 0, sum = 0, maxv;\n    if (scanf(\"%d\", &n) != 1 || n <= 0) return 0;\n    for (i = 0; i < n; i++) scanf(\"%d\", &a[i]);\n    maxv = a[0];\n    for (i = 0; i < n; i++) {\n        if (/*[1]*/) cnt++;\n        sum += a[i];\n        if (/*[2]*/) maxv = a[i];\n    }\n    printf(\"%d %d %d\\n\", cnt, sum, /*[3]*/);\n    if (/*[4]*/) printf(\"EVEN\\n\");\n    else /*[5]*/;\n    return 0;\n}\n",
+    "references": {
+      "1": "a[i] > 10",
+      "2": "a[i] > maxv",
+      "3": "maxv",
+      "4": "n % 2 == 0",
+      "5": "printf(\"ODD\\n\")"
+    },
+    "standard_source": "#include <stdio.h>\nint main(void) {\n    int n, a[50], i, cnt = 0, sum = 0, maxv;\n    if (scanf(\"%d\", &n) != 1 || n <= 0) return 0;\n    for (i = 0; i < n; i++) scanf(\"%d\", &a[i]);\n    maxv = a[0];\n    for (i = 0; i < n; i++) {\n        if (a[i] > 10) cnt++;\n        sum += a[i];\n        if (a[i] > maxv) maxv = a[i];\n    }\n    printf(\"%d %d %d\\n\", cnt, sum, maxv);\n    if (n % 2 == 0) printf(\"EVEN\\n\");\n    else printf(\"ODD\\n\");\n    return 0;\n}\n",
+    "cases": [
+      {
+        "label": "奇数长度含边界10",
+        "stdin": "5\n12 10 25 3 18\n",
+        "expected": "3 68 25\nODD"
+      },
+      {
+        "label": "偶数长度全小于10",
+        "stdin": "4\n2 8 5 1\n",
+        "expected": "0 16 8\nEVEN"
+      },
+      {
+        "label": "首最大末最小",
+        "stdin": "3\n30 11 5\n",
+        "expected": "2 46 30\nODD"
+      }
+    ],
+    "standard_sandbox_status": "passed"
+  },
+  {
+    "id": "C38",
+    "category": "综合编程题",
+    "title": "统计负数个数、负数总和及负数平均值",
+    "template": "#include <stdio.h>\nint main(void) {\n    int n, x, cnt = 0, sum = 0;\n    double avg = 0.0;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    for (int i = 0; i < n; i++) {\n        scanf(\"%d\", &x);\n        if (/*[1]*/) {\n            cnt++;\n            /*[2]*/;\n        }\n    }\n    if (cnt > 0) avg = /*[3]*/;\n    printf(/*[4]*/, cnt, sum, /*[5]*/);\n    return 0;\n}\n",
+    "references": {
+      "1": "x < 0",
+      "2": "sum += x",
+      "3": "(double)sum / cnt",
+      "4": "\"%d %d %.2f\\n\"",
+      "5": "avg"
+    },
+    "standard_source": "#include <stdio.h>\nint main(void) {\n    int n, x, cnt = 0, sum = 0;\n    double avg = 0.0;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    for (int i = 0; i < n; i++) {\n        scanf(\"%d\", &x);\n        if (x < 0) {\n            cnt++;\n            sum += x;\n        }\n    }\n    if (cnt > 0) avg = (double)sum / cnt;\n    printf(\"%d %d %.2f\\n\", cnt, sum, avg);\n    return 0;\n}\n",
+    "cases": [
+      {
+        "label": "有负数且非整除",
+        "stdin": "5\n-1 -2 3 -4 0\n",
+        "expected": "3 -7 -2.33"
+      },
+      {
+        "label": "无负数",
+        "stdin": "3\n0 2 5\n",
+        "expected": "0 0 0.00"
+      },
+      {
+        "label": "全负数",
+        "stdin": "2\n-5 -6\n",
+        "expected": "2 -11 -5.50"
+      }
+    ],
+    "standard_sandbox_status": "passed"
+  },
+  {
+    "id": "C39",
+    "category": "综合编程题",
+    "title": "结构体数组查找最高分学生编号与分数",
+    "template": "#include <stdio.h>\nstruct Stu { int id; int score; };\nint main(void) {\n    int n, i, best = /*[1]*/;\n    struct Stu s[50];\n    if (scanf(\"%d\", &n) != 1 || n <= 0) return 0;\n    for (i = 0; i < n; i++) scanf(\"%d %d\", /*[2]*/, &s[i].score);\n    for (i = 1; /*[3]*/; i++) {\n        if (/*[4]*/) best = i;\n    }\n    printf(\"%d %d\\n\", s[best].id, /*[5]*/);\n    return 0;\n}\n",
+    "references": {
+      "1": "0",
+      "2": "&s[i].id",
+      "3": "i < n",
+      "4": "s[i].score > s[best].score",
+      "5": "s[best].score"
+    },
+    "standard_source": "#include <stdio.h>\nstruct Stu { int id; int score; };\nint main(void) {\n    int n, i, best = 0;\n    struct Stu s[50];\n    if (scanf(\"%d\", &n) != 1 || n <= 0) return 0;\n    for (i = 0; i < n; i++) scanf(\"%d %d\", &s[i].id, &s[i].score);\n    for (i = 1; i < n; i++) {\n        if (s[i].score > s[best].score) best = i;\n    }\n    printf(\"%d %d\\n\", s[best].id, s[best].score);\n    return 0;\n}\n",
+    "cases": [
+      {
+        "label": "常规3学生",
+        "stdin": "3\n101 85\n102 96\n103 91\n",
+        "expected": "102 96"
+      },
+      {
+        "label": "首学生最高",
+        "stdin": "2\n201 99\n202 70\n",
+        "expected": "201 99"
+      },
+      {
+        "label": "末学生最高",
+        "stdin": "3\n1 60\n2 70\n3 80\n",
+        "expected": "3 80"
+      }
+    ],
+    "standard_sandbox_status": "passed"
+  },
+  {
+    "id": "C40",
+    "category": "综合编程题",
+    "title": "等价写法容错与边界统计（统计偶数和及个数）",
+    "template": "#include <stdio.h>\nint main(void) {\n    int n, a[50], i, cnt = 0, sum = 0;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    for (i = 0; /*[1]*/; /*[2]*/) scanf(\"%d\", &a[i]);\n    for (i = 0; i < n; i++) {\n        if (/*[3]*/) {\n            /*[4]*/;\n            /*[5]*/;\n        }\n    }\n    printf(\"%d %d\\n\", cnt, sum);\n    return 0;\n}\n",
+    "references": {
+      "1": "i < n",
+      "2": "i++",
+      "3": "a[i] % 2 == 0",
+      "4": "cnt++",
+      "5": "sum += a[i]"
+    },
+    "standard_source": "#include <stdio.h>\nint main(void) {\n    int n, a[50], i, cnt = 0, sum = 0;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    for (i = 0; i < n; i++) scanf(\"%d\", &a[i]);\n    for (i = 0; i < n; i++) {\n        if (a[i] % 2 == 0) {\n            cnt++;\n            sum += a[i];\n        }\n    }\n    printf(\"%d %d\\n\", cnt, sum);\n    return 0;\n}\n",
+    "cases": [
+      {
+        "label": "奇偶混合",
+        "stdin": "5\n1 2 3 4 6\n",
+        "expected": "3 12"
+      },
+      {
+        "label": "全奇数",
+        "stdin": "3\n1 3 5\n",
+        "expected": "0 0"
+      },
+      {
+        "label": "含0与负偶",
+        "stdin": "4\n0 -2 5 8\n",
+        "expected": "3 6"
+      }
+    ],
+    "standard_sandbox_status": "passed"
+  }
+]

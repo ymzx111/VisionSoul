@@ -156,6 +156,18 @@ def _runtime_cause(case):
 def recovery_text(row: dict, runs: list[dict], *, compact=False, runtime_only=False) -> str:
     index = row["supporting_run"]
     probe = runs[index]
+    if row.get("counterfactual"):
+        passed = next((run for run in reversed(runs[:index]) if run["status"] == "passed"
+                       and row["id"] in run["changed"]), None)
+        if passed is None:
+            return ""
+        failed = next((case for case in probe["cases"] if case["status"] in {"mismatch", "failed", "limit"}), None)
+        if failed is None:
+            return ""
+        detail = (f"实际输出 `{short(failed['actual'], 60)}`，预期 `{short(failed['expected'], 60)}`"
+                  if failed.get("expected") is not None and failed["status"] == "mismatch"
+                  else "运行失败或达到资源上限")
+        return f"参考组合通过；单独退回这一空后，用例「{failed['name']}」{detail}。"
     # A logic probe may start from an already repaired compilation baseline.
     base_changes = set(probe["changed"]) - {row["id"]}
     base = next(run for run in reversed(runs[:index]) if set(run["changed"]) == base_changes)
@@ -187,7 +199,7 @@ def describe_error(lines: list[str], row: dict, answer: str, reference: str, run
     current = lines[first - 1]
     supporting_run = row["supporting_run"]
     probe = runs[supporting_run] if supporting_run is not None else None
-    single = row.get("attribution") == "single" and probe is not None
+    single = row.get("attribution") == "single" and probe is not None and not row.get("counterfactual")
     check = ""
     if "requires pointer operand" in compiler and re.search(r'\bscanf\s*\(\s*"%d"\s*,', current):
         kind = "指针解引用与整数下标混淆"
@@ -206,6 +218,8 @@ def describe_error(lines: list[str], row: dict, answer: str, reference: str, run
     elif compiler:
         kind = "编译诊断指向的局部表达式"
         effect = "这一语句未能通过编译，后面的处理与输出尚未执行。"
+    elif row.get("counterfactual"):
+        kind, effect = "逐空回退对照", recovery_text(row, runs)
     elif probe and (delta := loop_change(current, answer, reference)):
         counter, kind, effect = delta
         update = re.search(r"\b(\w+)\s*\+=\s*\*\(\s*\w+\s*\+\s*(\w+)\s*\)", lines[last]) if last < len(lines) else None
@@ -238,7 +252,9 @@ def describe_error(lines: list[str], row: dict, answer: str, reference: str, run
     context = "\n".join(part for part in (f"上文 {before}。" if before else "",
         f"当前 {shown_line(lines, first)}。 {effect}", f"下文 {after}。" if after else "") if part)
     suggestion = row["hint"]
-    if probe and probe["status"] == "passed" and len(probe["compared"]) > 1:
+    if row.get("counterfactual"):
+        suggestion = f"将 `{short(answer)}` 改为 `{short(reference)}`。参考组合通过，单独退回本空则失败。"
+    elif probe and probe["status"] == "passed" and len(probe["compared"]) > 1:
         participants = "、".join(f"[{number}]" for number in probe["compared"])
         suggestion = f"将 {participants} 作为一组核对。本空可换为 {short(reference)}，一起替换后通过所给用例。"
     elif probe and row["status"] == "suspect":

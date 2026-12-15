@@ -1,0 +1,191 @@
+{
+  "mode": "offline_direct_template_with_references_0_llm_calls",
+  "problems_count": 40,
+  "attempts_count": 120,
+  "metrics": {
+    "template_parse_rate": 1.0,
+    "original_preserved_rate": 1.0,
+    "original_sandbox_run_rate": 1.0,
+    "corrected_pass_rate": 1.0,
+    "exact_wrong_set_match_rate": 0.8917,
+    "full_pass_rate": 0.8917,
+    "slot_wrong_recall": 0.9458,
+    "slot_right_false_positive_rate": 0.0,
+    "multi_blank_exact_rate": 0.85,
+    "mock_photo_extract_rate": 1.0,
+    "zero_llm_calls_rate": 1.0
+  },
+  "counts": {
+    "template_parse_ok": 120,
+    "original_preserved_ok": 120,
+    "original_ran_ok": 120,
+    "corrected_passed_ok": 120,
+    "exact_match_ok": 107,
+    "full_pass_ok": 107,
+    "multi_blank_total": 80,
+    "multi_blank_exact": 68,
+    "total_expected_wrong": 240,
+    "total_expected_right": 360,
+    "total_located_tp": 227,
+    "total_located_fp": 0,
+    "total_missed_fn": 13,
+    "total_candidate_on_wrong": 13,
+    "total_unverified_on_wrong": 0
+  },
+  "by_category": {
+    "数组与遍历": {
+      "total": 18,
+      "full_pass": 15,
+      "exact_match": 15
+    },
+    "指针与地址": {
+      "total": 18,
+      "full_pass": 13,
+      "exact_match": 13
+    },
+    "循环与条件判断": {
+      "total": 18,
+      "full_pass": 16,
+      "exact_match": 16
+    },
+    "函数与递归": {
+      "total": 12,
+      "full_pass": 12,
+      "exact_match": 12
+    },
+    "字符串与字符处理": {
+      "total": 15,
+      "full_pass": 15,
+      "exact_match": 15
+    },
+    "排序与查找": {
+      "total": 15,
+      "full_pass": 14,
+      "exact_match": 14
+    },
+    "数学计算与统计": {
+      "total": 12,
+      "full_pass": 12,
+      "exact_match": 12
+    },
+    "综合编程题": {
+      "total": 12,
+      "full_pass": 10,
+      "exact_match": 10
+    }
+  },
+  "by_group": {
+    "A": {
+      "total": 40,
+      "full_pass": 39,
+      "exact_match": 39
+    },
+    "B": {
+      "total": 40,
+      "full_pass": 36,
+      "exact_match": 36
+    },
+    "C": {
+      "total": 40,
+      "full_pass": 32,
+      "exact_match": 32
+    }
+  },
+  "by_error_type": {
+    "大于等于与大于混淆": {
+      "total": 18,
+      "full_pass": 15,
+      "exact_match": 15
+    },
+    "累加、累减错误": {
+      "total": 15,
+      "full_pass": 14,
+      "exact_match": 14
+    },
+    "变量初始化错误": {
+      "total": 22,
+      "full_pass": 21,
+      "exact_match": 21
+    },
+    "循环边界错误": {
+      "total": 18,
+      "full_pass": 12,
+      "exact_match": 12
+    },
+    "scanf地址符错误": {
+      "total": 6,
+      "full_pass": 4,
+      "exact_match": 4
+    },
+    "大于、小于方向写反": {
+      "total": 25,
+      "full_pass": 20,
+      "exact_match": 20
+    },
+    "数组下标错误": {
+      "total": 24,
+      "full_pass": 20,
+      "exact_match": 20
+    },
+    "多空逻辑耦合或错误相互抵消": {
+      "total": 9,
+      "full_pass": 9,
+      "exact_match": 9
+    },
+    "最大值、最小值判断错误": {
+      "total": 11,
+      "full_pass": 9,
+      "exact_match": 9
+    },
+    "printf格式符错误": {
+      "total": 8,
+      "full_pass": 7,
+      "exact_match": 7
+    },
+    "指针解引用与地址混淆": {
+      "total": 9,
+      "full_pass": 5,
+      "exact_match": 5
+    },
+    "自增、自减方向错误": {
+      "total": 6,
+      "full_pass": 4,
+      "exact_match": 4
+    },
+    "字符串结束条件错误": {
+      "total": 8,
+      "full_pass": 7,
+      "exact_match": 7
+    },
+    "函数参数及返回值错误": {
+      "total": 16,
+      "full_pass": 15,
+      "exact_match": 15
+    },
+    "赋值符号与相等判断混淆": {
+      "total": 7,
+      "full_pass": 7,
+      "exact_match": 7
+    },
+    "整数除法与浮点除法错误": {
+      "total": 15,
+      "full_pass": 15,
+      "exact_match": 15
+    },
+    "无输出、非零退出及运行资源上限相关情况": {
+      "total": 2,
+      "full_pass": 2,
+      "exact_match": 2
+    },
+    "编译错误与逻辑错误同时存在": {
+      "total": 2,
+      "full_pass": 2,
+      "exact_match": 2
+    },
+    "正确但与标准答案写法不同的等价答案": {
+      "total": 2,
+      "full_pass": 2,
+      "exact_match": 2
+    }
+  }
+}

@@ -1,0 +1,3798 @@
+[
+  {
+    "attempt_id": "C01-A",
+    "problem_id": "C01",
+    "category": "数组与遍历",
+    "group": "A",
+    "expected_wrong": [
+      4
+    ],
+    "located_wrong": [
+      4
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 2,
+    "error_types": [
+      "大于等于与大于混淆"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C01-B",
+    "problem_id": "C01",
+    "category": "数组与遍历",
+    "group": "B",
+    "expected_wrong": [
+      1,
+      5
+    ],
+    "located_wrong": [
+      1,
+      5
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 4,
+    "error_types": [
+      "变量初始化错误",
+      "累加、累减错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C01-C",
+    "problem_id": "C01",
+    "category": "数组与遍历",
+    "group": "C",
+    "expected_wrong": [
+      2,
+      3,
+      4
+    ],
+    "located_wrong": [
+      3,
+      4
+    ],
+    "candidate_slots": [
+      2
+    ],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [
+      2
+    ],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": false,
+    "full_pass": false,
+    "mock_extract_ok": true,
+    "runs_count": 5,
+    "error_types": [
+      "循环边界错误",
+      "scanf地址符错误",
+      "大于、小于方向写反"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C02-A",
+    "problem_id": "C02",
+    "category": "数组与遍历",
+    "group": "A",
+    "expected_wrong": [
+      1
+    ],
+    "located_wrong": [
+      1
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 2,
+    "error_types": [
+      "循环边界错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C02-B",
+    "problem_id": "C02",
+    "category": "数组与遍历",
+    "group": "B",
+    "expected_wrong": [
+      3,
+      4
+    ],
+    "located_wrong": [
+      3,
+      4
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 4,
+    "error_types": [
+      "数组下标错误",
+      "多空逻辑耦合或错误相互抵消"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C02-C",
+    "problem_id": "C02",
+    "category": "数组与遍历",
+    "group": "C",
+    "expected_wrong": [
+      1,
+      2,
+      4
+    ],
+    "located_wrong": [
+      1,
+      2,
+      4
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 5,
+    "error_types": [
+      "循环边界错误",
+      "数组下标错误",
+      "变量初始化错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C03-A",
+    "problem_id": "C03",
+    "category": "数组与遍历",
+    "group": "A",
+    "expected_wrong": [
+      3
+    ],
+    "located_wrong": [
+      3
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 2,
+    "error_types": [
+      "最大值、最小值判断错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C03-B",
+    "problem_id": "C03",
+    "category": "数组与遍历",
+    "group": "B",
+    "expected_wrong": [
+      4,
+      5
+    ],
+    "located_wrong": [
+      4,
+      5
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 4,
+    "error_types": [
+      "最大值、最小值判断错误",
+      "printf格式符错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C03-C",
+    "problem_id": "C03",
+    "category": "数组与遍历",
+    "group": "C",
+    "expected_wrong": [
+      1,
+      3,
+      4
+    ],
+    "located_wrong": [
+      1,
+      3,
+      4
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 5,
+    "error_types": [
+      "变量初始化错误",
+      "最大值、最小值判断错误",
+      "最大值、最小值判断错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C04-A",
+    "problem_id": "C04",
+    "category": "数组与遍历",
+    "group": "A",
+    "expected_wrong": [
+      4
+    ],
+    "located_wrong": [
+      4
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 2,
+    "error_types": [
+      "数组下标错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C04-B",
+    "problem_id": "C04",
+    "category": "数组与遍历",
+    "group": "B",
+    "expected_wrong": [
+      1,
+      2
+    ],
+    "located_wrong": [
+      1
+    ],
+    "candidate_slots": [
+      2
+    ],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [
+      2
+    ],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": false,
+    "full_pass": false,
+    "mock_extract_ok": true,
+    "runs_count": 4,
+    "error_types": [
+      "数组下标错误",
+      "循环边界错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C04-C",
+    "problem_id": "C04",
+    "category": "数组与遍历",
+    "group": "C",
+    "expected_wrong": [
+      1,
+      3,
+      4
+    ],
+    "located_wrong": [
+      1,
+      3,
+      4
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 5,
+    "error_types": [
+      "数组下标错误",
+      "数组下标错误",
+      "数组下标错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C05-A",
+    "problem_id": "C05",
+    "category": "数组与遍历",
+    "group": "A",
+    "expected_wrong": [
+      5
+    ],
+    "located_wrong": [
+      5
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 2,
+    "error_types": [
+      "数组下标错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C05-B",
+    "problem_id": "C05",
+    "category": "数组与遍历",
+    "group": "B",
+    "expected_wrong": [
+      1,
+      5
+    ],
+    "located_wrong": [
+      1,
+      5
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 4,
+    "error_types": [
+      "变量初始化错误",
+      "数组下标错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C05-C",
+    "problem_id": "C05",
+    "category": "数组与遍历",
+    "group": "C",
+    "expected_wrong": [
+      2,
+      3,
+      5
+    ],
+    "located_wrong": [
+      2,
+      3,
+      5
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 5,
+    "error_types": [
+      "循环边界错误",
+      "scanf地址符错误",
+      "数组下标错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C06-A",
+    "problem_id": "C06",
+    "category": "数组与遍历",
+    "group": "A",
+    "expected_wrong": [
+      3
+    ],
+    "located_wrong": [
+      3
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 2,
+    "error_types": [
+      "大于、小于方向写反"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C06-B",
+    "problem_id": "C06",
+    "category": "数组与遍历",
+    "group": "B",
+    "expected_wrong": [
+      1,
+      5
+    ],
+    "located_wrong": [
+      1,
+      5
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 4,
+    "error_types": [
+      "变量初始化错误",
+      "数组下标错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C06-C",
+    "problem_id": "C06",
+    "category": "数组与遍历",
+    "group": "C",
+    "expected_wrong": [
+      2,
+      3,
+      4
+    ],
+    "located_wrong": [
+      3,
+      4
+    ],
+    "candidate_slots": [
+      2
+    ],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [
+      2
+    ],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": false,
+    "full_pass": false,
+    "mock_extract_ok": true,
+    "runs_count": 5,
+    "error_types": [
+      "循环边界错误",
+      "大于、小于方向写反",
+      "数组下标错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C07-A",
+    "problem_id": "C07",
+    "category": "指针与地址",
+    "group": "A",
+    "expected_wrong": [
+      1
+    ],
+    "located_wrong": [
+      1
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 2,
+    "error_types": [
+      "指针解引用与地址混淆"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C07-B",
+    "problem_id": "C07",
+    "category": "指针与地址",
+    "group": "B",
+    "expected_wrong": [
+      3,
+      5
+    ],
+    "located_wrong": [
+      3,
+      5
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 3,
+    "error_types": [
+      "多空逻辑耦合或错误相互抵消",
+      "指针解引用与地址混淆"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C07-C",
+    "problem_id": "C07",
+    "category": "指针与地址",
+    "group": "C",
+    "expected_wrong": [
+      1,
+      2,
+      4
+    ],
+    "located_wrong": [
+      1,
+      2,
+      4
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 5,
+    "error_types": [
+      "指针解引用与地址混淆",
+      "指针解引用与地址混淆",
+      "scanf地址符错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C08-A",
+    "problem_id": "C08",
+    "category": "指针与地址",
+    "group": "A",
+    "expected_wrong": [
+      5
+    ],
+    "located_wrong": [],
+    "candidate_slots": [
+      4,
+      5
+    ],
+    "unverified_slots": [
+      1,
+      2,
+      3
+    ],
+    "false_positives": [],
+    "missed_wrong": [
+      5
+    ],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": false,
+    "full_pass": false,
+    "mock_extract_ok": true,
+    "runs_count": 1,
+    "error_types": [
+      "指针解引用与地址混淆"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C08-B",
+    "problem_id": "C08",
+    "category": "指针与地址",
+    "group": "B",
+    "expected_wrong": [
+      3,
+      4
+    ],
+    "located_wrong": [
+      3
+    ],
+    "candidate_slots": [
+      4
+    ],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [
+      4
+    ],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": false,
+    "full_pass": false,
+    "mock_extract_ok": true,
+    "runs_count": 4,
+    "error_types": [
+      "scanf地址符错误",
+      "循环边界错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C08-C",
+    "problem_id": "C08",
+    "category": "指针与地址",
+    "group": "C",
+    "expected_wrong": [
+      1,
+      2,
+      5
+    ],
+    "located_wrong": [
+      1,
+      2,
+      5
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 5,
+    "error_types": [
+      "数组下标错误",
+      "自增、自减方向错误",
+      "指针解引用与地址混淆"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C09-A",
+    "problem_id": "C09",
+    "category": "指针与地址",
+    "group": "A",
+    "expected_wrong": [
+      4
+    ],
+    "located_wrong": [
+      4
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 2,
+    "error_types": [
+      "累加、累减错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C09-B",
+    "problem_id": "C09",
+    "category": "指针与地址",
+    "group": "B",
+    "expected_wrong": [
+      2,
+      4
+    ],
+    "located_wrong": [
+      2,
+      4
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 4,
+    "error_types": [
+      "字符串结束条件错误",
+      "数组下标错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C09-C",
+    "problem_id": "C09",
+    "category": "指针与地址",
+    "group": "C",
+    "expected_wrong": [
+      1,
+      2,
+      3
+    ],
+    "located_wrong": [
+      2,
+      3
+    ],
+    "candidate_slots": [
+      1
+    ],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [
+      1
+    ],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": false,
+    "full_pass": false,
+    "mock_extract_ok": true,
+    "runs_count": 5,
+    "error_types": [
+      "指针解引用与地址混淆",
+      "字符串结束条件错误",
+      "自增、自减方向错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C10-A",
+    "problem_id": "C10",
+    "category": "指针与地址",
+    "group": "A",
+    "expected_wrong": [
+      2
+    ],
+    "located_wrong": [
+      2
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 2,
+    "error_types": [
+      "最大值、最小值判断错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C10-B",
+    "problem_id": "C10",
+    "category": "指针与地址",
+    "group": "B",
+    "expected_wrong": [
+      3,
+      4
+    ],
+    "located_wrong": [
+      4
+    ],
+    "candidate_slots": [
+      2,
+      3
+    ],
+    "unverified_slots": [
+      1,
+      5
+    ],
+    "false_positives": [],
+    "missed_wrong": [
+      3
+    ],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": false,
+    "full_pass": false,
+    "mock_extract_ok": true,
+    "runs_count": 2,
+    "error_types": [
+      "指针解引用与地址混淆",
+      "函数参数及返回值错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C10-C",
+    "problem_id": "C10",
+    "category": "指针与地址",
+    "group": "C",
+    "expected_wrong": [
+      1,
+      2,
+      5
+    ],
+    "located_wrong": [
+      2,
+      5
+    ],
+    "candidate_slots": [
+      1
+    ],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [
+      1
+    ],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": false,
+    "full_pass": false,
+    "mock_extract_ok": true,
+    "runs_count": 5,
+    "error_types": [
+      "数组下标错误",
+      "最大值、最小值判断错误",
+      "指针解引用与地址混淆"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C11-A",
+    "problem_id": "C11",
+    "category": "指针与地址",
+    "group": "A",
+    "expected_wrong": [
+      5
+    ],
+    "located_wrong": [
+      5
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 2,
+    "error_types": [
+      "printf格式符错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C11-B",
+    "problem_id": "C11",
+    "category": "指针与地址",
+    "group": "B",
+    "expected_wrong": [
+      1,
+      2
+    ],
+    "located_wrong": [
+      1,
+      2
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 4,
+    "error_types": [
+      "多空逻辑耦合或错误相互抵消",
+      "函数参数及返回值错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C11-C",
+    "problem_id": "C11",
+    "category": "指针与地址",
+    "group": "C",
+    "expected_wrong": [
+      1,
+      3,
+      4
+    ],
+    "located_wrong": [
+      1,
+      3,
+      4
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 4,
+    "error_types": [
+      "指针解引用与地址混淆",
+      "函数参数及返回值错误",
+      "函数参数及返回值错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C12-A",
+    "problem_id": "C12",
+    "category": "指针与地址",
+    "group": "A",
+    "expected_wrong": [
+      2
+    ],
+    "located_wrong": [
+      2
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 2,
+    "error_types": [
+      "字符串结束条件错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C12-B",
+    "problem_id": "C12",
+    "category": "指针与地址",
+    "group": "B",
+    "expected_wrong": [
+      3,
+      5
+    ],
+    "located_wrong": [
+      3,
+      5
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 4,
+    "error_types": [
+      "大于、小于方向写反",
+      "自增、自减方向错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C12-C",
+    "problem_id": "C12",
+    "category": "指针与地址",
+    "group": "C",
+    "expected_wrong": [
+      1,
+      3,
+      4
+    ],
+    "located_wrong": [
+      1,
+      3,
+      4
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 5,
+    "error_types": [
+      "数组下标错误",
+      "赋值符号与相等判断混淆",
+      "自增、自减方向错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C13-A",
+    "problem_id": "C13",
+    "category": "循环与条件判断",
+    "group": "A",
+    "expected_wrong": [
+      4
+    ],
+    "located_wrong": [
+      4
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 2,
+    "error_types": [
+      "大于、小于方向写反"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C13-B",
+    "problem_id": "C13",
+    "category": "循环与条件判断",
+    "group": "B",
+    "expected_wrong": [
+      2,
+      5
+    ],
+    "located_wrong": [
+      2,
+      5
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 4,
+    "error_types": [
+      "大于等于与大于混淆",
+      "累加、累减错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C13-C",
+    "problem_id": "C13",
+    "category": "循环与条件判断",
+    "group": "C",
+    "expected_wrong": [
+      1,
+      2,
+      4
+    ],
+    "located_wrong": [
+      1,
+      2,
+      4
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 5,
+    "error_types": [
+      "变量初始化错误",
+      "大于等于与大于混淆",
+      "赋值符号与相等判断混淆"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C14-A",
+    "problem_id": "C14",
+    "category": "循环与条件判断",
+    "group": "A",
+    "expected_wrong": [
+      3
+    ],
+    "located_wrong": [
+      3
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 2,
+    "error_types": [
+      "大于等于与大于混淆"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C14-B",
+    "problem_id": "C14",
+    "category": "循环与条件判断",
+    "group": "B",
+    "expected_wrong": [
+      2,
+      4
+    ],
+    "located_wrong": [
+      4
+    ],
+    "candidate_slots": [
+      2
+    ],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [
+      2
+    ],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": false,
+    "full_pass": false,
+    "mock_extract_ok": true,
+    "runs_count": 4,
+    "error_types": [
+      "大于等于与大于混淆",
+      "大于、小于方向写反"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C14-C",
+    "problem_id": "C14",
+    "category": "循环与条件判断",
+    "group": "C",
+    "expected_wrong": [
+      1,
+      3,
+      5
+    ],
+    "located_wrong": [
+      1,
+      3,
+      5
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 5,
+    "error_types": [
+      "变量初始化错误",
+      "大于等于与大于混淆",
+      "多空逻辑耦合或错误相互抵消"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C15-A",
+    "problem_id": "C15",
+    "category": "循环与条件判断",
+    "group": "A",
+    "expected_wrong": [
+      3
+    ],
+    "located_wrong": [
+      3
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 2,
+    "error_types": [
+      "整数除法与浮点除法错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C15-B",
+    "problem_id": "C15",
+    "category": "循环与条件判断",
+    "group": "B",
+    "expected_wrong": [
+      1,
+      5
+    ],
+    "located_wrong": [
+      1,
+      5
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 4,
+    "error_types": [
+      "变量初始化错误",
+      "printf格式符错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C15-C",
+    "problem_id": "C15",
+    "category": "循环与条件判断",
+    "group": "C",
+    "expected_wrong": [
+      2,
+      3,
+      4
+    ],
+    "located_wrong": [
+      2,
+      3,
+      4
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 5,
+    "error_types": [
+      "无输出、非零退出及运行资源上限相关情况",
+      "整数除法与浮点除法错误",
+      "循环边界错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C16-A",
+    "problem_id": "C16",
+    "category": "循环与条件判断",
+    "group": "A",
+    "expected_wrong": [
+      2
+    ],
+    "located_wrong": [
+      2
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 2,
+    "error_types": [
+      "大于、小于方向写反"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C16-B",
+    "problem_id": "C16",
+    "category": "循环与条件判断",
+    "group": "B",
+    "expected_wrong": [
+      1,
+      3
+    ],
+    "located_wrong": [
+      1,
+      3
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 4,
+    "error_types": [
+      "大于、小于方向写反",
+      "大于、小于方向写反"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C16-C",
+    "problem_id": "C16",
+    "category": "循环与条件判断",
+    "group": "C",
+    "expected_wrong": [
+      2,
+      4,
+      5
+    ],
+    "located_wrong": [
+      2,
+      4,
+      5
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 5,
+    "error_types": [
+      "大于、小于方向写反",
+      "多空逻辑耦合或错误相互抵消",
+      "变量初始化错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C17-A",
+    "problem_id": "C17",
+    "category": "循环与条件判断",
+    "group": "A",
+    "expected_wrong": [
+      1
+    ],
+    "located_wrong": [
+      1
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 2,
+    "error_types": [
+      "大于等于与大于混淆"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C17-B",
+    "problem_id": "C17",
+    "category": "循环与条件判断",
+    "group": "B",
+    "expected_wrong": [
+      1,
+      4
+    ],
+    "located_wrong": [
+      1,
+      4
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 4,
+    "error_types": [
+      "大于等于与大于混淆",
+      "大于等于与大于混淆"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C17-C",
+    "problem_id": "C17",
+    "category": "循环与条件判断",
+    "group": "C",
+    "expected_wrong": [
+      1,
+      2,
+      5
+    ],
+    "located_wrong": [
+      1,
+      5
+    ],
+    "candidate_slots": [
+      2
+    ],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [
+      2
+    ],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": false,
+    "full_pass": false,
+    "mock_extract_ok": true,
+    "runs_count": 5,
+    "error_types": [
+      "大于、小于方向写反",
+      "大于等于与大于混淆",
+      "printf格式符错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C18-A",
+    "problem_id": "C18",
+    "category": "循环与条件判断",
+    "group": "A",
+    "expected_wrong": [
+      2
+    ],
+    "located_wrong": [
+      2
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 2,
+    "error_types": [
+      "赋值符号与相等判断混淆"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C18-B",
+    "problem_id": "C18",
+    "category": "循环与条件判断",
+    "group": "B",
+    "expected_wrong": [
+      3,
+      4
+    ],
+    "located_wrong": [
+      3,
+      4
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 4,
+    "error_types": [
+      "多空逻辑耦合或错误相互抵消",
+      "累加、累减错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C18-C",
+    "problem_id": "C18",
+    "category": "循环与条件判断",
+    "group": "C",
+    "expected_wrong": [
+      1,
+      2,
+      5
+    ],
+    "located_wrong": [
+      1,
+      2,
+      5
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [
+      3,
+      4
+    ],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 5,
+    "error_types": [
+      "变量初始化错误",
+      "大于、小于方向写反",
+      "编译错误与逻辑错误同时存在"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C19-A",
+    "problem_id": "C19",
+    "category": "函数与递归",
+    "group": "A",
+    "expected_wrong": [
+      2
+    ],
+    "located_wrong": [
+      2
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 2,
+    "error_types": [
+      "函数参数及返回值错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C19-B",
+    "problem_id": "C19",
+    "category": "函数与递归",
+    "group": "B",
+    "expected_wrong": [
+      1,
+      3
+    ],
+    "located_wrong": [
+      1,
+      3
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [
+      2,
+      4,
+      5
+    ],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 4,
+    "error_types": [
+      "循环边界错误",
+      "函数参数及返回值错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C19-C",
+    "problem_id": "C19",
+    "category": "函数与递归",
+    "group": "C",
+    "expected_wrong": [
+      2,
+      3,
+      4
+    ],
+    "located_wrong": [
+      2,
+      3,
+      4
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 5,
+    "error_types": [
+      "函数参数及返回值错误",
+      "函数参数及返回值错误",
+      "自增、自减方向错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C20-A",
+    "problem_id": "C20",
+    "category": "函数与递归",
+    "group": "A",
+    "expected_wrong": [
+      2
+    ],
+    "located_wrong": [
+      2
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 2,
+    "error_types": [
+      "函数参数及返回值错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C20-B",
+    "problem_id": "C20",
+    "category": "函数与递归",
+    "group": "B",
+    "expected_wrong": [
+      3,
+      4
+    ],
+    "located_wrong": [
+      3,
+      4
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [
+      1,
+      2,
+      5
+    ],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 4,
+    "error_types": [
+      "函数参数及返回值错误",
+      "函数参数及返回值错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C20-C",
+    "problem_id": "C20",
+    "category": "函数与递归",
+    "group": "C",
+    "expected_wrong": [
+      1,
+      2,
+      4
+    ],
+    "located_wrong": [
+      1,
+      2,
+      4
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [
+      3,
+      5
+    ],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 5,
+    "error_types": [
+      "循环边界错误",
+      "函数参数及返回值错误",
+      "整数除法与浮点除法错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C21-A",
+    "problem_id": "C21",
+    "category": "函数与递归",
+    "group": "A",
+    "expected_wrong": [
+      2
+    ],
+    "located_wrong": [
+      2
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 2,
+    "error_types": [
+      "函数参数及返回值错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C21-B",
+    "problem_id": "C21",
+    "category": "函数与递归",
+    "group": "B",
+    "expected_wrong": [
+      3,
+      4
+    ],
+    "located_wrong": [
+      3,
+      4
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 4,
+    "error_types": [
+      "函数参数及返回值错误",
+      "函数参数及返回值错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C21-C",
+    "problem_id": "C21",
+    "category": "函数与递归",
+    "group": "C",
+    "expected_wrong": [
+      1,
+      2,
+      5
+    ],
+    "located_wrong": [
+      1,
+      2,
+      5
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [
+      3,
+      4
+    ],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 5,
+    "error_types": [
+      "循环边界错误",
+      "函数参数及返回值错误",
+      "函数参数及返回值错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C22-A",
+    "problem_id": "C22",
+    "category": "函数与递归",
+    "group": "A",
+    "expected_wrong": [
+      1
+    ],
+    "located_wrong": [
+      1
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 2,
+    "error_types": [
+      "变量初始化错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C22-B",
+    "problem_id": "C22",
+    "category": "函数与递归",
+    "group": "B",
+    "expected_wrong": [
+      2,
+      3
+    ],
+    "located_wrong": [
+      2,
+      3
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 4,
+    "error_types": [
+      "大于等于与大于混淆",
+      "累加、累减错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C22-C",
+    "problem_id": "C22",
+    "category": "函数与递归",
+    "group": "C",
+    "expected_wrong": [
+      1,
+      2,
+      5
+    ],
+    "located_wrong": [
+      1,
+      2,
+      5
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 5,
+    "error_types": [
+      "变量初始化错误",
+      "大于等于与大于混淆",
+      "函数参数及返回值错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C23-A",
+    "problem_id": "C23",
+    "category": "字符串与字符处理",
+    "group": "A",
+    "expected_wrong": [
+      5
+    ],
+    "located_wrong": [
+      5
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 2,
+    "error_types": [
+      "printf格式符错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C23-B",
+    "problem_id": "C23",
+    "category": "字符串与字符处理",
+    "group": "B",
+    "expected_wrong": [
+      4,
+      5
+    ],
+    "located_wrong": [
+      4,
+      5
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 3,
+    "error_types": [
+      "编译错误与逻辑错误同时存在",
+      "printf格式符错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C23-C",
+    "problem_id": "C23",
+    "category": "字符串与字符处理",
+    "group": "C",
+    "expected_wrong": [
+      1,
+      2,
+      3
+    ],
+    "located_wrong": [
+      1,
+      2,
+      3
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 5,
+    "error_types": [
+      "字符串结束条件错误",
+      "大于等于与大于混淆",
+      "累加、累减错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C24-A",
+    "problem_id": "C24",
+    "category": "字符串与字符处理",
+    "group": "A",
+    "expected_wrong": [
+      5
+    ],
+    "located_wrong": [
+      5
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 2,
+    "error_types": [
+      "累加、累减错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C24-B",
+    "problem_id": "C24",
+    "category": "字符串与字符处理",
+    "group": "B",
+    "expected_wrong": [
+      3,
+      4
+    ],
+    "located_wrong": [
+      3,
+      4
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 4,
+    "error_types": [
+      "大于等于与大于混淆",
+      "大于等于与大于混淆"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C24-C",
+    "problem_id": "C24",
+    "category": "字符串与字符处理",
+    "group": "C",
+    "expected_wrong": [
+      1,
+      3,
+      5
+    ],
+    "located_wrong": [
+      1,
+      3,
+      5
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 5,
+    "error_types": [
+      "字符串结束条件错误",
+      "大于、小于方向写反",
+      "累加、累减错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C25-A",
+    "problem_id": "C25",
+    "category": "字符串与字符处理",
+    "group": "A",
+    "expected_wrong": [
+      3
+    ],
+    "located_wrong": [
+      3
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 2,
+    "error_types": [
+      "大于、小于方向写反"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C25-B",
+    "problem_id": "C25",
+    "category": "字符串与字符处理",
+    "group": "B",
+    "expected_wrong": [
+      1,
+      3
+    ],
+    "located_wrong": [
+      1,
+      3
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 4,
+    "error_types": [
+      "变量初始化错误",
+      "数组下标错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C25-C",
+    "problem_id": "C25",
+    "category": "字符串与字符处理",
+    "group": "C",
+    "expected_wrong": [
+      1,
+      3,
+      4
+    ],
+    "located_wrong": [
+      1,
+      3,
+      4
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 5,
+    "error_types": [
+      "变量初始化错误",
+      "大于、小于方向写反",
+      "多空逻辑耦合或错误相互抵消"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C26-A",
+    "problem_id": "C26",
+    "category": "字符串与字符处理",
+    "group": "A",
+    "expected_wrong": [
+      5
+    ],
+    "located_wrong": [
+      5
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 2,
+    "error_types": [
+      "字符串结束条件错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C26-B",
+    "problem_id": "C26",
+    "category": "字符串与字符处理",
+    "group": "B",
+    "expected_wrong": [
+      3,
+      5
+    ],
+    "located_wrong": [
+      3,
+      5
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 4,
+    "error_types": [
+      "数组下标错误",
+      "字符串结束条件错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C26-C",
+    "problem_id": "C26",
+    "category": "字符串与字符处理",
+    "group": "C",
+    "expected_wrong": [
+      1,
+      3,
+      5
+    ],
+    "located_wrong": [
+      1,
+      3,
+      5
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 5,
+    "error_types": [
+      "字符串结束条件错误",
+      "数组下标错误",
+      "字符串结束条件错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C27-A",
+    "problem_id": "C27",
+    "category": "字符串与字符处理",
+    "group": "A",
+    "expected_wrong": [
+      2
+    ],
+    "located_wrong": [
+      2
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 2,
+    "error_types": [
+      "赋值符号与相等判断混淆"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C27-B",
+    "problem_id": "C27",
+    "category": "字符串与字符处理",
+    "group": "B",
+    "expected_wrong": [
+      1,
+      3
+    ],
+    "located_wrong": [
+      1,
+      3
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 4,
+    "error_types": [
+      "变量初始化错误",
+      "变量初始化错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C27-C",
+    "problem_id": "C27",
+    "category": "字符串与字符处理",
+    "group": "C",
+    "expected_wrong": [
+      2,
+      4,
+      5
+    ],
+    "located_wrong": [
+      2,
+      4,
+      5
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 5,
+    "error_types": [
+      "大于、小于方向写反",
+      "大于、小于方向写反",
+      "累加、累减错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C28-A",
+    "problem_id": "C28",
+    "category": "排序与查找",
+    "group": "A",
+    "expected_wrong": [
+      3
+    ],
+    "located_wrong": [
+      3
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 2,
+    "error_types": [
+      "大于、小于方向写反"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C28-B",
+    "problem_id": "C28",
+    "category": "排序与查找",
+    "group": "B",
+    "expected_wrong": [
+      2,
+      3
+    ],
+    "located_wrong": [
+      2,
+      3
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 4,
+    "error_types": [
+      "循环边界错误",
+      "大于、小于方向写反"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C28-C",
+    "problem_id": "C28",
+    "category": "排序与查找",
+    "group": "C",
+    "expected_wrong": [
+      1,
+      3,
+      4
+    ],
+    "located_wrong": [
+      1,
+      3,
+      4
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 5,
+    "error_types": [
+      "循环边界错误",
+      "大于、小于方向写反",
+      "数组下标错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C29-A",
+    "problem_id": "C29",
+    "category": "排序与查找",
+    "group": "A",
+    "expected_wrong": [
+      3
+    ],
+    "located_wrong": [
+      3
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 2,
+    "error_types": [
+      "最大值、最小值判断错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C29-B",
+    "problem_id": "C29",
+    "category": "排序与查找",
+    "group": "B",
+    "expected_wrong": [
+      1,
+      4
+    ],
+    "located_wrong": [
+      1,
+      4
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 4,
+    "error_types": [
+      "变量初始化错误",
+      "数组下标错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C29-C",
+    "problem_id": "C29",
+    "category": "排序与查找",
+    "group": "C",
+    "expected_wrong": [
+      1,
+      3,
+      5
+    ],
+    "located_wrong": [
+      1,
+      3,
+      5
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 5,
+    "error_types": [
+      "变量初始化错误",
+      "最大值、最小值判断错误",
+      "多空逻辑耦合或错误相互抵消"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C30-A",
+    "problem_id": "C30",
+    "category": "排序与查找",
+    "group": "A",
+    "expected_wrong": [
+      2
+    ],
+    "located_wrong": [
+      2
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 2,
+    "error_types": [
+      "大于等于与大于混淆"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C30-B",
+    "problem_id": "C30",
+    "category": "排序与查找",
+    "group": "B",
+    "expected_wrong": [
+      3,
+      4
+    ],
+    "located_wrong": [
+      3,
+      4
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [
+      1,
+      2,
+      5
+    ],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 4,
+    "error_types": [
+      "大于、小于方向写反",
+      "无输出、非零退出及运行资源上限相关情况"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C30-C",
+    "problem_id": "C30",
+    "category": "排序与查找",
+    "group": "C",
+    "expected_wrong": [
+      1,
+      2,
+      5
+    ],
+    "located_wrong": [
+      2,
+      5
+    ],
+    "candidate_slots": [
+      1
+    ],
+    "unverified_slots": [
+      3,
+      4
+    ],
+    "false_positives": [],
+    "missed_wrong": [
+      1
+    ],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": false,
+    "full_pass": false,
+    "mock_extract_ok": true,
+    "runs_count": 5,
+    "error_types": [
+      "数组下标错误",
+      "大于等于与大于混淆",
+      "自增、自减方向错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C31-A",
+    "problem_id": "C31",
+    "category": "排序与查找",
+    "group": "A",
+    "expected_wrong": [
+      5
+    ],
+    "located_wrong": [
+      5
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 2,
+    "error_types": [
+      "循环边界错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C31-B",
+    "problem_id": "C31",
+    "category": "排序与查找",
+    "group": "B",
+    "expected_wrong": [
+      1,
+      3
+    ],
+    "located_wrong": [
+      1,
+      3
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 4,
+    "error_types": [
+      "变量初始化错误",
+      "赋值符号与相等判断混淆"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C31-C",
+    "problem_id": "C31",
+    "category": "排序与查找",
+    "group": "C",
+    "expected_wrong": [
+      1,
+      4,
+      5
+    ],
+    "located_wrong": [
+      1,
+      4,
+      5
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 5,
+    "error_types": [
+      "变量初始化错误",
+      "数组下标错误",
+      "循环边界错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C32-A",
+    "problem_id": "C32",
+    "category": "排序与查找",
+    "group": "A",
+    "expected_wrong": [
+      5
+    ],
+    "located_wrong": [
+      5
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 2,
+    "error_types": [
+      "数组下标错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C32-B",
+    "problem_id": "C32",
+    "category": "排序与查找",
+    "group": "B",
+    "expected_wrong": [
+      2,
+      3
+    ],
+    "located_wrong": [
+      2,
+      3
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 4,
+    "error_types": [
+      "数组下标错误",
+      "大于、小于方向写反"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C32-C",
+    "problem_id": "C32",
+    "category": "排序与查找",
+    "group": "C",
+    "expected_wrong": [
+      1,
+      3,
+      5
+    ],
+    "located_wrong": [
+      1,
+      3,
+      5
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 5,
+    "error_types": [
+      "数组下标错误",
+      "大于、小于方向写反",
+      "数组下标错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C33-A",
+    "problem_id": "C33",
+    "category": "数学计算与统计",
+    "group": "A",
+    "expected_wrong": [
+      4
+    ],
+    "located_wrong": [
+      4
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 2,
+    "error_types": [
+      "整数除法与浮点除法错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C33-B",
+    "problem_id": "C33",
+    "category": "数学计算与统计",
+    "group": "B",
+    "expected_wrong": [
+      4,
+      5
+    ],
+    "located_wrong": [
+      4,
+      5
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 4,
+    "error_types": [
+      "整数除法与浮点除法错误",
+      "printf格式符错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C33-C",
+    "problem_id": "C33",
+    "category": "数学计算与统计",
+    "group": "C",
+    "expected_wrong": [
+      1,
+      3,
+      4
+    ],
+    "located_wrong": [
+      1,
+      3,
+      4
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 5,
+    "error_types": [
+      "变量初始化错误",
+      "scanf地址符错误",
+      "整数除法与浮点除法错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C34-A",
+    "problem_id": "C34",
+    "category": "数学计算与统计",
+    "group": "A",
+    "expected_wrong": [
+      3
+    ],
+    "located_wrong": [
+      3
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 2,
+    "error_types": [
+      "整数除法与浮点除法错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C34-B",
+    "problem_id": "C34",
+    "category": "数学计算与统计",
+    "group": "B",
+    "expected_wrong": [
+      2,
+      4
+    ],
+    "located_wrong": [
+      2,
+      4
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 4,
+    "error_types": [
+      "大于等于与大于混淆",
+      "累加、累减错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C34-C",
+    "problem_id": "C34",
+    "category": "数学计算与统计",
+    "group": "C",
+    "expected_wrong": [
+      1,
+      3,
+      4
+    ],
+    "located_wrong": [
+      1,
+      3,
+      4
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 5,
+    "error_types": [
+      "变量初始化错误",
+      "整数除法与浮点除法错误",
+      "累加、累减错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C35-A",
+    "problem_id": "C35",
+    "category": "数学计算与统计",
+    "group": "A",
+    "expected_wrong": [
+      2
+    ],
+    "located_wrong": [
+      2
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 2,
+    "error_types": [
+      "整数除法与浮点除法错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C35-B",
+    "problem_id": "C35",
+    "category": "数学计算与统计",
+    "group": "B",
+    "expected_wrong": [
+      1,
+      4
+    ],
+    "located_wrong": [
+      1,
+      4
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 4,
+    "error_types": [
+      "整数除法与浮点除法错误",
+      "累加、累减错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C35-C",
+    "problem_id": "C35",
+    "category": "数学计算与统计",
+    "group": "C",
+    "expected_wrong": [
+      2,
+      3,
+      4
+    ],
+    "located_wrong": [
+      2,
+      3,
+      4
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 5,
+    "error_types": [
+      "整数除法与浮点除法错误",
+      "整数除法与浮点除法错误",
+      "赋值符号与相等判断混淆"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C36-A",
+    "problem_id": "C36",
+    "category": "数学计算与统计",
+    "group": "A",
+    "expected_wrong": [
+      5
+    ],
+    "located_wrong": [
+      5
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 2,
+    "error_types": [
+      "函数参数及返回值错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C36-B",
+    "problem_id": "C36",
+    "category": "数学计算与统计",
+    "group": "B",
+    "expected_wrong": [
+      2,
+      4
+    ],
+    "located_wrong": [
+      2,
+      4
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 4,
+    "error_types": [
+      "整数除法与浮点除法错误",
+      "函数参数及返回值错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C36-C",
+    "problem_id": "C36",
+    "category": "数学计算与统计",
+    "group": "C",
+    "expected_wrong": [
+      1,
+      3,
+      5
+    ],
+    "located_wrong": [
+      1,
+      3,
+      5
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 5,
+    "error_types": [
+      "循环边界错误",
+      "多空逻辑耦合或错误相互抵消",
+      "函数参数及返回值错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C37-A",
+    "problem_id": "C37",
+    "category": "综合编程题",
+    "group": "A",
+    "expected_wrong": [
+      1
+    ],
+    "located_wrong": [
+      1
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 2,
+    "error_types": [
+      "大于等于与大于混淆"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C37-B",
+    "problem_id": "C37",
+    "category": "综合编程题",
+    "group": "B",
+    "expected_wrong": [
+      2,
+      4
+    ],
+    "located_wrong": [
+      2,
+      4
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 3,
+    "error_types": [
+      "最大值、最小值判断错误",
+      "赋值符号与相等判断混淆"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C37-C",
+    "problem_id": "C37",
+    "category": "综合编程题",
+    "group": "C",
+    "expected_wrong": [
+      1,
+      2,
+      4
+    ],
+    "located_wrong": [
+      1,
+      2,
+      4
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 5,
+    "error_types": [
+      "大于、小于方向写反",
+      "最大值、最小值判断错误",
+      "大于、小于方向写反"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C38-A",
+    "problem_id": "C38",
+    "category": "综合编程题",
+    "group": "A",
+    "expected_wrong": [
+      3
+    ],
+    "located_wrong": [
+      3
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 2,
+    "error_types": [
+      "整数除法与浮点除法错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C38-B",
+    "problem_id": "C38",
+    "category": "综合编程题",
+    "group": "B",
+    "expected_wrong": [
+      1,
+      3
+    ],
+    "located_wrong": [
+      1,
+      3
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 4,
+    "error_types": [
+      "大于等于与大于混淆",
+      "整数除法与浮点除法错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C38-C",
+    "problem_id": "C38",
+    "category": "综合编程题",
+    "group": "C",
+    "expected_wrong": [
+      1,
+      2,
+      3
+    ],
+    "located_wrong": [
+      1,
+      2,
+      3
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 5,
+    "error_types": [
+      "大于、小于方向写反",
+      "累加、累减错误",
+      "整数除法与浮点除法错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C39-A",
+    "problem_id": "C39",
+    "category": "综合编程题",
+    "group": "A",
+    "expected_wrong": [
+      4
+    ],
+    "located_wrong": [
+      4
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 2,
+    "error_types": [
+      "最大值、最小值判断错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C39-B",
+    "problem_id": "C39",
+    "category": "综合编程题",
+    "group": "B",
+    "expected_wrong": [
+      2,
+      5
+    ],
+    "located_wrong": [
+      2,
+      5
+    ],
+    "candidate_slots": [],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 4,
+    "error_types": [
+      "scanf地址符错误",
+      "printf格式符错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C39-C",
+    "problem_id": "C39",
+    "category": "综合编程题",
+    "group": "C",
+    "expected_wrong": [
+      1,
+      3,
+      4
+    ],
+    "located_wrong": [
+      1,
+      4
+    ],
+    "candidate_slots": [
+      3
+    ],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [
+      3
+    ],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": false,
+    "full_pass": false,
+    "mock_extract_ok": true,
+    "runs_count": 5,
+    "error_types": [
+      "变量初始化错误",
+      "循环边界错误",
+      "最大值、最小值判断错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C40-A",
+    "problem_id": "C40",
+    "category": "综合编程题",
+    "group": "A",
+    "expected_wrong": [
+      3
+    ],
+    "located_wrong": [
+      3
+    ],
+    "candidate_slots": [
+      2
+    ],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 4,
+    "error_types": [
+      "正确但与标准答案写法不同的等价答案",
+      "大于、小于方向写反"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C40-B",
+    "problem_id": "C40",
+    "category": "综合编程题",
+    "group": "B",
+    "expected_wrong": [
+      3,
+      5
+    ],
+    "located_wrong": [
+      3,
+      5
+    ],
+    "candidate_slots": [
+      4
+    ],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": true,
+    "full_pass": true,
+    "mock_extract_ok": true,
+    "runs_count": 5,
+    "error_types": [
+      "正确但与标准答案写法不同的等价答案",
+      "累加、累减错误"
+    ],
+    "error_msg": ""
+  },
+  {
+    "attempt_id": "C40-C",
+    "problem_id": "C40",
+    "category": "综合编程题",
+    "group": "C",
+    "expected_wrong": [
+      1,
+      3,
+      5
+    ],
+    "located_wrong": [
+      3,
+      5
+    ],
+    "candidate_slots": [
+      1
+    ],
+    "unverified_slots": [],
+    "false_positives": [],
+    "missed_wrong": [
+      1
+    ],
+    "parse_ok": true,
+    "preserved_ok": true,
+    "orig_ran": true,
+    "corr_pass": true,
+    "exact_match": false,
+    "full_pass": false,
+    "mock_extract_ok": true,
+    "runs_count": 5,
+    "error_types": [
+      "循环边界错误",
+      "大于、小于方向写反",
+      "累加、累减错误"
+    ],
+    "error_msg": ""
+  }
+]
