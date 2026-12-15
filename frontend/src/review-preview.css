@@ -1,3 +1,33 @@
+.ws-title { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; }
+.ws-title a { color:#235940; background:#e1eee4; padding:9px 14px; font-size:14px; border-radius:10px; }
+.ws-title a:hover { background:#d7e8db; }
+.ws-total { display:grid; grid-template-columns:repeat(4,1fr); border-radius:19px; padding:24px 0; background:linear-gradient(115deg,#173e33,#30644f); color:#dbede4; font-size:14px; }
+.ws-total div { text-align:center; }
+.ws-total div+div { border-left:1px solid #ffffff33; }
+.ws-total strong { display:block; font:600 33px/1.2 "Segoe UI",sans-serif; color:white; margin-bottom:6px; }
+.ws-note { margin:20px 4px; font-size:14px; line-height:1.8; color:#455e51; }
+.ws-list { padding:0 24px 8px; }
+.ws-list > p,.ws-examples p:first-child { color:#61796b; font-size:13px; margin-bottom:14px; }
+.ws-row { width:100%; display:grid; align-items:center; grid-template-columns:170px 1fr 58px 145px 18px; gap:12px; font-size:15px; text-align:left; padding:21px 0; border-top:1px solid #e7eee8; }
+.ws-row:hover,.ws-row[aria-expanded=true] { background:#f7faf6; }
+.ws-row small { display:inline-block; margin-left:6px; padding:2px 5px; color:#914727; background:#fff0e6; border-radius:5px; }
+.ws-row strong { text-align:right; }
+.ws-row span:nth-child(4) { text-align:center; color:#607469; font-size:13px; }
+.ws-row span:last-child { font-size:20px; color:#40755a; }
+.ws-bar,.ws-bar i { display:block; height:9px; background:#eaf0ec; border-radius:9px; }
+.ws-bar i { background:#408469; }
+.ws-examples { padding-top:14px; margin-bottom:12px; }
+.ws-examples details+details { margin-top:10px; }
+@media(max-width:720px) {
+  .ws-total { font-size:12px; padding:18px 0; }
+  .ws-total strong { font-size:26px; }
+  .ws-list { padding:0 12px 6px; }
+  .ws-row { grid-template-columns:1fr auto 16px; gap:8px; padding:14px 0; }
+  .ws-row span:last-child { grid-area:1/3; }
+  .ws-row strong { grid-area:1/2; }
+  .ws-row span:nth-child(4) { grid-area:2/2/3/4; }
+  .ws-examples { padding:10px 5px; }
+}
 .review-entry { font-size: 13px; color: #285b49; text-decoration: none; white-space: nowrap; }
 .review-entry:hover { text-decoration: underline; }
 .rp-page { min-height: 100dvh; color: #263d34; background: #f4f6f2; }

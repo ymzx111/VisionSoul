@@ -74,7 +74,7 @@ function useRecord(path) {
   return result?.path === path ? result : {};
 }
 
-function Attempt({id}) {
+function Attempt({id, slot}) {
   const {data, error} = useRecord('/api/chat/mistakes/' + encodeURIComponent(id));
   if (!data) return <p role="status">{error ? '读取失败，请重新展开详情。' : '正在读取本次作答…'}</p>;
   const {cards, task, evidence, corrected} = data;
@@ -85,9 +85,9 @@ function Attempt({id}) {
         <p>本题要求{title.replace(/[。.]$/, '')}。</p>
         <HighlightedCode code={source} blanks={blanks} source={source}/>
       </details>
-      <details className="rp-analysis">
-      <summary>错题解析 · {cards.length} 处</summary>
-      {cards.map(c => <section key={c.id}>
+      <details className="rp-analysis" open={slot != null}>
+      <summary>{slot != null ? '相关错空 · 空 ' + slot : '错题解析 · ' + cards.length + ' 处'}</summary>
+      {cards.filter(c => slot == null || c.id === slot).map(c => <section key={c.id}>
         <h3>空 {c.id}　{point(c)} <small>第 {c.line} 行</small></h3>
         <Change card={c}/>
         {c.context && <><h4>上下文联系</h4><p>{c.context}</p></>}
@@ -141,18 +141,66 @@ function Exercise({data}) {
   </article>;
 }
 
+function WeaknessStats({data}) {
+  const [selected, setSelected] = useState(null);
+  const repeated = data.items.filter(g => g.cross_question);
+  const peak = Math.max(1, ...data.items.map(g => g.occurrences));
+  return <>
+    <p className="rp-intro">按已收录的错空统计，同一次作答可能涉及多个空位。</p>
+    <div className="ws-total">
+      {[[data.questions,'涉及题目'], [data.attempts,'出错作答'], [data.occurrences,'错空总数'], [repeated.length,'跨题重复类型']].map(([n,label]) =>
+        <div key={label}><strong>{n}</strong>{label}</div>)}
+    </div>
+    {!data.questions ? <p className="rp-paper rp-core">暂时没有错题。收录后将在这里显示统计。</p> : <>
+      <p className="ws-note">{repeated.length
+        ? '优先复习 · ' + repeated.map(g => g.label).join('、') + '在多道题中重复出现。'
+        : '暂未发现跨题重复。只有同类错误出现在至少两道不同题目中，才会标记为跨题重复。'}</p>
+      <section className="rp-paper ws-list">
+        <h2>错误分布</h2>
+        <p>点击一行查看相关作答和实测证据</p>
+        {data.items.map(g => {
+          const open = selected === g.category;
+          const other = g.category === 'other';
+          return <div key={g.category}>
+            <button type="button" className="ws-row" aria-expanded={open}
+              onClick={() => setSelected(open ? null : g.category)}>
+              <span>{g.label}{g.cross_question && <small>跨题重复</small>}</span>
+              <span className="ws-bar" aria-hidden="true"><i style={{width:100*g.occurrences/peak+'%', background:other ? '#99a49f' : undefined}}/></span>
+              <strong>{g.occurrences} 次</strong>
+              <span>{g.questions} 道题 · {g.attempts} 次作答</span>
+              <span aria-hidden="true">{open ? '−' : '+'}</span>
+            </button>
+            {open && <div className="rp-detail ws-examples">
+              {other && <p>这些修改暂时无法可靠分类，不计入跨题重复。</p>}
+              {g.examples.map((e,i) => <div key={e.question}>
+                <p>示例 {i+1} · 空 {e.slot} · 该题最近一次相关作答</p>
+                <Attempt id={e.submission_id} slot={e.slot}/>
+              </div>)}
+            </div>}
+          </div>;
+        })}
+      </section>
+    </>}
+  </>;
+}
+
 export default function ReviewPreview({logo}) {
-  const {data, error} = useRecord('/api/chat/mistakes');
-  useEffect(() => { document.title = '错题卡片 · VisionSoul'; }, []);
+  const stats = new URLSearchParams(location.search).get('view') === 'stats';
+  const title = stats ? '个人薄弱点统计' : '错题卡片';
+  const {data, error} = useRecord(stats ? '/api/chat/mistake-stats' : '/api/chat/mistakes');
+  useEffect(() => { document.title = title + ' · VisionSoul'; }, [title]);
   return <div className="rp-page">
     <header className="topbar">
       <a className="brand" href="/app/"><span className="brand-mark">{logo}</span>VisionSoul</a>
       <a href="/app/" className="review-entry">← 工作台</a>
     </header>
     <main>
-      <h1>错题卡片 {data && <small>{data.profile === 'test' ? '测试库' : '个人错题库'}</small>}</h1>
-      {data && <p className="rp-intro">共 {data.items.length} 道错题 · 按最近出错时间排序</p>}
-      {data?.items.length ? data.items.map(item => <Exercise key={item.question} data={item}/>)
+      <div className="ws-title">
+        <h1>{title} {data && <small>{data.profile === 'test' ? '测试库' : '个人错题库'}</small>}</h1>
+        <a href={stats ? '?review=preview' : '?review=preview&view=stats'}>{stats ? '← 错题卡片' : '薄弱点统计 →'}</a>
+      </div>
+      {data && !stats && <p className="rp-intro">共 {data.items.length} 道错题 · 按最近出错时间排序</p>}
+      {data && stats ? <WeaknessStats data={data}/> : data?.items.length ? data.items.map(item => <Exercise key={item.question} data={item}/>)
         : <div className="rp-paper rp-core" role="status">
           {error ? '读取失败，请刷新页面重试。' : data ? '还没有错题。沙箱确认的填空错误会自动收录到这里。' : '正在读取本机记录…'}
         </div>}
