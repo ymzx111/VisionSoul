@@ -11,6 +11,7 @@ from app.core.config import Settings, get_settings
 from app.core.chat_space import ChatSpace, WORK_PROMPT
 from app.core.persona import PERSONA_ID, PERSONA_NAME, PERSONA_STYLE, load_persona
 from app.services.mistake_memory import collect_mistakes, list_mistakes, mistake_attempt
+from app.services.mistake_stats import mistake_stats
 from app.services.role_store import RoleStore
 from app.services.chat import ChatService, LOCKS
 from app.services.chat_store import ChatStore, ChatConflict
@@ -125,6 +126,14 @@ def open_store(settings: Settings) -> ChatStore:
 def mistake_library(settings: Annotated[Settings, Depends(get_settings)]):
     try:
         return {"profile": settings.mistake_profile, "items": list_mistakes(settings)}
+    except (sqlite3.Error, OSError) as exc:
+        raise HTTPException(503, "暂时无法读取本机错题库。") from exc
+
+
+@router.get("/mistake-stats", summary="本机错题跨题统计")
+def mistake_statistics(settings: Annotated[Settings, Depends(get_settings)]):
+    try:
+        return mistake_stats(settings)
     except (sqlite3.Error, OSError) as exc:
         raise HTTPException(503, "暂时无法读取本机错题库。") from exc
 

@@ -736,6 +736,8 @@ class ChatSpaceTests(unittest.TestCase):
             self.assertEqual(library["profile"], "test")
             self.assertEqual(len(library["items"]), 1)
             attempt = library["items"][0]["attempts"][0]
+            stats = api.get("/api/chat/mistake-stats?profile=personal").json()
+            self.assertEqual((stats["profile"], stats["questions"], stats["occurrences"]), ("test", 1, 1))
             detail = api.get("/api/chat/mistakes/" + attempt["id"]).json()
             self.assertEqual(detail["cards"][0]["context"], context)
             self.assertEqual(detail["evidence"], view["evidence"])

@@ -10,6 +10,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 from app.core.config import Settings
 from app.services.mistake_memory import collect_mistakes, list_mistakes, mistake_attempt
+from app.services.mistake_stats import category, mistake_stats
 
 
 class MistakeMemoryTests(unittest.TestCase):
@@ -29,6 +30,47 @@ class MistakeMemoryTests(unittest.TestCase):
 
     def record(self):
         collect_mistakes(self.settings, self.view, "print(___1___)")
+
+    def test_edit_categories(self):
+        for old, new, expected in [
+            ("i--;", "i++;", "direction"), ("++p", "--p", "direction"),
+            ("x -= 1", "x += 1", "direction"), ("sum -= digit;", "sum += digit;", "update"),
+            ("a[i] % 3 == 1", "a[i] % 3 == 0", "remainder"),
+            ("if(x>=0)", "if(x>0)", "comparison"), ("p", "*p", "dereference"),
+            ("n", "&n", "address"), ("a[i]", "a[i+1]", "index"),
+            ("count++", "count++;", "semicolon"), ("1", "0", "other"),
+            ('"i--"', '"i++"', "other"), ("x++", "y--", "other"),
+        ]:
+            with self.subTest(old=old):
+                self.assertEqual(category(old, new, "c"), expected)
+        self.assertEqual(category("n", "&n", "python"), "other")
+
+    def test_stats_count_slots_attempts_and_distinct_questions(self):
+        personal = self.settings.model_copy(update={"mistake_profile": "personal"})
+        self.assertEqual(mistake_stats(self.settings)["items"], [])
+        self.assertFalse(self.path.exists())
+        self.evidence["submission"]["language"] = "c"
+        self.evidence["source"] = "i--; j++;"
+        self.row.update(answer="i--;")
+        self.card.update(answer="i--;", replacement="i++;")
+        self.evidence["blanks"].append(dict(self.row, id=2, answer="j++;"))
+        self.view["cards"].append(dict(self.card, id=2, answer="j++;", replacement="j--;"))
+        self.runs[1].update(changed=[1, 2], compared=[1, 2])
+        for key in ("first", "first", "second", "third"):
+            self.evidence["submission"]["id"] = key
+            collect_mistakes(self.settings, self.view, "/*[1]*/ /*[2]*/",
+                             video_id="B" if key == "third" else "A")
+            if key == "second":
+                self.assertFalse(mistake_stats(self.settings)["items"][0]["cross_question"])
+        stats = mistake_stats(self.settings)
+        group, = stats["items"]
+        for item in (stats, group):
+            self.assertEqual((item["questions"], item["attempts"], item["occurrences"]), (2, 3, 6))
+        self.assertTrue(group["cross_question"])
+        self.assertEqual(group["category"], "direction")
+        self.assertEqual([e["submission_id"] for e in group["examples"]], ["third", "second"])
+        self.assertEqual(mistake_stats(personal)["items"], [])
+        self.assertFalse(personal.mistake_database_path.exists())
 
     def test_idempotent_attempt_repeat_and_separate_files(self):
         self.record()
