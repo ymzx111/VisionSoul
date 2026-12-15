@@ -91,6 +91,17 @@ int main(void) {
 
 
 class FillAnalysisTests(unittest.TestCase):
+    def test_partial_printf_format_on_numbered_line_uses_only_witnessed_variable(self):
+        from app.services.photo_fill import parse_photo_fill
+        data = dict(language="c", template=r'printf("偶数个数为：%d\n", evenCount); // 填空题③',
+                    answers={"3":r'%d\n", evenCount'}, references={"3":"evenCount"})
+        parsed = parse_photo_fill(json.dumps(data))
+        self.assertEqual(parsed.answers, {3:"evenCount"})
+        self.assertIn('/*[3]*/', parsed.template)
+        data["answers"]["3"] = r'%d\n", wrongCount'
+        with self.assertRaises(ValueError):
+            parse_photo_fill(json.dumps(data))
+
     def test_end_label_pins_only_the_marked_branch(self):
         from app.services.photo_fill import parse_photo_fill
         source = 'puts("// /*[1]*/");\nif (up) {\n    floorNo--; // /*[1]*/\n} else {\n    floorNo--;\n}'
@@ -178,7 +189,7 @@ class FillAnalysisTests(unittest.TestCase):
         self.assertEqual(check.status, "passed")
         self.assertIn("[2]", review[0][1])
 
-    def test_video_joint_pass_preserves_independent_line_probes(self):
+    def test_all_entries_preserve_independent_line_probes(self):
         from app.services.fill_analysis import analyze_fill
         from app.services.python_sandbox import PythonCheck, PythonTest, CaseResult
 
@@ -190,15 +201,15 @@ class FillAnalysisTests(unittest.TestCase):
         for first, second, verdict in [("8\n3\n", "-2\n5\n", "line"),
                                        ("8\n3\n", "8\n3\n", "combination"),
                                        ("8\n2\n", "-2\n5\n", "combination")]:
-            with patch("app.services.fill_analysis.run_c_sandbox",
-                       side_effect=map(result, ("-2\n3\n", first, second, "8\n5\n"))):
-                analysis = analyze_fill(self.settings, "c", "int x=/*[1]*/, y=/*[2]*/;",
-                    {1:"a-b", 2:"a<b?a:b"}, {1:"a+b", 2:"a>b?a:b"},
-                    PythonTest(cases=[dict(name="pair", stdin="3 5", expected="8\n5\n")]),
-                    photo_lines=True, video_lines=True)
-            self.assertEqual([r["attribution"] for r in analysis.report["blanks"]], [verdict]*2)
-            if verdict == "line":
-                self.assertEqual([r["supporting_run"] for r in analysis.report["blanks"]], [1, 2])
+            for options in ({}, dict(photo_lines=True), dict(photo_lines=True, video_lines=True)):
+                with patch("app.services.fill_analysis.run_c_sandbox",
+                           side_effect=map(result, ("-2\n3\n", first, second, "8\n5\n"))):
+                    analysis = analyze_fill(self.settings, "c", "int x=/*[1]*/, y=/*[2]*/;",
+                        {1:"a-b", 2:"a<b?a:b"}, {1:"a+b", 2:"a>b?a:b"},
+                        PythonTest(cases=[dict(name="pair", stdin="3 5", expected="8\n5\n")]), **options)
+                self.assertEqual([r["attribution"] for r in analysis.report["blanks"]], [verdict]*2)
+                if verdict == "line":
+                    self.assertEqual([r["supporting_run"] for r in analysis.report["blanks"]], [1, 2])
 
     def test_video_limit_isolates_only_against_passing_reference(self):
         from app.services.photo_fill import PhotoFill, verify_photo_fill
@@ -275,6 +286,36 @@ if(n%i) printf("%d是质数\n",n); else printf("%d不是质数\n",n);'''
         _, checked = review_array_reply(reply, test, SimpleNamespace(language="c", template="// 判断n是否为质数\n"+code))
         self.assertEqual(checked.cases[0].expected, "请输入n: 请输入5个整数:\n逆序:6 4 3 2 1 \n能被3整除:2\n最小:1\n5是质数\n")
         self.assertTrue(checked.cases[1].expected.endswith("能被3整除:3\n最小:-6\n4不是质数\n"))
+
+    def test_reverse_fallback_checks_whole_contract_and_keeps_inputs(self):
+        from app.services.array_review import recover_reverse_delivery
+        from app.services.local_ide import split_model_cases
+        from app.services.source_files import parse_generated_code_or_infer
+        from test_code_delivery import checklist
+        code = r'''#include <stdio.h>
+int main(){
+  int a[100],n,i,temp,evenCount=0;
+  printf("请输入个数: "); scanf("%d",&n); printf("输入%d个数\n",n);
+  for(i=0;i<n;i++){scanf("%d",&a[i]); if(a[i]%2==1) evenCount++;}
+  for(i=0;i<n;i++){temp=a[i];a[i]=a[n-1-i];a[n-1-i]=a[i];}
+  printf("逆序: ");for(i=0;i<n;i++)printf("%d ",a[i]);printf("\n");
+  printf("偶数: %d\n",evenCount);int max=a[0];
+  for(i=1;i<n;i++)if(a[i]<max)max=a[i];
+  printf("最大: %d\n",max);
+  if(n%2==1)printf("%d是偶数\n",n);else printf("%d是奇数\n",n);
+}'''
+        head = checklist(inputs="标准输入 n 和 n 个整数", calculation="统计偶数、逆序、求最大值、判断奇偶")
+        fence = chr(96)*3
+        raw = head + "[文件名: main.c]\n" + fence + "c\n" + code + "\n" + fence + "\n"
+        fixed = recover_reverse_delivery(raw)
+        self.assertEqual(len(split_model_cases(fixed)[1].cases), 2)
+        self.assertIn("n / 2", parse_generated_code_or_infer(fixed)[1])
+        other = raw.replace("最大", "最小")
+        self.assertEqual(recover_reverse_delivery(other), other)
+        given = raw + fence + 'visionsoul-cases\n[{"stdin":"3 1 2 4","expected":"wrong"}]\n' + fence
+        result = split_model_cases(recover_reverse_delivery(given))[1].cases[0]
+        self.assertEqual(result.stdin, "3 1 2 4")
+        self.assertIn("逆序: 4 2 1", result.expected)
 
     def test_reverse_expected_is_independent_of_wrong_model_and_swap(self):
         from app.services.array_review import review_array_reply

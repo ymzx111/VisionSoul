@@ -101,9 +101,23 @@ def parse_task_checklist(text: str) -> dict[str, str] | None:
         return None
 
 
+def strip_repeated_checklist(text: str) -> str:
+    """Remove only an exact leading copy of a validated external checklist."""
+    for block in FENCE_BLOCK.finditer(text):
+        if block["language"].lower() not in ("c", "py", "python"):
+            continue
+        first, newline, rest = block["code"].lstrip().partition("\n")
+        if not newline or not first.startswith("[题意核对]") or not rest.strip():
+            continue
+        prefix = text[:block.start()]
+        if first.strip() in (line.strip() for line in prefix.splitlines()) and parse_task_checklist(prefix):
+            return text[:block.start("code")] + rest + text[block.end("code"):]
+    return text
+
+
 def parse_generated_code(text: str) -> tuple[str, str]:
     # 每次处理一份源码。保留原始缩进和空行，便于保存 Python 等语言的代码。
-    text = text.replace("\r\n", "\n")
+    text = strip_repeated_checklist(text.replace("\r\n", "\n"))
     if has_unclosed_code_fence(text):
         raise ValueError(TRUNCATED_CODE_MESSAGE)
     blocks = list(CODE_BLOCK.finditer(text))
@@ -123,6 +137,8 @@ def parse_generated_code(text: str) -> tuple[str, str]:
     block = blocks[0]
     filename = block["filename"].strip()
     code = block["code"]
+    if code.lstrip().startswith("[题意核对]"):
+        raise ValueError("题意核对清单不能放入源码块。")
     language = (block["language"] or Path(filename).suffix.lstrip(".")).lower()
     device_name = filename.split(".", 1)[0].rstrip()
     if not SAFE_FILENAME.fullmatch(filename) or WINDOWS_DEVICE.fullmatch(device_name):
@@ -165,7 +181,7 @@ def parse_generated_code_or_infer(text: str) -> tuple[str, str]:
             raise UnsupportedDeliveryLanguage(DELIVERY_LANGUAGE_MESSAGE) from strict_error
         filename = INFER_FILENAMES.get(language.lower())
         code = block["code"]
-        if not filename or not code.strip() or "```" in code:
+        if not filename or not code.strip() or code.lstrip().startswith("[题意核对]") or "```" in code:
             raise strict_error
         declared = f"[文件名: {filename}]\n```{language}\n{code}```\n"
         return parse_generated_code(declared)

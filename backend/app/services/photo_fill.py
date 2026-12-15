@@ -16,7 +16,7 @@ from app.services.fill_analysis import (
 from app.services.fill_review import evidence_text, whole_outline, wrong_explanation
 from app.services.fill_presentation import ReviewSections, compact_review
 from app.services.python_sandbox import PythonCheck, PythonTest, run_python_sandbox
-from app.services.source_files import FENCE_BLOCK, TASK_CHECKLIST_LINE, parse_generated_code_or_infer
+from app.services.source_files import FENCE_BLOCK, TASK_CHECKLIST_LINE, parse_generated_code_or_infer, strip_repeated_checklist
 
 
 IMAGE_FILL_TASK = """本轮附有题目图片。若图片是 C 或 Python 代码填空题，仍按完整题规范交付正确源码、中文注释、自测和四段讲解，即使图片只有部分作答或完全空白。
@@ -137,9 +137,11 @@ def _recover_end_labels(text: str, language: Language, answers: dict, data: dict
         start = text.rfind("\n", 0, label.start()) + 1
         code = text[start:label.start()].rstrip()
         answer = value.strip()
-        if language == "c" and code.strip().startswith("printf") and '"' not in answer:
+        if language == "c" and code.strip().startswith("printf"):
             args = re.fullmatch(r'printf\s*\(\s*"([^"]*)"\s*,\s*(\w+)\s*\)\s*;', code.strip())
-            if args and re.fullmatch(re.escape(args[1]) + r",\s*" + re.escape(args[2]), answer):
+            partial = re.fullmatch(r'(%[^"]*)"\s*,\s*(\w+)', answer)
+            if args and (re.fullmatch(re.escape(args[1]) + r",\s*" + re.escape(args[2]), answer)
+                         or (partial and args[1].endswith(partial[1]) and partial[2] == args[2])):
                 refs = data.get("references")
                 if isinstance(refs, dict) and refs.get(number) == answer:
                     refs[number] = args[2]
@@ -1020,6 +1022,23 @@ def _review_labeled_lines(previous, payload):
     return replace(previous, answers=answers, contexts={} if answers != previous.answers else previous.contexts)
 
 
+def _copied_answer_replacement(fill, code, reference_source):
+    """Recover only a verbatim student program delivered as the C solution."""
+    if fill.language != "c" or fill.uncertain or fill.numbers != fill.answers.keys():
+        return None
+    if any(not value.strip() or "\n" in value or "#" in value for value in fill.references.values()):
+        return None
+    original, _ = filled_source(fill.template, template_blanks(fill.template, "c"), fill.answers)
+    def without_comments(text):
+        return TEMPLATE_TOKEN["c"].sub(lambda m: " " if m[0].startswith(("//", "/*")) else m[0], text)
+    if (without_comments(original).split() != without_comments(code).split()
+            or source_tokens(original, "c") != source_tokens(code, "c")):
+        return None
+    if source_tokens(original, "c") == source_tokens(reference_source, "c"):
+        return None
+    return reference_source.rstrip() + "\n"
+
+
 def extract_photo_fill(reply: str, previous: PhotoFill | None = None) -> tuple[str, PhotoFill | None, bool]:
     normalized = reply.replace("\r\n", "\n")
     metadata = []
@@ -1038,6 +1057,7 @@ def extract_photo_fill(reply: str, previous: PhotoFill | None = None) -> tuple[s
     cleaned = canonical_no_input_checklist("".join(prose)) if metadata else "".join(prose)
     if not metadata:
         return reply, None, False
+    cleaned = strip_repeated_checklist(cleaned)
     try:
         fill = parse_photo_fill(metadata[0]) if len(metadata) == 1 else None
         if len(metadata) != 1:
@@ -1055,6 +1075,11 @@ def extract_photo_fill(reply: str, previous: PhotoFill | None = None) -> tuple[s
         try:
             _, code = parse_generated_code_or_infer(cleaned)
             reference_source, _ = filled_source(fill.template, template_blanks(fill.template, fill.language), fill.references)
+            if replacement := _copied_answer_replacement(fill, code, reference_source):
+                block = next((b for b in FENCE_BLOCK.finditer(cleaned) if b["code"] == code), None)
+                if block:
+                    cleaned = cleaned[:block.start("code")] + replacement + cleaned[block.end("code"):]
+                    code = replacement
             problem = None if _same_solution(reference_source, code, fill.language) else "参考片段代入后与修正版的骨架语句不一致。"
         except (ValueError, SyntaxError, tokenize.TokenError):
             problem = "参考片段无法还原为可核对的完整源码。"

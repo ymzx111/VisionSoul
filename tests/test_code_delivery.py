@@ -37,6 +37,14 @@ class DeliveryPromptTests(unittest.TestCase):
         self.assertIn("C++ 等其他语言", CODE_DELIVERY_TASK)
         self.assertIn("当前版本支持 Python 和 C，是否可以改用其中一种？", CODE_DELIVERY_TASK)
 
+    def test_only_matching_leading_checklist_is_removed_from_source(self):
+        fence = chr(96) * 3
+        prefix = checklist() + "[文件名: main.c]\n" + fence + "c\n"
+        source = 'int main(void){ /* [题意核对] */ return 0; }\n'
+        self.assertEqual(parse_generated_code_or_infer(prefix + checklist() + source + fence)[1], source)
+        with self.assertRaises(ValueError):
+            parse_generated_code_or_infer(prefix + checklist(calculation="另一题") + source + fence)
+
     def test_checklist_is_required_before_source_not_inside_it(self):
         fence = chr(96) * 3
         source = f"[文件名: main.py]\n{fence}python\nprint(1)\n{fence}"

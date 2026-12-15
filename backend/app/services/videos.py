@@ -713,6 +713,8 @@ class VideoService:
                 raw = decode_video_result(model_reply.answer)
                 if delivery and isinstance(raw.get("reply"), str):
                     if self.explain_code:
+                        from app.services.source_files import strip_repeated_checklist
+                        raw["reply"] = strip_repeated_checklist(raw["reply"].replace("\r\n", "\n"))
                         fill = raw.pop("fill", None)
                         contexts = raw.pop("contexts", None)
                         raw.pop("comparison", None)  # Only explicit comparison requests use this field.

@@ -312,8 +312,9 @@ def analyze_fill(settings: Settings, language: Language, template: str, answers:
         eligible = [blank.id for blank in blanks if blank.id in references and references[blank.id] != base[blank.id]]
         remaining = max_runs - len(runs)
         reserve = int(len(eligible) >= 2 and remaining >= 3)
-        multiline = photo_lines and any(len((case.expected or "").splitlines()) > 1 for case in test.cases)
-        if multiline and len(eligible) >= 3:
+        multiline = (photo_lines or language == "c") and any(
+            len((case.expected or "").splitlines()) > 1 for case in test.cases)
+        if photo_lines and multiline and len(eligible) >= 3:
             reserve = 0
             eligible.sort(key=lambda n: not re.search(r"==|!=|[<>]", base[n]))
         failed_singles = []
@@ -351,7 +352,7 @@ def analyze_fill(settings: Settings, language: Language, template: str, answers:
     # A passing pair confirms the group, but cannot erase disjoint single-slot
     # evidence. Require every member to repair separate output lines with no regressions.
     independent_group = False
-    if video_lines and joint_probe is not None:
+    if joint_probe is not None and (video_lines or language == "c"):
         group = runs[joint_probe]["compared"]
         if all(n in unique_lines for n in group):
             fixes = [set(line_probes[n][1]) for n in group]

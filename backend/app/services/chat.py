@@ -635,6 +635,9 @@ class ChatService:
                     source_input_mode = None
                     if source_delivery:
                         check_code_output(result.answer, truncated=result.truncated)
+                        if explain_code and photo_fill_detected and photo_fill is None:
+                            from app.services.array_review import recover_reverse_delivery
+                            result = result.model_copy(update={"answer": recover_reverse_delivery(result.answer)})
                         reply_only = (explanation_reply_only(result.answer, allow_followup=allow_explanation_followup)
                                       if explain_code else needs_task_clarification(result.answer))
                         if not reply_only:
