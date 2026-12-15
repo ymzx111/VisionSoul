@@ -647,7 +647,8 @@ class VideoService:
             if self.explain_code:
                 prompt += "\n" + CODE_EXPLANATION_TASK
                 from app.services.photo_fill import SLOT_CONTEXT_TASK
-                prompt += VIDEO_FILL_TASK + SLOT_CONTEXT_TASK
+                from app.services.mistake_stats import history_prompt
+                prompt += VIDEO_FILL_TASK + SLOT_CONTEXT_TASK + history_prompt(self.settings)
         visual_task = SHORT_VIDEO_TASK if short_video else VISUAL_REREAD_TASK if reread else VISUAL_REVIEW_TASK
         if overview:
             visual_task = VISUAL_REVIEW_TASK

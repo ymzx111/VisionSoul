@@ -7,7 +7,7 @@
 .ws-total strong { display:block; font:600 33px/1.2 "Segoe UI",sans-serif; color:white; margin-bottom:6px; }
 .ws-note { margin:20px 4px; font-size:14px; line-height:1.8; color:#455e51; }
 .ws-list { padding:0 24px 8px; }
-.ws-list > p,.ws-examples p:first-child { color:#61796b; font-size:13px; margin-bottom:14px; }
+.ws-list > p,.ws-links p { color:#61796b; font-size:13px; margin-bottom:14px; }
 .ws-row { width:100%; display:grid; align-items:center; grid-template-columns:170px 1fr 58px 145px 18px; gap:12px; font-size:15px; text-align:left; padding:21px 0; border-top:1px solid #e7eee8; }
 .ws-row:hover,.ws-row[aria-expanded=true] { background:#f7faf6; }
 .ws-row small { display:inline-block; margin-left:6px; padding:2px 5px; color:#914727; background:#fff0e6; border-radius:5px; }
@@ -16,8 +16,14 @@
 .ws-row span:last-child { font-size:20px; color:#40755a; }
 .ws-bar,.ws-bar i { display:block; height:9px; background:#eaf0ec; border-radius:9px; }
 .ws-bar i { background:#408469; }
-.ws-examples { padding-top:14px; margin-bottom:12px; }
-.ws-examples details+details { margin-top:10px; }
+.ws-links { background:#f5f9f5; padding:0 14px; border-radius:0 0 12px 12px; margin-bottom:12px; }
+.ws-links a { display:flex; align-items:center; gap:14px; color:#1e624b; font-size:14px; padding:13px 0; border-top:1px solid #e1ebe4; }
+.ws-links time { color:#586e62; font-size:13px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.ws-links span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ws-links a:hover span { text-decoration:underline; }
+.ws-links b { font-size:13px; }
+.rp-detail .rp-analysis .rp-target { border:1px solid #65a48a; border-left:5px solid #217555; background:#effaf3; }
+.ws-return { display:block; margin-top:18px; color:#22644d; font-size:14px; }
 @media(max-width:720px) {
   .ws-total { font-size:12px; padding:18px 0; }
   .ws-total strong { font-size:26px; }
@@ -26,7 +32,8 @@
   .ws-row span:last-child { grid-area:1/3; }
   .ws-row strong { grid-area:1/2; }
   .ws-row span:nth-child(4) { grid-area:2/2/3/4; }
-  .ws-examples { padding:10px 5px; }
+  .ws-links a { display:grid; grid-template-columns:1fr auto; gap:5px; }
+  .ws-links span { grid-area:2/1/3/3; }
 }
 .review-entry { font-size: 13px; color: #285b49; text-decoration: none; white-space: nowrap; }
 .review-entry:hover { text-decoration: underline; }

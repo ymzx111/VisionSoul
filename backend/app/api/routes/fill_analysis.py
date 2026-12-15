@@ -119,6 +119,8 @@ def analyze(body: AnalysisRequest, request: Request, settings: SettingsDep) -> d
     try:
         analysis = analyze_fill(settings, body.language, body.template, body.answers, body.references,
                                 PythonTest(cases=body.cases), body.task_note)
+        from app.services.mistake_stats import apply_history
+        apply_history(settings, analysis.review.view)
         try:
             desktop = open_fill_source(settings, body.language, analysis.source, analysis.original,
                                        origin=f"{request.url.scheme}://{request.url.netloc}",

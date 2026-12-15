@@ -10,7 +10,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 from app.core.config import Settings
 from app.services.mistake_memory import collect_mistakes, list_mistakes, mistake_attempt
-from app.services.mistake_stats import category, mistake_stats
+from app.services.mistake_stats import apply_history, category, history_prompt, mistake_stats
 
 
 class MistakeMemoryTests(unittest.TestCase):
@@ -62,6 +62,7 @@ class MistakeMemoryTests(unittest.TestCase):
                              video_id="B" if key == "third" else "A")
             if key == "second":
                 self.assertFalse(mistake_stats(self.settings)["items"][0]["cross_question"])
+                self.assertEqual(history_prompt(self.settings), "")
         stats = mistake_stats(self.settings)
         group, = stats["items"]
         for item in (stats, group):
@@ -69,7 +70,27 @@ class MistakeMemoryTests(unittest.TestCase):
         self.assertTrue(group["cross_question"])
         self.assertEqual(group["category"], "direction")
         self.assertEqual([e["submission_id"] for e in group["examples"]], ["third", "second"])
+        self.assertEqual([(r["submission_id"], r["slots"]) for r in group["recent"]],
+                         [(k, [1, 2]) for k in ("third", "second", "first")])
         self.assertEqual(mistake_stats(personal)["items"], [])
+        self.assertEqual(history_prompt(personal), "")
+        prompt = history_prompt(self.settings)
+        self.assertIn("递增与递减方向", prompt)
+        self.assertNotIn("i--", prompt)
+        self.assertNotIn("third", prompt)
+        self.card.update(ai_context="已有说明", reminder="保留原有提醒。")
+        self.evidence["blanks"][1]["classification"] = "candidate"
+        apply_history(self.settings, self.view)
+        self.assertIn("已收录 6 处", self.card["reminder"])
+        self.assertIn("保留原有提醒", self.card["reminder"])
+        self.assertEqual(self.card["ai_context"], "已有说明")
+        self.assertNotIn("reminder", self.view["cards"][1])
+        self.assertEqual(mistake_stats(self.settings), stats)
+        self.evidence["submission"]["id"] = "fourth"
+        collect_mistakes(self.settings, self.view, "/*[1]*/ /*[2]*/", video_id="B")
+        refreshed = mistake_stats(self.settings)["items"][0]
+        self.assertEqual(refreshed["attempts"], 4)
+        self.assertEqual([r["submission_id"] for r in refreshed["recent"]], ["fourth", "third", "second"])
         self.assertFalse(personal.mistake_database_path.exists())
 
     def test_idempotent_attempt_repeat_and_separate_files(self):

@@ -1188,6 +1188,8 @@ def _slot_context(fill, card, source):
         return ""
     if re.search(r"[\x00-\x1f]|沙箱|实测|试跑|用例|退出码|判错|错空|第.{0,5}空|运行结果|实际输出|输出(?:为|是|了|[:：])|通过测试|修改建议", why):
         return ""
+    if re.search(r"你(?:之前|过去|曾经|上次)|历史错题|反复犯|跨题重复|累计.{0,6}次|\d+\s*道题", why):
+        return ""
     lines = source.splitlines()
     line = card["line"] - 1
     if not 0 <= line < len(lines):
@@ -1284,6 +1286,8 @@ def verify_photo_fill(settings: Settings, fill: PhotoFill, test: PythonTest,
     for card in view["cards"]:
         if context := _slot_context(fill, card, analysis.source):
             card["ai_context"] = context
+    from app.services.mistake_stats import apply_history
+    apply_history(settings, view)
     if incomplete:
         view["summary"] = intro + "\n" + view["summary"]
         view["details"] = intro + "\n" + view["details"]

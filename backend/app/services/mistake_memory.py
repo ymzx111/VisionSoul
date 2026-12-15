@@ -2,6 +2,7 @@
 import hashlib
 import json
 import logging
+import re
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
@@ -203,4 +204,11 @@ def mistake_attempt(settings, submission_id):
     if not row:
         return None
     snapshot = json.loads(row["snapshot"])
+    # Early history tips counted template and photo IDs as different exercises.
+    # Preserve the recorded occurrence count and leave the stored evidence intact.
+    for card in snapshot.get("cards", []):
+        if card.get("reminder"):
+            card["reminder"] = re.sub(
+                r"^本次之前，「([^」]+)」在 \d+ 道题中出现过 (\d+) 次。",
+                r"本次之前，已收录 \2 处「\1」错误。", card["reminder"])
     return {**snapshot, "created_at": row["recorded_at"]}

@@ -98,7 +98,8 @@ class FillAnalysisTests(unittest.TestCase):
         note = "每层要用 n 乘以下一层 fact 的返回值，加法会把连乘变成累加。"
         fill = PhotoFill("c", source, {2:"+"}, frozenset(), {2:"*"}, frozenset({2}), contexts={"2":note})
         self.assertEqual(_slot_context(fill, card, source), note)
-        for bad in (None, [], "实测 fact 的实际输出为 99。", "这里的 count 是循环开始前的计数器。"):
+        for bad in (None, [], "实测 fact 的实际输出为 99。", "这里的 count 是循环开始前的计数器。",
+                    "你之前写 fact 时累计犯过 9 次错误。"):
             fill.contexts["2"] = bad
             self.assertEqual(_slot_context(fill, card, source), "")
 

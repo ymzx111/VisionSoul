@@ -511,7 +511,8 @@ class ChatService:
                             if explain_code:
                                 persona_prompt += "\n" + CODE_EXPLANATION_TASK
                             if photo_explanation:
-                                persona_prompt += "\n" + IMAGE_FILL_TASK
+                                from app.services.mistake_stats import history_prompt
+                                persona_prompt += "\n" + IMAGE_FILL_TASK + history_prompt(self.settings)
                         evidence_chars = sum(len(part.get("text", "")) for part in prior_photos)
                         messages = model_context_messages(persona_prompt, len(context_text) + evidence_chars)
                         if context_text:
