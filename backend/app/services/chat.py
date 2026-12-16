@@ -533,12 +533,18 @@ class ChatService:
                         photo_message = message or display_message
                         if photo_explanation and photo_parts:
                             photo_message += ("\n识图时先检查代码右侧浅色行尾注释。若有填空标号，即使代码看似完整也必须输出 [图片填空]。"
+                                              "先独立数出有标号的代码行，逐个看圈内数字，核对首号和末号，区分①和⑦、⑤和⑪。"
+                                              "visible_ids 按画面顺序列出全部实见空号，与原码行尾标号、anchors、references 一一核对，"
+                                              "不要从行号、题号或上次回答续编。若圈号模糊仅标该位置，仍交付完整代码和样例。"
                                               "每个标号前的现有语句都是原答，逐字抄录，不要改正单个 =、比较符或整数除法。"
-                                              "C 行尾已作答题优先原文模式：template 直接抄完整原代码并保留每行 // 填空题① 等原标号，"
-                                              "无需在 template 另插占位符，由本机解析。answers 和 references 范围一致。"
+                                              "C 已填且每行仅一个标号时，先输出 raw_source 代替 template，保留 // 填空题① 等原标号，"
+                                              "逐字符照抄 printf 格式串，即便与变量类型不符。references 单独写每个标号的完整正确行。"
                                               "同一行双空 printf 的两个 anchors 都写同一行原文，第一空为带引号格式串、第二空为整个输出表达式。"
-                                              "if 的标号只取完整条件，不要只取一个变量。按输出标签决定求最大还是最小，不要沿用错误比较方向。"
-                                              "格式符只用一个 %。无标号的普通完整题仍按原要求处理。")
+                                              "原码模式的 if 行保留 if 和括号。按输出标签决定求最大还是最小，只在修正版更正方向。"
+                                              "格式符只用一个 %。无标号的普通完整题仍按原要求处理。"
+                                              "若为 scanf 标准输入填空题，源码块后立即另起一个 ```visionsoul-cases 代码块，"
+                                              "内含严格 JSON 数组，每项仅有 name、stdin、expected 三个字符串字段，"
+                                              "提供两组非空输入，换行写成转义字符，包含全部提示语，平均数题至少一组结果有小数。")
                         content = ([*prior_photos, {"type": "text", "text": photo_message}, *photo_parts]
                                    if prior_photos or photo_parts else message)
                         messages.append({"role": "user", "content": content})
@@ -600,6 +606,11 @@ class ChatService:
                             # A threshold and a remainder test can both be internally
                             # consistent after OCR silently changes a digit or adds '='.
                             snippets = list(photo_fill.answers.values())
+                            ids = sorted(photo_fill.numbers)
+                            if len(ids) >= 3 and ids[0] > 1 and ids[-1] - ids[0] == len(ids) - 1:
+                                review_photo = True
+                                reminder = (reminder or "") + (
+                                    "\n放大核对首尾圈码和每处前面的原句，防止整组编号偏移。若原图确实从中间开始，保留原号。")
                             if (any(re.search(r"[<>]=?\s*\d{2,}\b", s) for s in snippets)
                                     and any(re.search(r"%\s*\d+\s*={1,2}\s*\d", s) for s in snippets)):
                                 review_photo = True
@@ -610,7 +621,7 @@ class ChatService:
                             reminder = (reminder + "\n" if reminder else "") + (
                                 "本轮是同一题图的唯一一次按需高清复核。只复核缺失的题面或存疑空位，"
                                 "不把清晰的错误作答改成参考答案。读清后重新输出完整交付；"
-                                "若为代码填空题，必须在 [题意核对] 后、[文件名] 前继续输出完整的一行 [图片填空]{...} JSON（含 language、template、answers、uncertain、references、version:2、visible_ids、anchors）；"
+                                "若为代码填空题，必须在 [题意核对] 后、[文件名] 前继续输出完整的一行 [图片填空]{...} JSON（含 language、template、answers、uncertain、references、version:2、visible_ids、anchors，C 已填行尾单空用 raw_source 代替 template 和 answers）；"
                                 "仍读不清时仅列具体存疑位置，填空题继续保留清晰作答、整题解法与自测，"
                                 "普通完整题缺关键条件则用 [需确认题意] 询问该项，不猜测。")
                         if reminder:
@@ -655,6 +666,15 @@ class ChatService:
                                         if photo_explanation:
                                             prev_fill = photo_fill
                                             answer, new_fill, detected = extract_photo_fill(candidate.answer, previous=prev_fill)
+                                            if (review_photo and keepable and prev_fill and new_fill
+                                                    and prev_fill.language == new_fill.language == "c"
+                                                    and not prev_fill.blocked and prev_fill.answers
+                                                    and not prev_fill.missing and not prev_fill.uncertain
+                                                    and not new_fill.answers and new_fill.uncertain
+                                                    and len(prev_fill.numbers) == len(new_fill.numbers)
+                                                    and prev_fill.numbers.isdisjoint(new_fill.numbers)):
+                                                # A fully uncertain, shifted review supplies no usable replacement.
+                                                answer, new_fill = result.answer, prev_fill
                                             if new_fill is None and prev_fill is not None and not prev_fill.blocked:
                                                 # 复核重试漏写或写坏 [图片填空] 时，保留首轮已可靠提取的填空骨架并去掉多余的失败提示。
                                                 photo_fill = prev_fill
@@ -667,10 +687,11 @@ class ChatService:
                                             photo_fill_detected |= detected
                                             # A detail review can return just the corrected slots.
                                             # Retain a complete first delivery if the review lost its code or tests.
-                                            if keepable and explanation_delivery_problem(
+                                            if keepable and ((prev_fill and not prev_fill.blocked and
+                                                              explanation_reply_only(answer)) or explanation_delivery_problem(
                                                     answer, sample_task, allow_followup=False,
                                                     check_samples=auto_sample_retry and not file_example_needed(answer),
-                                                    row_required=inherited_row_check):
+                                                    row_required=inherited_row_check)):
                                                 answer = result.answer
                                                 photo_fill = prev_fill
                                             candidate = candidate.model_copy(update={"answer": answer})

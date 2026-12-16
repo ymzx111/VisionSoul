@@ -2,6 +2,7 @@
 from dataclasses import dataclass, field, replace
 import json
 import logging
+import sys
 import re
 from time import perf_counter
 from typing import Callable, Iterable
@@ -20,6 +21,7 @@ from app.services.source_files import FENCE_BLOCK, TASK_CHECKLIST_LINE, parse_ge
 
 
 IMAGE_FILL_TASK = """本轮附有题目图片。若图片是 C 或 Python 代码填空题，仍按完整题规范交付正确源码、中文注释、自测和四段讲解，即使图片只有部分作答或完全空白。
+填空修正版优先直接把 references 代入原骨架。除题面确有的空外错误外，保留输入语句、变量、循环起点和输出顺序，不额外重写函数或增加防御分支。空外修复仅在修正版和讲解中说明，不回写原答。
 多图时，存疑空位的 anchors.region 必须注明随图给出的原图号和位置（如 图2右栏下方），普通题在 [需看清画面] 同一行写图号与位置。不要用空号代替图号，来源不明时不要猜图号。
 先用当前精度读图，读清就直接交付，不主动要求高清。若普通完整题缺少会改变答案的题面字符，先写 [需确认题意]，再单独一行写 [需看清画面] 并指出具体位置，系统会按需复核一次；纯语义歧义不写画面标记。填空题的局部存疑仍只记入 uncertain，已读清的骨架、作答和整题解法照常输出，不因一空阻断整题。
 先判断版面，再读代码。双栏或多栏题面按每栏从上到下分别读取，结合函数、缩进和原空号连接代码；不要把同一高度的左右两行拼成一行。学生手写作答与印刷骨架分开识读，0/O、1/l、负号、星号、&、< 与 <= 重点核对。保留非连续和乱序编号，不按视觉位置擅自重编号。局部读不清时仅将该空加入 uncertain，其余清晰作答继续保留。anchors 可加 region（例如左栏中部、右下手写作答区），便于只定位存疑处。anchors.line 如填写，应使用合并后完整代码的行号；页面或栏内的位置只写入 region。
@@ -30,7 +32,7 @@ template 尽量逐字保留空位外的原始代码、换行和缩进，用 JSON
 提交前逐空对照原图与 answers，严禁在 answers 中补全漏写的分号、括号等语法错误，也不得把缺少的符号移入 template。图中若只写 i++，原答必须保留 i++，修正只写入 references 和修正版。
 逐空比较 answers 与 references。若两者不同，visionsoul-cases 必须至少包含一组能暴露原答与参考答案输出差异的非对称区分用例，expected 按题意独立计算。统计大小写须测大写数 != 小写数（如 Abb，大写 1、小写 2），比较大小须分别测 a < b 与 a > b，不能只测相等或对称输入。若有语法错，按仅修复语法后仍保留原逻辑的情况设计区分用例，不改写 answers。若写法等价，不得虚构输出差异。
 JSON 另加 version:2、visible_ids（图中全部空号）和 anchors。anchors 按空号记录从图片独立读到的该行原文，例如 "anchors":{"2":{"line":4,"text":"    int count = /*[2]*/;"}}。不要从修正版反推骨架。输出前核对图中编号、骨架与 anchors 一致，参考片段代入后与完整源码逐语句相同。
-多张代码截图可能上下半页倒序，先找到 #include 和 main 所在首页，再按声明和数据流拼接。仔细辨认每行末尾小号圈码，①②③④⑤分别为1、2、3、4、5，不能从上传首图的末尾编号开始续编。已填行尾标号题优先用以下特例：C 行尾标号题 template 保留原语句与原标号，不在语句后追加占位符。其余题型按原有占位符规则。answers 必须同时列出每个标号的原片段，if 只取括号内条件，赋值只取右值，printf 单空只取末尾输出变量；若同一行双空，则依次取带引号的整个格式串和逗号后的完整表达式。anchors.text 必须先独立逐字抄写该行学生原文（含真实运算符和变量名，不含占位符）。先抄 anchors，接着从 anchors 提取 answers，最后才写 references。最重要的是学生原答可以是错误代码，不要把正确写法替换进原答。references 与 answers 严格同一范围，正确空照抄原答，禁止在一个空中追加整段循环或重复输出。空外错误仅在完整修正版更正。自测必须包含程序实际打印的所有输入提示。若题目要求数组逆序，交换循环只遍历前半，原题即使写错也保留在 template。若要求判断长度 n 的奇偶，按输入的 n 本身核算，禁止把元素当成长度。数组综合题自测尽量覆盖不对称边界，如首元素最大、末元素最小、奇偶数量不同。严格保留提示文字和空格。"""
+多张代码截图可能上下半页倒序，先找到 #include 和 main 所在首页，再按声明和数据流拼接。仔细辨认每行末尾小号圈码，①②③④⑤分别为1、2、3、4、5，不能从上传首图的末尾编号开始续编。已填行尾标号题优先用以下特例：C 行尾标号题 template 保留原语句与原标号，不在语句后追加占位符。其余题型按原有占位符规则。answers 必须同时列出每个标号的原片段，if 只取括号内条件，赋值只取右值，行尾标号的 printf 单空须逐字抄录整个 printf 语句（包含原格式串、参数和分号），即使格式符与变量类型不匹配也不能提前改正，修正仅写入 references 和修正版；若同一行双空，则依次取带引号的整个格式串和逗号后的完整表达式。anchors.text 必须先独立逐字抄写该行学生原文（含真实运算符和变量名，不含占位符）。先抄 anchors，接着从 anchors 提取 answers，最后才写 references。最重要的是学生原答可以是错误代码，不要把正确写法替换进原答。references 与 answers 严格同一范围，正确空照抄原答，禁止在一个空中追加整段循环或重复输出。空外错误仅在完整修正版更正。自测必须包含程序实际打印的所有输入提示。若题目要求数组逆序，交换循环只遍历前半，原题即使写错也保留在 template。若要求判断长度 n 的奇偶，按输入的 n 本身核算，禁止把元素当成长度。数组综合题自测尽量覆盖不对称边界，如首元素最大、末元素最小、奇偶数量不同。严格保留提示文字和空格。"""
 SLOT_CONTEXT_TASK = """
 在同一个填空对象中追加 contexts，按原空号给已读清且原答与参考不同的每一空写上下文分析。
 格式 "contexts":{"1":"中文分析"}，值为纯文本，引用代码用反引号。
@@ -44,6 +46,11 @@ IMAGE_FILL_TASK += (
     "读入校验不算错答；平均值须计入首项，避免整数除法，独立核算小数。"
     "\nC 填空题原答只在转写资料里保留。交付源码必须代入 references，不能按‘保留原答’要求交付错码。"
     "有标准输入时必附 visionsoul-cases，按题意独立手算每行 expected，不得照抄原答输出；单个整数的字段分隔符写空白。"
+    "\n已作答的 C 行尾单空题采用原码模式，优先于前述片段规则。JSON 首先写 raw_source 代替 template，"
+    "完整照抄学生代码及 // 填空题① 等标记，禁止提前改正格式符、运算符和类型。"
+    "然后列 visible_ids、anchors 和 uncertain，answers 可省略，由本机按标号提取。"
+    "最后 references 逐号给出修正后的完整标号行，正确行照抄。特别核对 printf 引号中的原始占位符与实参类型。"
+    "空白、同行多空或行内占位题仍按原协议。"
 )
 PHOTO_FILL_LINE = re.compile(r"^[ \t]*\[图片填空\][ \t]*[:：]?[ \t]*", re.M)
 _SPACED_C_MARKER = re.compile(r"/\*\s*\[\s*([1-9]\d{0,2})\s*\]\s*\*/", re.ASCII)
@@ -55,10 +62,10 @@ _ALT_BLANK_MARKERS = (
 )
 _BARE_UNDERLINE = re.compile(r"(?<![A-Za-z0-9_])_{3,}(?![A-Za-z0-9_])")
 _SLOT_KEY = re.compile(r"(?:(?:填空题?|空位?|第)\s*)?(?:[\[(（]\s*)?([1-9][0-9]{0,2})(?:\s*[\])）])?(?:\s*空)?")
-_CIRCLED = str.maketrans({c: str(i) for i, c in enumerate("①②③④⑤⑥⑦⑧⑨⑩", 1)})
+_CIRCLED = {ord("①") + i: str(i + 1) for i in range(20)}
 _END_LABEL = re.compile(
-    r"(?://|#)[ \t]*(?=[填空第①-⑩\[(（])(?:(?:填空题?|空位?|第)[ \t]*)?(?:[\[(（][ \t]*)?"
-    r"([1-9][0-9]{0,2}|[①-⑩])(?:[ \t]*[\])）])?(?:[ \t]*空)?[ \t]*$", re.M
+    r"(?://|#)[ \t]*(?=[填空第①-⑳\[(（])(?:(?:填空题?|空位?|第)[ \t]*)?(?:[\[(（][ \t]*)?"
+    r"([1-9][0-9]{0,2}|[①-⑳])(?:[ \t]*[\])）])?(?:[ \t]*空)?[ \t]*$", re.M
 )
 _FENCED_PHOTO_FILL = re.compile(r"^[ \t]*\[图片填空\][ \t]*[:：]?[ \t]*\r?\n[ \t]*```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```[ \t]*\r?\n?", re.M | re.I)
 _MISSING_FILL_SIGNAL = re.compile(
@@ -342,6 +349,9 @@ class PhotoFill:
 
     @property
     def blocked(self):
+        if (self.language == "c" and self.answers and not self.missing and not self.uncertain
+                and self.problem == "参考片段无法还原为可核对的完整源码。"):
+            return False
         return bool(self.problem and self.problem != "参考片段代入后与修正版的骨架语句不一致。")
 
     @property
@@ -350,6 +360,8 @@ class PhotoFill:
 
     @property
     def notice(self) -> str:
+        if self.problem and not self.blocked and self.answers:
+            return "修正版与参考填入后的代码存在空外差异，原答按题面单独核验。"
         if self.problem:
             return "原答转写待核对：" + self.problem + " 整题解法继续验证。"
         positions = "、".join(f'[{number}]' + (f'（{self.regions[number]}）' if number in self.regions else '')
@@ -459,6 +471,28 @@ def _unwrap_input_checks(tokens: list[str]) -> list[str]:
     return result
 
 
+def _normalize_input_loops(tokens):
+    """Ignore optional braces only around one input statement in a for loop."""
+    result = []
+    i = 0
+    while i < len(tokens):
+        if tokens[i:i+2] == ["for", "("]:
+            depth = 1
+            j = i + 2
+            while j < len(tokens) and depth:
+                depth += (tokens[j] == "(") - (tokens[j] == ")")
+                j += 1
+            if not depth and tokens[j:j+2] == ["{", "scanf"]:
+                end = next((k for k in range(j+2, len(tokens)) if tokens[k] in (";", "{", "}")), len(tokens))
+                if tokens[end-1:end+2] == [")", ";", "}"]:
+                    result.extend(tokens[i:j] + tokens[j+1:end+1])
+                    i = end + 2
+                    continue
+        result.append(tokens[i])
+        i += 1
+    return result
+
+
 def _gets_array(tokens: list[str]) -> tuple[int, str, str] | None:
     """Recognize a standalone gets on a fixed char array, never a pointer or macro."""
     if tokens.count("gets") != 1 or "define" in tokens:
@@ -546,7 +580,8 @@ def _same_solution(reference: str, code: str, language: Language) -> bool:
     if "define" in expected or "define" in actual:
         return False
     actual = _unwrap_input_checks(actual)
-    return expected == actual or _safe_line_read(expected, actual) or (key is not None and key == _comparison_key(actual))
+    return (_normalize_input_loops(expected) == _normalize_input_loops(actual)
+            or _safe_line_read(expected, actual) or (key is not None and key == _comparison_key(actual)))
 
 
 def _anchor_tokens(text: str, marker: str, language: Language):
@@ -925,6 +960,111 @@ def _recover_marked_c_lines(template, data):
     return template
 
 
+_PRINT_VALUE = re.compile(r'printf\s*\(\s*("(?:\\.|[^"\\])*")\s*,\s*([A-Za-z_]\w*)\s*\)\s*;')
+_CONVERSION = re.compile(r'%(?:[-+ #0]*\d*(?:\.\d+)?)[diufFeEgG]')
+
+
+def _print_key(statement):
+    match = _PRINT_VALUE.fullmatch(statement.strip())
+    if match and match[1].count("%") == 1 and _CONVERSION.search(match[1]):
+        return _CONVERSION.sub("%", match[1]), match[2]
+
+
+def _preserve_print_lines(template, answers, references, anchors):
+    # Older replies put only the variable in the slot. A witnessed format
+    # difference belongs to the same numbered statement, never to a new slot.
+    lines = template.split("\n")
+    for blank in template_blanks(template, "c"):
+        n = blank.id
+        if n not in answers or n not in references:
+            continue
+        line = lines[blank.line - 1]
+        marker = template[blank.start:blank.end]
+        original = line.replace(marker, answers[n]).strip()
+        key = _print_key(original)
+        if not key:
+            continue
+        anchor = anchors.get(str(n)) if isinstance(anchors, dict) else None
+        text = anchor.get("text") if isinstance(anchor, dict) else None
+        raw = _anchor_line(text, str(n), "c") if isinstance(text, str) else ""
+        if _print_key(raw) == key and source_tokens(raw, "c") != source_tokens(original, "c"):
+            corrected = line.replace(marker, references[n]).strip()
+            if _print_key(corrected) == key and max(len(raw), len(corrected)) <= MAX_SNIPPET_LENGTH:
+                lines[blank.line - 1] = line[:len(line)-len(line.lstrip())] + marker
+                answers[n], references[n] = raw, corrected
+    return "\n".join(lines)
+
+
+def _raw_c_slots(data, source):
+    """Derive slots only from real numbered line comments, never from the solution."""
+    refs = data.get("references") or {}
+    anchors = data.get("anchors") or {}
+    if not isinstance(refs, dict) or not isinstance(anchors, dict):
+        raise ValueError("原码空位资料无效")
+    answers, replacements, edits, conflicts = {}, {}, [], []
+    # Repair a shifted label only when the independent numbered line and
+    # the visible ID inventory agree, with a unique code match.
+    visible = data.get("visible_ids")
+    inventory = {str(n) for n in visible} if isinstance(visible, list) else set()
+    witnessed = {}
+    for number, anchor in anchors.items():
+        text = anchor.get("text") if isinstance(anchor, dict) else None
+        if isinstance(text, str) and (tag := _END_LABEL.search(text)) and tag[1].translate(_CIRCLED) == number:
+            witnessed.setdefault(tuple(source_tokens(text[:tag.start()], "c")), []).append(number)
+    for token in TEMPLATE_TOKEN["c"].finditer(source):
+        label = _END_LABEL.fullmatch(token[0]) if token[0].startswith("//") else None
+        if not label:
+            continue
+        key = label[1].translate(_CIRCLED)
+        start = source.rfind("\n", 0, token.start()) + 1
+        line = source[start:token.start()].strip()
+        matches = witnessed.get(tuple(source_tokens(line, "c")), [])
+        if key not in inventory and len(matches) == 1 and matches[0] in inventory:
+            key = matches[0]
+        if not line or key in answers or len(line) > MAX_SNIPPET_LENGTH or len(answers) >= MAX_BLANKS:
+            raise ValueError("原码行尾编号重复或作答范围不明确")
+        anchor = anchors.get(key)
+        witness = anchor.get("text") if isinstance(anchor, dict) else None
+        if isinstance(witness, str) and witness.strip():
+            original = _anchor_line(witness, key, "c")
+            if source_tokens(original, "c") != source_tokens(line, "c"):
+                # A separately numbered original format outranks a copy of the solution.
+                if (_END_LABEL.search(witness) and _print_key(line)
+                        and _print_key(original) == _print_key(line)
+                        and isinstance(refs.get(key), str)
+                        and source_tokens(refs[key], "c") == source_tokens(line, "c")):
+                    line = original
+                else:
+                    conflicts.append(int(key))
+        answers[key] = line
+        ref = refs.get(key)
+        if isinstance(ref, str) and ref.strip():
+            ref = _END_LABEL.sub("", ref).strip()
+            condition = re.fullmatch(r"if\s*\((.*)\)", line)
+            if condition and not re.match(r"if\s*\(", ref):
+                ref = f"if({ref})"
+            if source_tokens(line, "c") == source_tokens(ref, "c"):
+                ref = line
+            replacements[key] = ref
+        prefix = source[start:token.start()]
+        edits.append((start + len(prefix) - len(prefix.lstrip()), token.end(), f"/*[{key}]*/"))
+    if not edits:
+        return source
+    if visible is not None:
+        data["version"] = 2
+    elif set(anchors) - answers.keys():
+        raise ValueError("原码行尾空号与独立标号记录不完整")
+    for start, end, marker in reversed(edits):
+        source = source[:start] + marker + source[end:]
+    data.update(answers=answers, references=replacements)
+    if conflicts:
+        uncertain = data.get("uncertain") or []
+        if not isinstance(uncertain, list):
+            raise ValueError("存疑编号与模板不符")
+        data["uncertain"] = [*uncertain, *conflicts]
+    return source
+
+
 def parse_photo_fill(payload: str) -> PhotoFill:
     try:
         data = json.loads(payload, strict=False)
@@ -943,11 +1083,14 @@ def parse_photo_fill(payload: str) -> PhotoFill:
     if not isinstance(data, dict):
         raise ValueError("图片填空数据不是对象")
     language = data.get("language").strip().lower() if isinstance(data.get("language"), str) else None
-    template = data.get("template")
+    raw = data.get("raw_source") if language == "c" else None
+    template = raw or data.get("template")
     if language not in ("c", "python") or not isinstance(template, str) or len(template) > MAX_TEMPLATE_LENGTH:
         raise ValueError("图片填空的语言或题目骨架无效")
     template = _normalize_blank_markers(template.replace("\r\n", "\n").replace("\r", "\n"), language)
     _normalize_slot_keys(data)
+    if raw:
+        template = _raw_c_slots(data, template)
     if language == "c":
         template = _restore_c_anchors(template, data)
         template = _recover_marked_c_lines(template, data)
@@ -1052,6 +1195,8 @@ def parse_photo_fill(payload: str) -> PhotoFill:
                         if stripped:
                             mapping[blank.id] = stripped
     anchors = data.get("anchors")
+    if language == "c":
+        template = _preserve_print_lines(template, answers, references, anchors)
     regions = {int(key): value["region"][:60] for key, value in anchors.items()
                if isinstance(key, str) and key.isdecimal() and int(key) in numbers and isinstance(value, dict)
                and isinstance(value.get("region"), str)} if isinstance(anchors, dict) else {}
@@ -1059,7 +1204,7 @@ def parse_photo_fill(payload: str) -> PhotoFill:
     contexts = data.get("contexts")
     fill = PhotoFill(language, template, answers, frozenset(doubts), references, numbers, regions=regions,
                      contexts=contexts if isinstance(contexts, dict) else {})
-    problem = skeleton_problem(data, fill, doubts, recovered=unmarked, labelled=labelled)
+    problem = skeleton_problem(data, fill, doubts, recovered=unmarked, labelled=labelled or bool(raw))
     kept_answers = {key: value for key, value in answers.items() if key not in doubts}
     if len(answers) >= 2 and not kept_answers and not (answers.keys() <= explicit_doubts):
         # 多空题锚点格式差异不应把全部清晰原答批量清空成“未取得可运行的原答”，回退保留已读清原答并仅保留显式存疑。
@@ -1247,7 +1392,8 @@ def _copied_answer_replacement(fill, code, reference_source):
 def _align_statements(fill, code):
     """Align reference ranges without rewriting student answers."""
     refs = fill.references.copy()
-    lines = fill.template.splitlines()
+    answers = fill.answers.copy()
+    lines = fill.template.split("\n")
     original, _ = filled_source(fill.template, template_blanks(fill.template, "c"), fill.answers) if not (
         fill.missing or fill.uncertain) else ("", {})
     compact = re.sub(r"\s+", "", TEMPLATE_TOKEN["c"].sub(lambda m: " ", original))
@@ -1259,6 +1405,15 @@ def _align_statements(fill, code):
             refs[key] = answer
         line = lines[blank.line - 1]
         marker = f"/*[{key}]*/"
+        statement = line.replace(marker, answer).strip()
+        if answer and ref == answer and (identity := _print_key(statement)):
+            matches = [m[0] for m in _PRINT_VALUE.finditer(TEMPLATE_TOKEN["c"].sub(
+                lambda t: " " if t[0].startswith(("//", "/*")) else t[0], code)) if _print_key(m[0]) == identity]
+            if (len(matches) == 1 and len(matches[0]) <= MAX_SNIPPET_LENGTH
+                    and source_tokens(matches[0], "c") != source_tokens(statement, "c")):
+                lines[blank.line - 1] = line[:len(line)-len(line.lstrip())] + marker
+                answers[key], refs[key] = statement, matches[0]
+                continue
         if answer.startswith("printf(") and not ref and answer in code:
             refs[key] = answer
         if re.fullmatch(r"\s*if\s*\(\s*" + re.escape(marker) + r"\s*\)\s*", line):
@@ -1287,7 +1442,18 @@ def _align_statements(fill, code):
                         refs[key] = "(sum + a[0]) / 10.0"
             if answer.startswith('"') and "%.2f" in answer and answer in code:
                 refs[key] = answer
-    return replace(fill, references=refs)
+    return replace(fill, template="\n".join(lines), answers=answers, references=refs)
+
+
+def _photo_warning(message: str):
+    # Windows redirected consoles can use GBK even for Unicode image labels.
+    def printable(stream):
+        encoding = getattr(stream, "encoding", None) or "utf-8"
+        return message.encode(encoding, "backslashreplace").decode(encoding)
+
+    logger.warning("%s", printable(sys.stderr))
+    if sys.stdout is not None:
+        print("[photo_fill] " + printable(sys.stdout), flush=True)
 
 
 def extract_photo_fill(reply: str, previous: PhotoFill | None = None) -> tuple[str, PhotoFill | None, bool]:
@@ -1312,12 +1478,10 @@ def extract_photo_fill(reply: str, previous: PhotoFill | None = None) -> tuple[s
     try:
         fill = parse_photo_fill(metadata[0]) if len(metadata) == 1 else None
         if len(metadata) != 1:
-            logger.warning("图片填空解析失败 reason=multiple_blocks count=%d", len(metadata))
-            print(f"[photo_fill] 图片填空解析失败 reason=multiple_blocks count={len(metadata)}", flush=True)
+            _photo_warning(f"图片填空解析失败 reason=multiple_blocks count={len(metadata)}")
     except (ValueError, RecursionError) as exc:
         preview = _failure_preview(metadata[0])
-        logger.warning("图片填空解析失败 reason=%s preview=%s", exc, preview)
-        print(f"[photo_fill] 图片填空解析失败 reason={exc} preview={preview}", flush=True)
+        _photo_warning(f"图片填空解析失败 reason={exc} preview={preview}")
         fill = None
     if (previous and not previous.blocked and len(metadata) == 1
             and (fill is None or fill.numbers < previous.numbers)):

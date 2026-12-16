@@ -100,12 +100,56 @@ def _integer_oracle(anchor):
             return ("pair" if pair else "array"), operation
 
 
+def _array_statistics_cases(test, anchor):
+    """Check a count/sum/mean contract independently of the submitted code."""
+    rule = str(anchor.get("计算与统计口径", ""))
+    divisor = re.search(r"%\s*([1-9]\d{0,3})\s*==\s*0|被\s*([1-9]\d{0,3})\s*整除", rule)
+    if (not divisor or not re.search("平均|avg", rule) or not re.search("sum|总和|元素之和", rule)
+            or _ORDER_OR_CONTENT_CONSTRAINT.search(str(anchor))):
+        return None
+    k = int(divisor[1] or divisor[2])
+    pattern = re.compile(r"([^\d\n]*\d+[^\d\n]*\n能被\s*" + str(k) +
+                         r"\s*整除的个数为[：:] *)\d+(\n总和为[：:] *)-?\d+(\n平均值为[：:] *)-?\d+\.\d\d(\n?)")
+    cases = []
+    fractional = False
+    extra = None
+    for case in test.cases:
+        match = pattern.fullmatch(case.expected or "")
+        fields = case.stdin.split()
+        if not match or not fields or not all(re.fullmatch(r"-?\d{1,6}", x) for x in fields):
+            return None
+        n, *values = map(int, fields)
+        if not 1 <= n <= 50 or len(values) != n or str(n) not in match[1].split("\n")[0]:
+            return None
+
+        def expected(nums):
+            return (f"{match[1]}{sum(x % k == 0 for x in nums)}{match[2]}{sum(nums)}"
+                    f"{match[3]}{sum(nums)/n:.2f}{match[4]}")
+
+        cases.append(case.model_copy(update={"expected": expected(values)}))
+        fractional |= bool(sum(values) % n)
+        if n > 1 and min(values) < max(values):
+            nums = values.copy()
+            nums[nums.index(min(nums))] += 1
+            extra = CaseSpec(name="本机核算·非整数平均值", stdin="\n".join(map(str, [n, *nums])) + "\n",
+                             expected=expected(nums))
+    if extra and not fractional and len(cases) < MAX_CASES:
+        cases.append(extra)
+    return cases
+
+
 def review_integer_cases(reply, test, anchor):
     """Recompute only model-generated integer cases before running either program."""
-    if not test.cases or test.approved_file or not (spec := _integer_oracle(anchor)):
+    if not test.cases or test.approved_file:
         return reply, test
     block = next((b for b in FENCE_BLOCK.finditer(reply) if b["language"] == "visionsoul-cases"), None)
     if not block:
+        return reply, test
+    if stats := _array_statistics_cases(test, anchor):
+        payload = json.dumps([c.model_dump() for c in stats], ensure_ascii=False)
+        return (reply[:block.start("code")] + payload + "\n" + reply[block.end("code"):],
+                test.model_copy(update={"cases":stats}))
+    if not (spec := _integer_oracle(anchor)):
         return reply, test
     shape, operation = spec
     cases = []

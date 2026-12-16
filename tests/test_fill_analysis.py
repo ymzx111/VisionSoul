@@ -91,6 +91,52 @@ int main(void) {
 
 
 class FillAnalysisTests(unittest.TestCase):
+    def test_circled_inventory_keeps_real_ids_and_repairs_witnessed_shift(self):
+        from app.services.photo_fill import parse_photo_fill
+        source = 'puts("// 填空题①");\nx++; // 填空题⑦\ny--; // 填空题⑪'
+        data = dict(language="c", raw_source=source, visible_ids=["⑦", "⑪"])
+        self.assertEqual(parse_photo_fill(json.dumps(data)).answers, {7:"x++;",11:"y--;"})
+        data["visible_ids"] = [1,5]
+        self.assertTrue(parse_photo_fill(json.dumps(data)).blocked)
+        data["anchors"] = {"1":{"text":"x++; // 填空题①"}, "5":{"text":"y--; // 填空题⑤"}}
+        fill = parse_photo_fill(json.dumps(data))
+        self.assertFalse(fill.blocked)
+        self.assertEqual(fill.answers, {1:"x++;",5:"y--;"})
+
+    def test_average_cases_check_divisibility_and_expose_truncation(self):
+        from app.services.photo_cases import _array_statistics_cases, PythonTest
+        test = PythonTest(cases=[dict(stdin="3 6 7 8", expected="请输入3个整数：\n能被5整除的个数为：1\n总和为：21\n平均值为：7.00\n")])
+        cases = _array_statistics_cases(test, {"计算与统计口径":"a[i] % 5 == 0，sum，avg"})
+        self.assertIn("个数为：0", cases[0].expected)
+        self.assertIn("平均值为：7.33", cases[1].expected)
+        self.assertIsNone(_array_statistics_cases(test, {"计算与统计口径":"只统计正数"}))
+
+    def test_raw_c_lines_own_answers_and_isolate_conflicts(self):
+        from app.services.photo_fill import parse_photo_fill
+        raw = 'avg = sum / n; // 填空题③\nprintf("%d", avg); // 填空题⑤'
+        data = dict(language="c", version=2, raw_source=raw, visible_ids=[3,5],
+                    answers={"5":"avg"}, references={"3":"avg = (float)sum / n;", "5":'printf("%.2f", avg);'})
+        fill = parse_photo_fill(json.dumps(data))
+        self.assertEqual(fill.answers, {3:"avg = sum / n;", 5:'printf("%d", avg);'})
+        self.assertEqual(fill.template, "/*[3]*/\n/*[5]*/")
+        data["anchors"] = {"5":{"text":'printf("%.2f", avg);'}}
+        fill = parse_photo_fill(json.dumps(data))
+        self.assertEqual(fill.uncertain, {5})
+        self.assertEqual(fill.answers, {3:"avg = sum / n;"})
+    def test_printf_format_preserves_numbered_student_line(self):
+        from app.services.photo_fill import parse_photo_fill, _align_statements
+        raw = r'printf("平均值为：%d\n", avg);'
+        fixed = raw.replace("%d", "%.2f")
+        for template, answer, ref in [(fixed.replace("avg", "/*[5]*/"), "avg", "avg"),
+                                      (raw + " // 填空题⑤", raw, fixed),
+                                      (raw.replace("avg", "/*[5]*/"), "avg", "avg")]:
+            data = dict(language="c", template=template, answers={5:answer}, references={5:ref},
+                        anchors={5:dict(text=raw)}, version=2, visible_ids=[5])
+            fill = _align_statements(parse_photo_fill(json.dumps(data)), fixed)
+            self.assertEqual(fill.answers, {5:raw})
+            self.assertEqual(fill.references, {5:fixed})
+            self.assertFalse(fill.uncertain)
+
     def test_partial_printf_format_on_numbered_line_uses_only_witnessed_variable(self):
         from app.services.photo_fill import parse_photo_fill
         data = dict(language="c", template=r'printf("偶数个数为：%d\n", evenCount); // 填空题③',
@@ -1311,6 +1357,25 @@ int main(void) {
 
     def test_gets_photo_with_guard_and_newline_loop_runs_original_and_corrected(self):
         self._check_counter_photo(unmarked=True, legacy_input=True)
+
+    def test_input_loop_guard_only(self):
+        from app.services.photo_fill import _same_solution
+        prefix = 'for(i=0;i<n;i++)'
+        raw = prefix + 'scanf("%d",&a[i]);'
+        guarded = prefix + '{if(scanf("%d",&a[i])!=1)return 1;}'
+        self.assertTrue(_same_solution(raw, guarded, "c"))
+        for changed in (guarded.replace("a[i]", "a[0]"), guarded.replace("i<n", "i<=n"),
+                        guarded.replace("return 1;", "return 1;sum+=a[i];")):
+            self.assertFalse(_same_solution(raw, changed, "c"))
+
+    def test_gbk_console_does_not_interrupt_photo_recovery(self):
+        from io import TextIOWrapper
+        from app.services.photo_fill import extract_photo_fill
+        data = dict(language="c", template="int x; // ⑪", answers={"1": "⑪"})
+        with TextIOWrapper(BytesIO(), encoding="gbk") as console, patch("sys.stdout", console), self.assertLogs("app.services.photo_fill"):
+            _, fill, detected = extract_photo_fill("[图片填空]" + json.dumps(data))
+        self.assertTrue(detected)
+        self.assertIsNone(fill)
 
     def test_input_guards_preserve_skeleton_and_reject_other_edits(self):
         from app.services.photo_fill import _same_solution, extract_photo_fill

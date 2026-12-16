@@ -295,6 +295,20 @@ class ChatSpaceTests(unittest.TestCase):
         self.assertEqual(fill.answers, {8: "1"})
         self.assertEqual(fill.uncertain, {2})
 
+    def test_faint_suffixes_use_only_free_space(self):
+        from app.services.images import code_image_bytes
+        from PIL import ImageDraw
+        source = Image.new("RGB", (240, 100), "white")
+        draw = ImageDraw.Draw(source)
+        for y in (20, 60):
+            draw.rectangle((5, y, 80, y+8), fill="black")
+            draw.rectangle((110, y, 134, y+7), outline="#aaaaaa")
+        buf = BytesIO()
+        source.save(buf, format="PNG")
+        result = Image.open(BytesIO(code_image_bytes(buf.getvalue(), labels_only=True)))
+        self.assertEqual(source.crop((0,0,100,100)).tobytes(), result.crop((0,0,100,100)).tobytes())
+        self.assertLess(result.crop((135,0,240,100)).convert("L").getextrema()[0], 100)
+
     def test_explanation_images_keep_configured_detail_and_only_enhance_high_review(self):
         from app.services.deepseek import image_part
         from app.services.images import find_image
@@ -419,6 +433,23 @@ class ChatSpaceTests(unittest.TestCase):
         self.send(space="explain", image_id=image)
         self.assertEqual([call["messages"][-1]["content"][-1]["image_url"]["detail"]
                           for call in self.calls], ["low", "low"])
+
+    def test_shifted_uncertain_review_keeps_complete_first_delivery(self):
+        payload = dict(language="c", template=PHOTO_FILL_TEMPLATE,
+                       answers={"1":"&number","2":"number"}, uncertain=[],
+                       references={"1":"&number","2":"number * 2"})
+        request = self.photo_request(payload)
+        shifted = dict(payload, template=PHOTO_FILL_TEMPLATE.replace("[1]", "[6]").replace("[2]", "[7]"),
+                       answers={}, uncertain=[6,7], references={"6":"&number","7":"number * 2"})
+        self.answers.append("[图片填空]" + json.dumps(shifted) + "\n" + EXPLAIN_SOURCE)
+        with (self.api() as api, patch("app.api.routes.chat.is_local_browser", return_value=True),
+              patch("app.services.chat.visual_review_request", return_value=(True, "")),
+              patch("app.services.local_ide.open_source_editor", return_value=("saved", "已保存")),
+              patch("app.services.local_ide.show_sandbox_result", return_value=True)):
+            response = api.post("/api/chat/messages", json=request)
+        self.assertEqual(len(self.calls), 2)
+        view = response.json()["local_source"]["fill_review_view"]
+        self.assertEqual([row["id"] for row in view["evidence"]["blanks"]], [1,2])
 
     def test_incomplete_review_does_not_discard_complete_photo_source(self):
         request = self.photo_request(dict(language="c", template=PHOTO_FILL_TEMPLATE,
@@ -578,12 +609,12 @@ class ChatSpaceTests(unittest.TestCase):
     def serialized(self):
         return json.dumps(self.calls[-1]["messages"], ensure_ascii=False)
 
-    def api(self):
+    def api(self, application=app, **options):
         app.dependency_overrides[get_settings] = lambda: self.settings
         app.dependency_overrides[get_chat_service] = lambda: self.chat
         app.dependency_overrides[get_roles] = lambda: self.roles
         self.addCleanup(app.dependency_overrides.clear)
-        return TestClient(app)
+        return TestClient(application, **options)
 
     def test_work_never_reads_role_store_and_keeps_own_image_context(self):
         before = self.settings.roles_path.read_bytes()
@@ -715,6 +746,25 @@ class ChatSpaceTests(unittest.TestCase):
         image = save_image(buffer.getvalue(), self.settings).image_id
         self.answers.append("[图片填空]" + json.dumps(payload, ensure_ascii=False) + "\n" + reply)
         return {"request_id": "e" * 32, "message": "讲解这道题", "space": "explain", "image_ids": [image]}
+
+    def test_local_photo_mismatch_keeps_original_run(self):
+        request = self.photo_request(dict(language="c", uncertain=[],
+            template=PHOTO_FILL_TEMPLATE.replace("int number;", "int number = 0;"),
+            answers={"1": "&number", "2": "number"}, references={"1": "&number", "2": "number * 2"}))
+        self.answers.append(self.answers[-1])
+        async def loopback(scope, receive, send):
+            await app({**scope, "client": ("127.0.0.1", 45000)}, receive, send)
+
+        with (self.api(loopback, base_url="http://127.0.0.1:18769") as api,
+              patch("app.services.local_ide.open_source_editor", return_value=("saved", "已保存")),
+              patch("app.services.local_ide.show_sandbox_result", return_value=True)):
+            response = api.post("/api/chat/messages", json=request, headers={"Origin": "http://127.0.0.1:18769"})
+        self.assertEqual(response.status_code, 200, response.text)
+        local = response.json()["local_source"]
+        evidence = local["fill_review_view"]["evidence"]
+        self.assertIn("int number = 0;", evidence["source"])
+        self.assertEqual(evidence["runs"][0]["status"], "mismatch")
+        self.assertEqual(local["python_check"]["status"], "passed")
 
     def test_answered_photo_runs_original_before_corrected_and_keeps_compiler_evidence(self):
         request = self.photo_request({"language": "c", "template": PHOTO_FILL_TEMPLATE, "uncertain": [],

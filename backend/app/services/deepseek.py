@@ -84,13 +84,13 @@ def image_part(image_id: str, settings: Settings, *, code_reading: bool = False,
     if not data or len(data) > settings.upload_max_bytes:
         raise DeepSeekError("已保存的图片内容异常，请重新上传。", 400)
     detail = "high" if high_detail else settings.deepseek_image_detail
-    if code_reading and detail == "high":
+    if code_reading:
         from app.services.images import code_image_bytes
         try:
-            prepared = code_image_bytes(data)
+            prepared = code_image_bytes(data, labels_only=detail == "low")
         except (OSError, ValueError) as exc:
             raise DeepSeekError("题图预处理失败，请重新选择图片。", 422) from exc
-        if len(prepared) <= settings.upload_max_bytes:
+        if prepared is not data and len(prepared) <= settings.upload_max_bytes:
             data, media_type = prepared, "image/png"
     encoded = base64.b64encode(data).decode("ascii")
     return {"type": "image_url", "image_url": {

@@ -106,14 +106,80 @@ def find_image(image_id: str, settings: Settings) -> tuple[Path, str] | None:
     return None
 
 
-def code_image_bytes(data: bytes) -> bytes:
+def _enlarge_faint_labels(view):
+    """Enlarge isolated faint suffixes in empty margins without moving code rows."""
+    gray = view.convert("L")
+    hist = gray.histogram()
+    bg = max(range(256), key=hist.__getitem__)
+    if bg < 205 or hist[bg] < gray.width * gray.height * .45:
+        return False
+    ink = gray.point(lambda x: 255 if x < bg - 22 else 0)
+    _, rows = ink.getprojection()
+    labels = []
+    for band in re.finditer(b"\x01+", bytes(rows)):
+        top, bottom = band.span()
+        h = bottom - top
+        if not 5 <= h <= 18:
+            continue
+        strip = ink.crop((0, top, gray.width, bottom))
+        cols = bytes(strip.getprojection()[0]).rstrip(b"\x00")
+        gaps = list(re.finditer(b"\x00{6,}", cols))
+        if not gaps or not gaps[-1].start():
+            continue
+        left, right = gaps[-1].end(), len(cols)
+        if not h <= right-left <= 12*h or left < 3*h:
+            continue
+        box = (left, top, right, bottom)
+        _, dy, _, end = strip.crop((left, 0, right, h)).getbbox()
+        bottom, top = top + end, top + dy
+        darkest = gray.crop(box).getextrema()[0]
+        if not bg-145 <= darkest <= bg-35 or gray.crop((0, top, left, bottom)).getextrema()[0] >= darkest-25:
+            continue
+        if min(channel[0] for channel in view.crop(box).getextrema()) < darkest-45:
+            continue
+        labels.append((top, bottom, left, right, darkest))
+        if len(labels) > 30:
+            return False
+    if len(labels) < 2:
+        return False
+    changed = False
+    for i, (top, bottom, left, right, darkest) in enumerate(labels):
+        center = (top + bottom)//2
+        h = bottom-top
+        height = min(4*h, 2*center, 2*(gray.height-center),
+                     top-labels[i-1][1]+h-2 if i else 4*h,
+                     labels[i+1][0]-bottom+h-2 if i+1 < len(labels) else 4*h)
+        for size in range(height, h, -1):
+            width = round((right-left)*size/h)
+            y = center-size//2
+            if left+width > gray.width or ink.crop((left, y, left+width, y+size)).getbbox() != (0, top-y, right-left, bottom-y):
+                continue
+            patch = gray.crop((left, top, right, bottom)).point(
+                lambda x: bg - (bg-x)*(bg-16)/(bg-darkest))
+            patch = ImageOps.expand(patch, border=1, fill=bg)
+            view.paste(patch.resize((width, size), Image.Resampling.LANCZOS), (left, y))
+            changed = True
+            break
+    return changed
+
+
+def code_image_bytes(data: bytes, *, labels_only=False) -> bytes:
     """Make a bounded reading view while retaining the stored original image."""
     with Image.open(BytesIO(data)) as source:
+        if labels_only and max(source.size) > 2400:
+            return data
         oriented = ImageOps.exif_transpose(source).convert("RGBA")
         white = Image.new("RGBA", oriented.size, "white")
         white.alpha_composite(oriented)
         view = white.convert("RGB")
         width, height = view.size
+        enhanced = max(width, height) <= 2400 and _enlarge_faint_labels(view)
+        if labels_only:
+            if not enhanced:
+                return data
+            buffer = BytesIO()
+            view.save(buffer, format="PNG")
+            return buffer.getvalue()
         scale = min(2.0, 2400 / max(width, height))
         view = view.resize((max(1, round(width * scale)), max(1, round(height * scale))), Image.Resampling.LANCZOS)
         view = ImageOps.autocontrast(view, cutoff=0.2)

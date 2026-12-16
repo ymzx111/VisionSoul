@@ -314,7 +314,9 @@ def analyze_fill(settings: Settings, language: Language, template: str, answers:
     # original has several errors on one output line (or never terminates).
     # Revert one blank at a time; only a measured regression locates that blank.
     if (language == "c" and active.status in {"mismatch", "failed", "limit"} and not runs[baseline_index]["syntax"]
-            and (len(eligible) == 3 or
+            and (len(eligible) == 3 or any(re.match(r"\s*printf\s*\(", answers[n]) and
+                 re.findall(r'"[^"]*%[^"]*"', answers[n]) != re.findall(r'"[^"]*%[^"]*"', references[n])
+                 for n in eligible) or
                  not any(len((case.expected or "").splitlines()) > 1 for case in test.cases))
             and 2 <= len(eligible) <= 3 and len(runs) + 1 + len(eligible) <= max_runs):
         repaired = {**base, **{number: references[number] for number in eligible}}
