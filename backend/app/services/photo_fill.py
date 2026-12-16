@@ -55,7 +55,12 @@ IMAGE_FILL_TASK += (
     "\n独立判断题意与排序方向：必须以输出标签和变量语义为准（如输出 a[0] 为最小值、a[n-1] 为最大值或使用 min_i 时为升序，反之降序），"
     "严禁顺着学生可能写反的 < / > 倒推题意。原样保留 printf 提示语中的中英文冒号与空格，references 中不要附带 // 说明注释。"
     "\n设计 visionsoul-cases 时优先使用 3～4 个小整数或 3～5 个字符的极简非对称输入，填写 expected 前必须按修正版逐行演算每一项输出，严禁估算。"
-    "\n涉及递归函数时须核查终止条件是否覆盖全部递推落点（如含 f(n-2) 时须覆盖 n <= 1，不能只判 n == 0 导致无限递归），严禁把会无限递归或死循环的原答抄进 references 与修正版。"
+    "\n涉及递归函数时须核查终止条件是否覆盖全部递推落点（如含 f(n-2) 时须覆盖 n <= 1 或 n <= 2，不能只判 n == 0 或 n == 1 导致无限递归），"
+    "逐一核对二分查找分支方向（升序时 a[mid] < key 才令 left = mid + 1）与循环上界（如前 n 项和须 i <= n），严禁把错条件或死循环原答照抄进 references 与修正版。"
+    "\n本机已支持常见简单统计的独立核算（如单值最值/和/阶乘/最大公约数、数组整除统计/均值与高于均值人数/最值下标、明确排序前后的偶数下标之和、字符串大小写与数字元音计数、起止年份闰年与总天数、二维矩阵每行最值之和与全局最值）。"
+    "先完成原有输出。若自拟样例涉及本地简单统计无法可靠覆盖的多步计算，可在末尾追加唯一的 ```visionsoul-verifier 专用块，内容为简短 Python 程序。"
+    "仅依据题面，从标准输入读取数据，用不同于主解的直接算法计算待核对结果。不要翻译修正版、抄 expected、硬编码样例、读写文件或联网。"
+    "简单题、可靠标准样例或语义不明时省略。不要省略原有测试和讲解。"
 )
 PHOTO_FILL_LINE = re.compile(r"^[ \t]*\[图片填空\][ \t]*[:：]?[ \t]*", re.M)
 _SPACED_C_MARKER = re.compile(r"/\*\s*\[\s*([1-9]\d{0,2})\s*\]\s*\*/", re.ASCII)
@@ -573,12 +578,57 @@ def _safe_line_read(expected: list[str], actual: list[str]) -> bool:
     return False
 
 
+def _normalize_c_nonsemantic(tokens: list[str]) -> list[str]:
+    """仅规范化确无语义影响的 C 语法风格：int main(void)->int main()，以及单条简单语句外层冗余花括号。"""
+    out: list[str] = []
+    i = 0
+    n = len(tokens)
+    while i < n:
+        # int main(void) -> int main()
+        if i + 3 < n and tokens[i] == "main" and tokens[i + 1] == "(" and tokens[i + 2] == "void" and tokens[i + 3] == ")":
+            out.extend(["main", "(", ")"])
+            i += 4
+            continue
+        out.append(tokens[i])
+        i += 1
+
+    # 仅剥离 if(...)/else/for(...)/while(...) 后紧跟的“单条无嵌套简单语句”外层冗余 { ... ; }
+    control_heads = {"if", "else", "for", "while"}
+    result: list[str] = []
+    i = 0
+    n = len(out)
+    while i < n:
+        if out[i] == "{" and result and (result[-1] == ")" or result[-1] == "else"):
+            # 找到匹配的 }，确认内部无嵌套控制流、无嵌套花括号且恰好只有 1 条以 ; 结尾的简单语句
+            j = i + 1
+            semi_count = 0
+            nested = False
+            while j < n and out[j] != "}":
+                if out[j] in ("{", "}") or out[j] in control_heads:
+                    nested = True
+                    break
+                if out[j] == ";":
+                    semi_count += 1
+                j += 1
+            if not nested and j < n and out[j] == "}" and semi_count == 1 and j > i + 1 and out[j - 1] == ";":
+                # 确认前面不是 else if 缺少匹配（避免影响嵌套 if-else 悬挂），仅当下一个 token 不是 else 时安全剥离
+                if not (j + 1 < n and out[j + 1] == "else"):
+                    result.extend(out[i + 1:j])
+                    i = j + 1
+                    continue
+        result.append(out[i])
+        i += 1
+    return result
+
+
 def _same_solution(reference: str, code: str, language: Language) -> bool:
     expected, actual = source_tokens(reference, language), source_tokens(code, language)
     if expected == actual:
         return True
     if language != "c":
         return False
+    if _normalize_c_nonsemantic(expected) == _normalize_c_nonsemantic(actual):
+        return True
     key = _comparison_key(expected)
     if key is not None and key == _comparison_key(actual):
         return True
@@ -586,6 +636,7 @@ def _same_solution(reference: str, code: str, language: Language) -> bool:
         return False
     actual = _unwrap_input_checks(actual)
     return (_normalize_input_loops(expected) == _normalize_input_loops(actual)
+            or _normalize_c_nonsemantic(_normalize_input_loops(expected)) == _normalize_c_nonsemantic(_normalize_input_loops(actual))
             or _safe_line_read(expected, actual) or (key is not None and key == _comparison_key(actual)))
 
 
@@ -1063,7 +1114,9 @@ def _raw_c_slots(data, source):
                 ref = f"else if({ref})"
             elif re.fullmatch(r"while\s*\((.*)\)", line) and not re.match(r"while\s*\(", ref):
                 ref = f"while({ref})"
-            elif re.fullmatch(r"return\s+(.+);", line) and not re.match(r"return\b", ref):
+            elif (re.fullmatch(r"return\s+(.+);", line) and not re.match(r"return\b", ref)
+                  and "\n" not in ref and ";" not in ref.rstrip(";")
+                  and not re.match(r"(?:if|else|for|while|switch|\{)\b", ref)):
                 ref = f"return {ref.rstrip(';')};"
             elif (assign := re.fullmatch(r"(\{\s*)?([A-Za-z_]\w*(?:\[[^\]]+\])?(?:\.[A-Za-z_]\w*)?)\s*=\s*(.+);", line)) and "=" not in ref:
                 ref = f"{assign[1] or ''}{assign[2]} = {ref.rstrip(';')};"
@@ -1072,8 +1125,60 @@ def _raw_c_slots(data, source):
             replacements[key] = ref
         prefix = source[start:token.start()]
         edits.append((start + len(prefix) - len(prefix.lstrip()), token.end(), f"/*[{key}]*/"))
+    # 若 raw_source 漏抄了某个 visible_ids 的行尾标号，但 anchors[key].text 与未占用原行唯一匹配，则自动找回该空位。
+    missing_keys = [k for k in sorted(inventory - answers.keys(), key=lambda x: int(x) if x.isdecimal() else 999)
+                    if k.isdecimal() and len(answers) < MAX_BLANKS]
+    if missing_keys and edits:
+        occupied = [(s, e) for s, e, _ in edits]
+        line_spans = []
+        pos = 0
+        for raw_line in source.splitlines(keepends=True):
+            body = raw_line.rstrip("\r\n")
+            end = pos + len(body)
+            if body.strip() and not any(not (end <= os_ or pos >= oe_) for os_, oe_ in occupied):
+                line_spans.append((pos, end, body))
+            pos += len(raw_line)
+        for key in missing_keys:
+            anchor = anchors.get(key)
+            witness = anchor.get("text") if isinstance(anchor, dict) else None
+            if not isinstance(witness, str) or not witness.strip():
+                continue
+            original = _anchor_line(witness, key, "c")
+            orig_toks = source_tokens(original, "c")
+            if not orig_toks:
+                continue
+            hits = [(s, e, b) for s, e, b in line_spans if source_tokens(b, "c") == orig_toks]
+            if len(hits) != 1:
+                continue
+            hs, he, hbody = hits[0]
+            line = hbody.strip()
+            if not line or len(line) > MAX_SNIPPET_LENGTH:
+                continue
+            answers[key] = line
+            ref = refs.get(key)
+            if isinstance(ref, str) and ref.strip():
+                ref = _END_LABEL.sub("", ref).strip()
+                if re.fullmatch(r"if\s*\((.*)\)", line) and not re.match(r"if\s*\(", ref):
+                    ref = f"if({ref})"
+                elif re.fullmatch(r"else\s+if\s*\((.*)\)", line) and not re.match(r"else\s+if\s*\(", ref):
+                    ref = f"else if({ref})"
+                elif re.fullmatch(r"while\s*\((.*)\)", line) and not re.match(r"while\s*\(", ref):
+                    ref = f"while({ref})"
+                elif (re.fullmatch(r"return\s+(.+);", line) and not re.match(r"return\b", ref)
+                      and "\n" not in ref and ";" not in ref.rstrip(";")
+                      and not re.match(r"(?:if|else|for|while|switch|\{)\b", ref)):
+                    ref = f"return {ref.rstrip(';')};"
+                elif (assign := re.fullmatch(r"(\{\s*)?([A-Za-z_]\w*(?:\[[^\]]+\])?(?:\.[A-Za-z_]\w*)?)\s*=\s*(.+);", line)) and "=" not in ref:
+                    ref = f"{assign[1] or ''}{assign[2]} = {ref.rstrip(';')};"
+                if source_tokens(line, "c") == source_tokens(ref, "c"):
+                    ref = line
+                replacements[key] = ref
+            indent_len = len(hbody) - len(hbody.lstrip())
+            edits.append((hs + indent_len, he, f"/*[{key}]*/"))
+            line_spans = [item for item in line_spans if item[0] != hs]
     if not edits:
         return source
+    edits.sort(key=lambda item: item[0])
     if visible is not None:
         data["version"] = 2
     elif set(anchors) - answers.keys():
@@ -1143,6 +1248,48 @@ def parse_photo_fill(payload: str) -> PhotoFill:
     if unmarked:
         template = _recover_unmarked(template, language, data)
     numbers = frozenset(blank.id for blank in template_blanks(template, language))
+    # 当模型误把已作答的 C 行尾题写成带 /*[n]*/ 的 template 且省略了 answers（answers={}），
+    # 但 anchors 中明确抄录了带 // 填空题① 等行尾标号的非占位学生原行时，自动从 anchors 恢复原答，避免误判为空白题。
+    if language == "c" and not data.get("answers") and isinstance(data.get("anchors"), dict):
+        t_lines = template.splitlines()
+        blanks_by_id = {b.id: b for b in template_blanks(template, "c")}
+        recovered_answers: dict[str, str] = {}
+        refs_map = data.get("references") if isinstance(data.get("references"), dict) else {}
+        for slot in sorted(numbers):
+            key = str(slot)
+            anchor = data["anchors"].get(key)
+            witness = anchor.get("text") if isinstance(anchor, dict) else None
+            if not isinstance(witness, str) or not _END_LABEL.search(witness):
+                continue
+            cleaned_line = _anchor_line(witness, key, "c").strip()
+            if (not cleaned_line or len(cleaned_line) > MAX_SNIPPET_LENGTH
+                    or next(marker_matches(cleaned_line, "c"), None) or _BARE_UNDERLINE.search(cleaned_line)):
+                continue
+            blank = blanks_by_id.get(slot)
+            if blank is None or not (1 <= blank.line <= len(t_lines)):
+                continue
+            marker = f"/*[{slot}]*/"
+            # 仅当模板该行是整行占位（或行内占位且原行能唯一覆盖）时恢复，避免拼出双层语法外壳
+            if t_lines[blank.line - 1].strip() == marker:
+                recovered_answers[key] = cleaned_line
+                ref = refs_map.get(key)
+                if isinstance(ref, str) and ref.strip():
+                    ref = _END_LABEL.sub("", ref).strip()
+                    if re.fullmatch(r"if\s*\((.*)\)", cleaned_line) and not re.match(r"if\s*\(", ref):
+                        ref = f"if({ref})"
+                    elif re.fullmatch(r"else\s+if\s*\((.*)\)", cleaned_line) and not re.match(r"else\s+if\s*\(", ref):
+                        ref = f"else if({ref})"
+                    elif re.fullmatch(r"while\s*\((.*)\)", cleaned_line) and not re.match(r"while\s*\(", ref):
+                        ref = f"while({ref})"
+                    elif (re.fullmatch(r"return\s+(.+);", cleaned_line) and not re.match(r"return\b", ref)
+                          and "\n" not in ref and ";" not in ref.rstrip(";")
+                          and not re.match(r"(?:if|else|for|while|switch|\{)\b", ref)):
+                        ref = f"return {ref.rstrip(';')};"
+                    refs_map[key] = ref
+        if recovered_answers:
+            data["answers"] = recovered_answers
+            if refs_map:
+                data["references"] = refs_map
 
     raw_uncertain = data.get("uncertain")
     if raw_uncertain is None:
@@ -1413,6 +1560,77 @@ def _copied_answer_replacement(fill, code, reference_source):
     return reference_source.rstrip() + "\n"
 
 
+def _same_c_stmt_kind(a: str, b: str) -> bool:
+    """确认两条 C 语句属于同一语法类别，防止从修正版同步参考片段时误绑到其他语句。"""
+    sa, sb = a.strip(), b.strip()
+    for prefix in ("else if", "if", "while", "for", "return", "printf", "scanf"):
+        pa = bool(re.match(rf"^{prefix}\b", sa))
+        pb = bool(re.match(rf"^{prefix}\b", sb))
+        if pa or pb:
+            return pa and pb
+    # 赋值/复合赋值语句：要求左值标识符一致
+    ma = re.match(r"^([A-Za-z_]\w*(?:\[[^\]]+\])?)\s*(?:[+\-*/%]?=|\+\+|--)", sa)
+    mb = re.match(r"^([A-Za-z_]\w*(?:\[[^\]]+\])?)\s*(?:[+\-*/%]?=|\+\+|--)", sb)
+    return bool(ma and mb and ma[1] == mb[1])
+
+
+def _extract_code_ref_for_slot(code: str, template_lines: list[str], blank_line_idx: int, slot_id: int, answer: str) -> str | None:
+    """当 references[slot] 误照抄原答、但修正版 code 已修正该空位时，按空号注释或唯一相邻上下文安全提取真正参考语句。"""
+    # 1. 优先按修正版中的行尾空号注释（如 // 填空⑤、// 填空题5）唯一匹配
+    slot_re = re.compile(
+        r"(?://|#)[ \t]*(?:(?:填空题?|空位?|第)[ \t]*)?(?:[\[(（][ \t]*)?"
+        r"([1-9][0-9]{0,2}|[①-⑳])(?:[ \t]*[\])）])?(?:[ \t]*空)?(?:[：: \t].*)?$"
+    )
+    comment_hits = []
+    for raw_line in code.splitlines():
+        m = slot_re.search(raw_line)
+        if m and m[1].translate(_CIRCLED) == str(slot_id):
+            stmt = raw_line[:m.start()].strip()
+            if stmt:
+                comment_hits.append(stmt)
+    if len(comment_hits) == 1:
+        cand = comment_hits[0]
+        if (len(cand) <= MAX_SNIPPET_LENGTH and _same_c_stmt_kind(answer, cand)
+                and source_tokens(cand, "c") != source_tokens(answer, "c")):
+            return cand
+
+    # 2. 按上下相邻非空代码行在修正版中寻找唯一夹住的语句
+    def _clean_lines(raw_lines: list[str]) -> list[str]:
+        out = []
+        for ln in raw_lines:
+            no_cmt = TEMPLATE_TOKEN["c"].sub(lambda t: " " if t[0].startswith(("//", "/*")) else t[0], ln).strip()
+            if no_cmt:
+                out.append(no_cmt)
+        return out
+
+    prev_toks = None
+    for idx in range(blank_line_idx - 1, -1, -1):
+        cleaned = _clean_lines([template_lines[idx]])
+        if cleaned and not next(marker_matches(template_lines[idx], "c"), None):
+            prev_toks = source_tokens(cleaned[0], "c")
+            break
+    next_toks = None
+    for idx in range(blank_line_idx + 1, len(template_lines)):
+        cleaned = _clean_lines([template_lines[idx]])
+        if cleaned and not next(marker_matches(template_lines[idx], "c"), None):
+            next_toks = source_tokens(cleaned[0], "c")
+            break
+    if not prev_toks or not next_toks:
+        return None
+    code_lines = _clean_lines(code.splitlines())
+    code_toks = [source_tokens(ln, "c") for ln in code_lines]
+    ctx_hits = [
+        code_lines[i] for i in range(1, len(code_lines) - 1)
+        if code_toks[i - 1] == prev_toks and code_toks[i + 1] == next_toks
+    ]
+    if len(ctx_hits) == 1:
+        cand = ctx_hits[0]
+        if (len(cand) <= MAX_SNIPPET_LENGTH and _same_c_stmt_kind(answer, cand)
+                and source_tokens(cand, "c") != source_tokens(answer, "c")):
+            return cand
+    return None
+
+
 def _align_statements(fill, code):
     """Align reference ranges without rewriting student answers."""
     refs = fill.references.copy()
@@ -1437,6 +1655,12 @@ def _align_statements(fill, code):
                     and source_tokens(matches[0], "c") != source_tokens(statement, "c")):
                 lines[blank.line - 1] = line[:len(line)-len(line.lstrip())] + marker
                 answers[key], refs[key] = statement, matches[0]
+                continue
+        if (answer and ref and line.strip() == marker
+                and source_tokens(answer, "c") == source_tokens(ref, "c")):
+            synced = _extract_code_ref_for_slot(code, lines, blank.line - 1, key, answer)
+            if synced is not None:
+                refs[key] = synced
                 continue
         if answer.startswith("printf(") and not ref and answer in code:
             refs[key] = answer
@@ -1685,8 +1909,70 @@ def _slot_context(fill, card, source):
     return why.strip().replace(chr(96), "")
 
 
+def _classify_expectation_conflicts(corrected: PythonCheck, test: PythonTest) -> tuple[list[dict], list[dict]]:
+    """区分未核实模型预期冲突（自测预期待核对）与题面标准样例核算冲突。"""
+    unverified_conflicts: list[dict] = []
+    sample_conflicts: list[dict] = []
+    case_results = corrected.case_results or []
+    specs = test.cases or []
+    for idx, row in enumerate(case_results):
+        spec = specs[idx] if idx < len(specs) else None
+        source = row.expected_source or (spec.expected_source if spec else None)
+        conflict = row.conflict_status or (spec.conflict_status if spec else None)
+        if conflict == "sample_conflict":
+            sample_conflicts.append({
+                "index": idx, "name": row.name, "source": source or "problem_sample",
+                "expected": row.expected, "verified_expected": row.verified_expected,
+                "verify_basis": row.verify_basis,
+            })
+        if row.status == "mismatch" and source == "model":
+            unverified_conflicts.append({
+                "index": idx, "name": row.name, "source": source,
+                "expected": row.expected, "actual": row.stdout,
+            })
+    return unverified_conflicts, sample_conflicts
+
+
+def _apply_expectation_conflict_guard(report: dict, corrected: PythonCheck, test: PythonTest,
+                                      verifier_meta: dict | None = None) -> None:
+    """修正版与未核实模型预期冲突时，只暂停依赖冲突用例的归因与收录，保留编译报错与可信用例证据。"""
+    unverified_conflicts, sample_conflicts = _classify_expectation_conflicts(corrected, test)
+    if verifier_meta:
+        report["verifier_meta"] = verifier_meta
+    if sample_conflicts:
+        report["sample_conflicts"] = sample_conflicts
+    if not unverified_conflicts:
+        return
+    report["expectation_conflicts"] = unverified_conflicts
+    conflict_indices = {item["index"] for item in unverified_conflicts}
+    runs = report.get("runs") or []
+    for row in report.get("blanks") or []:
+        if row.get("classification") != "located":
+            continue
+        # 编译报错与超限探测不依赖输出预期，保留独立证据。
+        if row.get("status") == "suspect" and runs and runs[0].get("syntax"):
+            continue
+        probe_idx = row.get("supporting_run")
+        if isinstance(probe_idx, int) and 0 <= probe_idx < len(runs):
+            probe = runs[probe_idx]
+            if probe.get("label") == "单空编译对照" or "超限对照" in (probe.get("label") or ""):
+                continue
+        # 若该空位仅由冲突用例的恢复/对比支撑（无任何非冲突用例支撑），降级为 candidate。
+        recovered = set(row.get("recovered_cases") or [])
+        if recovered and recovered <= conflict_indices:
+            row["classification"] = "candidate"
+            row["attribution"] = "candidate"
+            row["analysis"] = (row.get("analysis") or "") + "（所依赖用例的自测预期待核对，暂不自动定错。）"
+        elif row.get("counterfactual") and conflict_indices:
+            # 反事实回退依赖全部用例；若修正版在未核实用例上冲突，无法把回退失败唯一归因。
+            row["classification"] = "candidate"
+            row["attribution"] = "candidate"
+            row["analysis"] = (row.get("analysis") or "") + "（同组存在未核实的模型预期冲突，暂保留待核对。）"
+
+
 def verify_photo_fill(settings: Settings, fill: PhotoFill, test: PythonTest,
-                      run_corrected: Callable[[PythonTest], PythonCheck], task: str, *, video_reply=""
+                      run_corrected: Callable[[PythonTest], PythonCheck], task: str, *, video_reply="",
+                      budget_used: int = 0, verifier_meta: dict | None = None
                       ) -> tuple[PythonCheck, list[tuple[str, str]]]:
     if fill.blocked or (not fill.answers and not fill.uncertain):
         return run_corrected(test), pending_review(fill)
@@ -1727,12 +2013,14 @@ def verify_photo_fill(settings: Settings, fill: PhotoFill, test: PythonTest,
             return (run_c_sandbox(settings, source, "c", test) if fill.language == "c"
                     else run_python_sandbox(settings, source, test))
 
+    analysis_budget = max(1, MAX_RUNS - 1 - max(0, budget_used))
     analysis = analyze_fill(settings, fill.language, template, fill.answers, references, test, task,
-                            max_runs=MAX_RUNS - 1, prepare_c=prepare, provisional_run=provisional, photo_lines=True,
+                            max_runs=analysis_budget, prepare_c=prepare, provisional_run=provisional, photo_lines=True,
                             video_lines=bool(video_reply) and fill.language == "c")
     probes = _video_limit_probes(settings, fill, test, video_reply, analysis.report) if not prepare else {}
     start = perf_counter()
     corrected = run_corrected(test)
+    _apply_expectation_conflict_guard(analysis.report, corrected, test, verifier_meta=verifier_meta)
     result = trial_summary("修正版（同一组用例）", corrected, start, len(analysis.report["runs"]) + 1)
     if incomplete and analysis.original.status not in {"failed", "mismatch"}:
         facts.append("使用可确认作答进行暂定试跑，原答整体未验证。暂定结果不用于判定未确认空位。")
@@ -1830,6 +2118,9 @@ def _readable_run_trace(runs: list[dict]) -> str:
 
 def grounded_photo_reply(reply: str, review, check: PythonCheck | None) -> str:
     """Render result claims solely from the run record, including saved history."""
+    from app.services.photo_verifier import strip_verifier_blocks
+
+    reply = strip_verifier_blocks(reply)
     try:
         filename, code = parse_generated_code_or_infer(reply)
     except ValueError:

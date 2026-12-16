@@ -246,13 +246,15 @@ def open_fill_source(settings: Settings, language: str, source: str, check: Pyth
 
 
 def model_case_block(reply: str) -> tuple[str, str | None]:
-    # 只接受源码围栏之后独立出现的约定样例块。
-    blocks = list(FENCE_BLOCK.finditer(reply.replace("\r\n", "\n")))
+    # 只接受源码围栏之后独立出现的约定样例块；先剥离可选的 visionsoul-verifier 专用块。
+    from app.services.photo_verifier import strip_verifier_blocks
+
+    cleaned = strip_verifier_blocks(reply.replace("\r\n", "\n"))
+    blocks = list(FENCE_BLOCK.finditer(cleaned))
     if len(blocks) != 2 or blocks[1]["language"].lower() != "visionsoul-cases":
-        return reply, None
+        return cleaned, None
     block = blocks[1]
-    normalized = reply.replace("\r\n", "\n")
-    source_reply = normalized[:block.start()] + normalized[block.end():]
+    source_reply = cleaned[:block.start()] + cleaned[block.end():]
     return source_reply, block["code"]
 
 

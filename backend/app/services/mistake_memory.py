@@ -69,6 +69,33 @@ def confirmed_cards(view):
             yield card
 
 
+def _independent_slots(evidence):
+    """Keep only proven single-slot fixes when the corrected run has disputed expectations."""
+    runs = evidence["runs"]
+    final = runs[-1]
+    cases = final.get("cases", [])
+    disputed = {item["index"] for item in evidence["expectation_conflicts"]}
+    if (final["status"] != "mismatch" or evidence.get("sample_conflicts")
+            or disputed != {i for i, c in enumerate(cases) if c["status"] == "mismatch"}
+            or any(c["status"] not in {"passed", "mismatch"} for c in cases)):
+        return set()
+    trusted = {i for i, c in enumerate(cases) if i not in disputed and c.get("expected") is not None
+               and c.get("expected_source") in {"user", "problem_sample", "local_verified"}}
+    slots = set()
+    for row in evidence["blanks"]:
+        idx = row.get("supporting_run")
+        if not isinstance(idx, int) or not 0 < idx < len(runs) - 1:
+            continue
+        probe = runs[idx]
+        if probe.get("compared") != [row["id"]] or probe.get("syntax"):
+            continue
+        if probe.get("label") == "单空编译对照" and runs[0].get("syntax"):
+            slots.add(row["id"])
+        elif trusted.intersection(row.get("recovered_cases", [])):
+            slots.add(row["id"])
+    return slots
+
+
 def collect_mistakes(settings, view, template, *, request_id=None, reply="", task_note="", video_id=None):
     """Only called on fresh local verification. Storage failure must not break delivery."""
     try:
@@ -79,7 +106,13 @@ def collect_mistakes(settings, view, template, *, request_id=None, reply="", tas
         passed = next((r for r in reversed(runs) if r["status"] == "passed" and r["cases"]
                        and any(c.get("expected") is not None for c in r["cases"])), None)
         cards = list(confirmed_cards(view))
-        if not passed or not cards:
+        mixed = bool(evidence.get("expectation_conflicts"))
+        if mixed:
+            if not request_id:
+                return
+            independent = _independent_slots(evidence)
+            cards = [card for card in cards if card["id"] in independent]
+        if not cards or (not mixed and not passed):
             return
 
         from app.services.python_result_window import card_context, card_result
@@ -89,7 +122,7 @@ def collect_mistakes(settings, view, template, *, request_id=None, reply="", tas
         template = template.replace("\r\n", "\n").replace("\r", "\n")
         task = parse_task_checklist(reply) if reply else task_note
         if request_id:
-            if passed is not runs[-1]:
+            if not mixed and passed is not runs[-1]:
                 return
             _, corrected = parse_generated_code_or_infer(reply)
         else:

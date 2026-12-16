@@ -68,12 +68,26 @@ class ApprovedFile(BaseModel):
         return content
 
 
+ExpectedSource = Literal["user", "problem_sample", "model", "local_verified", "verifier_assisted"]
+ConflictStatus = Literal["aligned", "corrected", "sample_conflict", "unverified", "verifier_conflict"]
+
+
 class CaseSpec(BaseModel):
     """一组验收用例：输入 + 预期输出。"""
     model_config = ConfigDict(extra="forbid")
     name: str = Field(default="", max_length=40)
     stdin: str = Field(default="", max_length=4096)
     expected: str | None = Field(max_length=4096)
+    raw_expected: str | None = Field(default=None, max_length=4096)
+    expected_source: ExpectedSource | None = None
+    verified_expected: str | None = Field(default=None, max_length=4096)
+    verify_basis: str | None = Field(default=None, max_length=200)
+    conflict_status: ConflictStatus | None = None
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, CaseSpec):
+            return (self.name, self.stdin, self.expected) == (other.name, other.stdin, other.expected)
+        return NotImplemented
 
 
 def python_literal_input(code: str) -> str | None:
@@ -127,6 +141,11 @@ class CaseResult(BaseModel):
     stderr: str = ""
     exit_code: int | None = None
     phase: Literal["compile", "run"] | None = None
+    raw_expected: str | None = None
+    expected_source: ExpectedSource | None = None
+    verified_expected: str | None = None
+    verify_basis: str | None = None
+    conflict_status: ConflictStatus | None = None
 
 
 class PythonCheck(BaseModel):
@@ -284,7 +303,10 @@ def run_case_matrix(run_once, test: PythonTest) -> PythonCheck:
             return one.model_copy(update={"case_results": results})
         results.append(CaseResult(name=name, status=one.status, stdin=case.stdin,
                                   expected=case.expected, stdout=one.stdout, stderr=one.stderr,
-                                  exit_code=one.exit_code, phase=one.phase))
+                                  exit_code=one.exit_code, phase=one.phase,
+                                  raw_expected=case.raw_expected, expected_source=case.expected_source,
+                                  verified_expected=case.verified_expected, verify_basis=case.verify_basis,
+                                  conflict_status=case.conflict_status))
         if one.status == "limit" or one.phase == "compile":
             return one.model_copy(update={"case_results": results})
 

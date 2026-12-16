@@ -31,6 +31,27 @@ class MistakeMemoryTests(unittest.TestCase):
     def record(self):
         collect_mistakes(self.settings, self.view, "print(___1___)")
 
+    def test_partial_conflict_filters_slots_and_preserves_compile_evidence(self):
+        self.evidence["expectation_conflicts"] = [{"index": 1}]
+        self.runs[0].update(status="failed", syntax=True)
+        self.runs[1].update(label="单空编译对照", status="mismatch")
+        self.runs.append(dict(status="mismatch", compared=[2], label="单空替换"))
+        self.runs.append(dict(status="mismatch", cases=[
+            dict(status="passed", expected="2", expected_source="user"),
+            dict(status="mismatch", expected="99", expected_source="model")]))
+        self.evidence["blanks"].append(dict(self.row, id=2, supporting_run=2,
+                                             comparison_runs=[2], recovered_cases=[1]))
+        self.view["cards"].append(dict(self.card, id=2))
+        self.evidence["sample_conflicts"] = [{"index": 0}]
+        args = dict(request_id="mixed", reply="```python\nprint(2, 2)\n```")
+        collect_mistakes(self.settings, self.view, "print(___1___, ___2___)", **args)
+        self.assertFalse(self.path.exists())
+        del self.evidence["sample_conflicts"]
+        for _ in range(2):
+            collect_mistakes(self.settings, self.view, "print(___1___, ___2___)", **args)
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("SELECT slot FROM mistakes").fetchall(), [(1,)])
+
     def test_edit_categories(self):
         for old, new, expected in [
             ("i--;", "i++;", "direction"), ("++p", "--p", "direction"),

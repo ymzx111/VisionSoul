@@ -172,7 +172,8 @@ def parse_generated_code_or_infer(text: str) -> tuple[str, str]:
         normalized = text.replace("\r\n", "\n")
         if FILE_DECLARATION.search(normalized):
             raise
-        blocks = list(FENCE_BLOCK.finditer(normalized))
+        blocks = [b for b in FENCE_BLOCK.finditer(normalized)
+                  if b["language"].strip().lower() not in {"visionsoul-cases", "visionsoul-verifier"}]
         if len(blocks) != 1:
             raise strict_error
         block = blocks[0]

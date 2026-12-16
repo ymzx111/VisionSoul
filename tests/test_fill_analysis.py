@@ -1745,10 +1745,10 @@ int main(void) {
         _, fixed = review_integer_cases(reply, test, {"计算与统计口径": "小写字母转大写，统计数字与元音个数"})
         self.assertIn("元音个数: 2", fixed.cases[0].expected)
 
-        reply2 = '```visionsoul-cases\n[{"name":"c2","stdin":"5\\n3 9 2 7 1\\n","expected":"提示: 排序后最小值: 1\\n排序后最大值: 9\\n偶数下标元素之和: 6\\n"}]\n```'
-        test2 = PythonTest(cases=[CaseSpec(name="c2", stdin="5\n3 9 2 7 1\n", expected="提示: 排序后最小值: 1\n排序后最大值: 9\n偶数下标元素之和: 6\n")])
-        _, fixed2 = review_integer_cases(reply2, test2, {"计算与统计口径": "升序选择排序，统计偶数下标元素之和"})
-        self.assertIn("偶数下标元素之和: 13", fixed2.cases[0].expected)
+        reply2 = '```visionsoul-cases\n[{"name":"c2","stdin":"5\\n3 9 2 7 1\\n","expected":"提示: 排序后最小值: 1\\n排序后最大值: 9\\n排序后偶数下标元素之和: 6\\n"}]\n```'
+        test2 = PythonTest(cases=[CaseSpec(name="c2", stdin="5\n3 9 2 7 1\n", expected="提示: 排序后最小值: 1\n排序后最大值: 9\n排序后偶数下标元素之和: 6\n")])
+        _, fixed2 = review_integer_cases(reply2, test2, {"计算与统计口径": "先升序选择排序，再统计排序后偶数下标元素之和"})
+        self.assertIn("排序后偶数下标元素之和: 13", fixed2.cases[0].expected)
 
     def test_raw_c_slots_accepts_anchor_subfragment_and_wraps_ref_shell(self):
         from app.services.photo_fill import parse_photo_fill

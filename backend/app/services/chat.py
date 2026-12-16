@@ -317,13 +317,16 @@ class ChatService:
                         photo_turns = self.store.recent_image_turns(target)
                     photo_numbers = topic_photo_numbers(photo_turns, photos)
                     multi_photo = len(photo_numbers) >= 2
+                    # 编程题讲解模式（非视频）下，1~2 张图片默认高清首读；3 张及以上、普通聊天、普通做题与视频保持原有策略。
+                    high_first_read = bool(explain_code and not attached_video and 1 <= len(photos) <= 2)
                     photo_parts = []
                     prior_ids = []
                     for photo in photos:
                         if multi_photo:
                             idx = photo_numbers[photo]
                             photo_parts.append({"type": "text", "text": f"图{idx}"})
-                        photo_parts.append(image_part(photo, self.settings, code_reading=explain_code))
+                        photo_parts.append(image_part(photo, self.settings, code_reading=explain_code,
+                                                      high_detail=high_first_read))
                     if photo_turns:
                         prior_photos = remembered_photos(photo_turns, self.settings, photos, photo_numbers=photo_numbers,
                                                          sent_ids=prior_ids)
@@ -559,10 +562,20 @@ class ChatService:
                             and (_missed_code_slots(result.answer, message)
                                  or any(has_faint_end_labels(pid, self.settings) for pid in photos))
                         )
-                        review_photo = bool(photo_explanation and not attached_video
-                            and self.settings.deepseek_image_detail != "high"
-                            and (missed_slots or (photo_fill_detected and (photo_fill is None or photo_fill.problem or photo_fill.uncertain))
-                                 or visual_review_request(result.answer, message)[0]))
+                        already_high = bool(high_first_read or self.settings.deepseek_image_detail == "high")
+                        review_photo = False
+                        if photo_explanation and not attached_video:
+                            visual_blocker = visual_review_request(result.answer, message)[0]
+                            if already_high:
+                                # A targeted recovery of missing evidence shares the one delivery retry.
+                                # Never retry a complete high-detail answer just for a style difference.
+                                review_photo = bool(
+                                    (photo_fill and photo_fill.answers and photo_fill.uncertain)
+                                    or (visual_blocker and not last_delivered_source([result.answer])[0])
+                                )
+                            else:
+                                review_photo = bool(missed_slots or visual_blocker or
+                                    (photo_fill_detected and (not photo_fill or photo_fill.problem or photo_fill.uncertain)))
                         incomplete_photo = False
                         if source_delivery:
                             try:
@@ -580,7 +593,12 @@ class ChatService:
                             reminder = explanation_retry(problem) if problem else None
                             if incomplete_photo:
                                 reminder = "上次回复截断。请精简讲解，重新完整输出填空资料、修正版源码和可运行的自测样例，闭合全部代码块。"
-                            if photo_explanation and photo_fill and photo_fill.problem:
+                            non_blocking_skeleton_diff = (
+                                already_high and photo_fill is not None and not photo_fill.blocked
+                                and photo_fill.problem == "参考片段代入后与修正版的骨架语句不一致。"
+                                and bool(photo_fill.answers) and not photo_fill.missing and not photo_fill.uncertain
+                            )
+                            if photo_explanation and photo_fill and photo_fill.problem and (reminder or not non_blocking_skeleton_diff):
                                 reminder = ((reminder + "\n" if reminder else "") + "图片填空自检未通过：" + photo_fill.problem
                                             + "重新逐字核对图片的骨架、空位与原答，参考片段只能写在 references；"
                                             "原答骨架保留题面语句，完整修正版同时修复空外错误。重新输出完整交付。")
@@ -606,7 +624,16 @@ class ChatService:
                         if reminder == INPUT_SAMPLE_RETRY and file_example_needed(result.answer):
                             reminder = None  # Repair metadata once, below, also for video replies.
                         if (photo_explanation and photo_fill and photo_fill.language == "c"
-                                and not attached_video and self.settings.deepseek_image_detail != "high"):
+                                and not attached_video
+                                and sum(1 for s in photo_fill.answers.values()
+                                        if re.fullmatch(r"\d+|[<>]", str(s).strip())) >= 2):
+                            if not already_high:
+                                review_photo = True
+                            reminder = (reminder or "") + (
+                                "\n上次将多个空位抠成了孤立数字或单个符号，把可能写错的运算符（如 /、%、/=、%=、<、<=、>）留在了模板外。"
+                                "请改用 raw_source 整行原码模式，完整保留每条带 // 填空题 标号的整行学生原答，并在 references 中给出整行修正语句。")
+                        if (photo_explanation and photo_fill and photo_fill.language == "c"
+                                and not attached_video and not already_high):
                             # A threshold and a remainder test can both be internally
                             # consistent after OCR silently changes a digit or adds '='.
                             snippets = list(photo_fill.answers.values())
@@ -620,11 +647,6 @@ class ChatService:
                                 reminder = (reminder or "") + (
                                     "\n当前仅识别到部分非连续空号，请放大逐行核对所有行尾圈号与编号，补齐遗漏的空位及原答；"
                                     "若原图本身确实为非连续编号，则按实保留。")
-                            if sum(1 for s in snippets if re.fullmatch(r"\d+|[<>]", str(s).strip())) >= 2:
-                                review_photo = True
-                                reminder = (reminder or "") + (
-                                    "\n上次将多个空位抠成了孤立数字或单个符号，把可能写错的运算符（如 /、%、/=、%=）留在了模板外。"
-                                    "请改用 raw_source 整行原码模式，完整保留每条带 // 填空题 标号的整行学生原答，并在 references 中给出整行修正语句。")
                             if (any(re.search(r"[<>]=?\s*\d{2,}\b", s) for s in snippets)
                                     and any(re.search(r"%\s*\d+\s*={1,2}\s*\d", s) for s in snippets)):
                                 review_photo = True

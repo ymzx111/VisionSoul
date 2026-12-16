@@ -32,7 +32,8 @@ from app.services.sandbox_output import (
 from app.services.source_files import CODE_REQUEST, DELIVERY_LANGUAGE_MESSAGE
 from app.services.sandbox_diagnostics import diagnose_run
 from app.services.photo_fill import grounded_photo_reply, pending_review, restored_photo_reply, verify_photo_fill
-from app.services.photo_cases import enrich_photo_cases, review_integer_cases
+from app.services.photo_cases import _serialize_cases_json, enrich_photo_cases, review_integer_cases, tag_case_sources
+from app.services.photo_verifier import run_verifier_for_cases, split_verifier_block
 from app.services.array_review import review_array_reply
 from app.services.file_row_check import requests_row_check
 from app.services.task_experience import ExperienceHit
@@ -341,7 +342,10 @@ def send_message(body: SendMessage, request: Request, service: Annotated[ChatSer
                         grounded_content = grounded_photo_reply(grounded_content, [], None)
                     service.store.save_explanation_result(body.request_id, stored, content=grounded_content)
                     fill = turn.get("_photo_fill")
-                    if fill and stored.get("fill_review_view") and (stored.get("python_check") or {}).get("status") == "passed":
+                    view = stored.get("fill_review_view")
+                    check_status = (stored.get("python_check") or {}).get("status")
+                    if fill and view and (check_status == "passed" or (
+                            check_status == "mismatch" and view["evidence"].get("expectation_conflicts"))):
                         collect_mistakes(service.settings, stored["fill_review_view"], fill.template,
                                          request_id=body.request_id, reply=grounded_content or "",
                                          video_id=turn.get("video_id"))
@@ -373,11 +377,13 @@ def deliver_message(body: SendMessage, request: Request, service: ChatService) -
                 return turn
         elif not (turn.get("_source_delivery") or turn["image_id"] or turn["video_id"] or CODE_REQUEST.search(body.message)):
             return turn
-        manual_test = body.python_test or PythonTest()
+        manual_test = tag_case_sources(body.python_test or PythonTest(), default_source="user")
         repair_task = turn["user_message"]["content"]
         original_task = turn.get("_original_task") or ""
         if turn.get("_task_anchor"):
             repair_task = f"原题约束：{turn['_task_anchor']}\n本轮要求：{repair_task}"
+        reply, verifier_code, verifier_skip = split_verifier_block(reply)
+        turn["assistant_message"]["content"] = reply
         _, model_test = split_model_cases(reply)
         output_name = declared_text_output(reply)
         workspace = service.settings.local_source_workspace
@@ -404,9 +410,23 @@ def deliver_message(body: SendMessage, request: Request, service: ChatService) -
         requires_file |= require_row_acceptance
         sample_has_stdin = any(case.stdin.strip() for case in model_test.cases)
         photo_fill = turn.get("_photo_fill")
+        verifier_budget_used = 0
+        verifier_meta = None
         if photo_fill and not (requires_file or approved or output_name):
+            model_test = tag_case_sources(model_test, active_anchor, repair_task)
             reply, model_test = review_array_reply(reply, model_test, photo_fill)
             reply, model_test = review_integer_cases(reply, model_test, active_anchor)
+            if verifier_code or verifier_skip:
+                model_test, verifier_budget_used, verifier_meta = run_verifier_for_cases(
+                    service.settings, verifier_code, model_test, photo_fill, skip_reason=verifier_skip
+                )
+                if verifier_meta and verifier_meta.get("corrected_cases"):
+                    from app.services.source_files import FENCE_BLOCK as _FENCE
+                    case_block = next((b for b in _FENCE.finditer(reply) if b["language"].lower() == "visionsoul-cases"), None)
+                    if case_block:
+                        reply = (reply[:case_block.start("code")]
+                                 + _serialize_cases_json(model_test.cases) + "\n"
+                                 + reply[case_block.end("code"):])
             turn["assistant_message"]["content"] = reply
         if photo_fill and photo_fill.answers and not (requires_file or approved or output_name):
             model_test = enrich_photo_cases(model_test, active_anchor)
@@ -422,7 +442,9 @@ def deliver_message(body: SendMessage, request: Request, service: ChatService) -
                 return run(test)
             photo_compared = True
             check, photo_review = verify_photo_fill(service.settings, photo_fill, test, run, task,
-                                                    video_reply=reply if turn.get("video_id") else "")
+                                                    video_reply=reply if turn.get("video_id") else "",
+                                                    budget_used=verifier_budget_used,
+                                                    verifier_meta=verifier_meta)
             return check
 
         def show_approved_file(check: PythonCheck, mode: str) -> PythonCheck:

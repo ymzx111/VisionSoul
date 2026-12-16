@@ -184,8 +184,17 @@ def compact_review(report, source, references, *, corrected=None, provisional_id
     if report.get("status") == "limit" and not cards:
         parts.append("原答与参考版均触发运行资源上限（可能存在死循环或递归缺少终止条件），请重点核对循环推进与递归终止边界")
     if corrected is not None:
-        parts.append("修正版用例通过" if corrected["status"] == "passed" else "修正版尚未通过全部对照")
-        if corrected["status"] == "mismatch" and any(
+        conflicts = report.get("expectation_conflicts") or []
+        sample_conflicts = report.get("sample_conflicts") or []
+        if corrected["status"] == "passed":
+            parts.append("修正版用例通过")
+        elif conflicts:
+            parts.append("自测预期待核对（修正版输出与未核实的模型预期不符）")
+        else:
+            parts.append("修正版尚未通过全部对照")
+        if sample_conflicts:
+            parts.append("题面样例与本地核算存在差异，已保留原样例供复核")
+        if corrected["status"] == "mismatch" and not conflicts and any(
             old.get("status") == new.get("status") == "mismatch"
             and old.get("stdin") == new.get("stdin") and old.get("expected") == new.get("expected")
             and old.get("actual") == new.get("actual") and not (old.get("actual") or "").endswith("…")

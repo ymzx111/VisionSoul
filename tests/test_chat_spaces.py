@@ -143,7 +143,7 @@ class ChatSpaceTests(unittest.TestCase):
                 self.assertIs(reviewed[0], parts[0])
                 self.assertTrue(all(call.kwargs["high_detail"] for call in image.call_args_list))
 
-    def test_counter_two_screens_selective_review_and_wasi(self):
+    def test_counter_two_screens_targeted_review_and_wasi(self):
         refs = {**COUNTER_ANSWERS, "5": "lower"}
         code = COUNTER_TEMPLATE
         for k, v in refs.items():
@@ -179,7 +179,7 @@ class ChatSpaceTests(unittest.TestCase):
             view = response.json()["local_source"]["fill_review_view"]
             self.assertTrue(api.post("/api/chat/messages", json=request).json()["replayed"])
         self.assertEqual(len(self.calls), 2)
-        for call, details in zip(self.calls, (["low", "low"], ["low", "high"])):
+        for call, details in zip(self.calls, (["high", "high"], ["high", "high"])):
             parts = call["messages"][-1]["content"]
             self.assertEqual([p["image_url"]["detail"] for p in parts if p["type"] == "image_url"], details)
             self.assertEqual([p["text"] for p in parts if p.get("text", "").startswith("图")], ["图1", "图2"])
@@ -380,7 +380,7 @@ class ChatSpaceTests(unittest.TestCase):
             self.assertTrue(api.post("/api/chat/messages", json=request).json()["replayed"])
         self.assertEqual(len(self.calls), 1)
 
-    def test_uncertain_photo_upgrades_once_and_keeps_real_sandbox_and_replay(self):
+    def test_uncertain_photo_recovers_once_and_keeps_real_sandbox_and_replay(self):
         data = {"language": "c", "template": PHOTO_FILL_TEMPLATE, "answers": {"1": "&number"},
                 "uncertain": [2], "references": {"1": "&number", "2": "number * 2"}}
         request = self.photo_request(data)
@@ -397,13 +397,13 @@ class ChatSpaceTests(unittest.TestCase):
             replay = api.post("/api/chat/messages", json=request).json()
             self.assertTrue(replay["replayed"])
         self.assertEqual(len(self.calls), 2)
-        for call, detail in zip(self.calls, ("low", "high")):
+        for call, detail in zip(self.calls, ("high", "high")):
             images = [part for part in call["messages"][-1]["content"] if part["type"] == "image_url"]
             self.assertEqual(len(images), 1)
             self.assertEqual(images[0]["image_url"]["detail"], detail)
         self.assertIn("唯一一次按需高清复核", self.calls[1]["messages"][0]["content"])
 
-    def test_clear_photo_uses_one_low_request_and_format_repair_does_not_upgrade(self):
+    def test_clear_photo_uses_one_high_request_and_format_repair_keeps_detail(self):
         buffer = BytesIO()
         Image.new("RGB", (24, 24), "white").save(buffer, "PNG")
         image = save_image(buffer.getvalue(), self.settings).image_id
@@ -413,7 +413,7 @@ class ChatSpaceTests(unittest.TestCase):
         self.send(space="explain", image_id=image)
         self.assertEqual(len(self.calls), 3)
         self.assertEqual([call["messages"][-1]["content"][-1]["image_url"]["detail"] for call in self.calls],
-                         ["low", "low", "low"])
+                         ["high", "high", "high"])
 
     def test_marked_code_misclassified_as_inapplicable_gets_one_high_review(self):
         request = self.photo_request(dict(language="c", template=PHOTO_FILL_TEMPLATE,
@@ -426,7 +426,7 @@ class ChatSpaceTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["local_source"]["python_check"]["status"], "passed")
         self.assertEqual([c["messages"][-1]["content"][-1]["image_url"]["detail"]
-                          for c in self.calls], ["low", "high"])
+                          for c in self.calls], ["high", "high"])
 
     def test_photo_slot_review_is_bounded_and_skips_unrelated_images(self):
         buffer = BytesIO()
@@ -441,20 +441,22 @@ class ChatSpaceTests(unittest.TestCase):
         self.assertEqual(len(self.calls), 3)
         self.assertEqual(self.calls[-1]["messages"][-1]["content"][-1]["image_url"]["detail"], "high")
 
-    def test_incomplete_photo_reuses_low_detail_delivery_retry(self):
+    def test_incomplete_photo_reuses_high_detail_delivery_retry(self):
         buffer = BytesIO()
         Image.new("RGB", (24, 24), "white").save(buffer, "PNG")
         image = save_image(buffer.getvalue(), self.settings).image_id
         self.answers.extend(["```c\nint main(", EXPLAIN_SOURCE])
         self.send(space="explain", image_id=image)
         self.assertEqual([call["messages"][-1]["content"][-1]["image_url"]["detail"]
-                          for call in self.calls], ["low", "low"])
+                          for call in self.calls], ["high", "high"])
 
     def test_shifted_uncertain_review_keeps_complete_first_delivery(self):
         payload = dict(language="c", template=PHOTO_FILL_TEMPLATE,
                        answers={"1":"&number","2":"number"}, uncertain=[],
                        references={"1":"&number","2":"number * 2"})
         request = self.photo_request(payload)
+        # Exercise the selective low-to-high fallback with three attachments.
+        request["image_ids"].extend(save_image(page, self.settings).image_id for page in counter_screens())
         shifted = dict(payload, template=PHOTO_FILL_TEMPLATE.replace("[1]", "[6]").replace("[2]", "[7]"),
                        answers={}, uncertain=[6,7], references={"6":"&number","7":"number * 2"})
         self.answers.append("[图片填空]" + json.dumps(shifted) + "\n" + EXPLAIN_SOURCE)
@@ -488,7 +490,7 @@ class ChatSpaceTests(unittest.TestCase):
         result = self.send(space="explain", image_id=image)
         self.assertIn("[文件名:", result["assistant_message"]["content"])
         self.assertEqual(len(self.calls), 2)
-        self.assertEqual(self.calls[0]["messages"][-1]["content"][-1]["image_url"]["detail"], "low")
+        self.assertEqual(self.calls[0]["messages"][-1]["content"][-1]["image_url"]["detail"], "high")
         self.assertEqual(self.calls[1]["messages"][-1]["content"][-1]["image_url"]["detail"], "high")
         self.send(space="explain", image_id=image)
         self.assertEqual(len(self.calls), 3)
@@ -502,7 +504,7 @@ class ChatSpaceTests(unittest.TestCase):
         self.assertEqual(len(self.calls), 1)
         self.assertEqual(self.calls[0]["messages"][-1]["content"][-1]["image_url"]["detail"], "high")
 
-    def test_high_review_failure_preserves_low_result_without_another_call(self):
+    def test_high_review_failure_preserves_first_result_without_another_call(self):
         request = self.photo_request({"language": "c", "template": PHOTO_FILL_TEMPLATE, "answers": {"1": "&number"},
                                       "uncertain": [2], "references": {"1": "&number", "2": "number * 2"}})
         with patch.object(self.client, "complete", side_effect=[ModelReply(
@@ -590,9 +592,14 @@ class ChatSpaceTests(unittest.TestCase):
             replay = api.post("/api/chat/messages", json=request).json()
             self.assertEqual(replay["assistant_message"]["content"], content)
             cards = replay["local_source"]["fill_review_view"]["cards"]
-            self.assertEqual([c["classification"] for c in cards], ["candidate", "candidate"])
-            self.assertTrue(all("ai_context" not in c for c in cards))
-            self.assertIsNone(api.get("/api/chat/review-preview").json())
+            evidence = replay["local_source"]["fill_review_view"]["evidence"]
+            self.assertEqual([r["status"] for r in evidence["runs"]],
+                             ["mismatch", "passed", "mismatch", "mismatch", "passed"])
+            self.assertEqual([r["cases"][0]["actual"].strip() for r in evidence["runs"]], ["4", "2", "3", "3", "2"])
+            self.assertEqual([c["classification"] for c in cards], ["located", "located"])
+            self.assertEqual(cards[0].get("ai_context"), why)
+            self.assertNotIn("ai_context", cards[1])
+            self.assertIsNotNone(api.get("/api/chat/review-preview").json())
             self.assertEqual(len(self.calls), 1)
 
     def setUp(self):

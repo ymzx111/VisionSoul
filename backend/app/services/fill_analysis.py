@@ -198,12 +198,19 @@ def run_summary(label: str, changes: list[int], result: PythonCheck, elapsed_ms:
         "label": label, "changed": changes, "status": result.status, "phase": result.phase,
         "detail": result.detail, "elapsed_ms": elapsed_ms, "diagnostic": preview(result.stderr, 900),
         "exit_code": result.exit_code,
-        "cases": [{"name": row.name, "status": row.status, "stdin": preview(row.stdin, 800),
+        "cases": [{
+                   "name": row.name, "status": row.status, "stdin": preview(row.stdin, 800),
                    "actual": preview(row.stdout, 1200), "expected": None if row.expected is None else preview(row.expected, 1200),
                    "diagnostic": preview(row.stderr, 800), "exit_code": row.exit_code,
                    "phase": row.phase or ("run" if row.exit_code is not None else None),
                    "difference": output_difference(row.stdout, row.expected)
-                   if row.status == "mismatch" and row.expected is not None else None}
+                   if row.status == "mismatch" and row.expected is not None else None,
+                   **({"raw_expected": preview(row.raw_expected, 1200)} if row.raw_expected is not None else {}),
+                   **({"expected_source": row.expected_source} if row.expected_source is not None else {}),
+                   **({"verified_expected": preview(row.verified_expected, 1200)} if row.verified_expected is not None else {}),
+                   **({"verify_basis": row.verify_basis} if row.verify_basis is not None else {}),
+                   **({"conflict_status": row.conflict_status} if row.conflict_status is not None else {}),
+                   }
                   for row in cases],
     }
 
