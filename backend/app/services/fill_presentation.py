@@ -19,10 +19,34 @@ def labels(numbers):
 _DIFF_TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[A-Za-z_]\w*|\d+(?:\.\d+)?|==|!=|<=|>=|\+\+|--|&&|\|\||<<|>>|\+=|-=|\S')
 
 
+def _strip_trailing_c_comment(text: str) -> str:
+    """安全剥离参考片段尾部的行内 // 说明注释，不误伤字符串字面量内的 //。"""
+    in_quote = ""
+    escaped = False
+    for idx, ch in enumerate(text):
+        if escaped:
+            escaped = False
+            continue
+        if ch == "\\" and in_quote:
+            escaped = True
+            continue
+        if in_quote:
+            if ch == in_quote:
+                in_quote = ""
+            continue
+        if ch in ('"', "'"):
+            in_quote = ch
+        elif ch == "/" and idx + 1 < len(text) and text[idx + 1] == "/":
+            return text[:idx].rstrip()
+    return text
+
+
 def _minimal_change(answer: str, reference: str) -> str:
     """提取原答与参考片段之间发生变化的最小代码差异（如 upper → lower），无公共前后缀时保持完整对照。"""
     old_text = answer.strip()
     new_text = reference.strip()
+    if "//" not in old_text and "//" in new_text:
+        new_text = _strip_trailing_c_comment(new_text)
     # 若参考片段包含多行但首行与原答结构相近（如模型顺带补了后续输出行），仅对比对应行。
     if "\n" not in old_text and "\n" in new_text:
         first_line = new_text.splitlines()[0].strip()
@@ -157,6 +181,8 @@ def compact_review(report, source, references, *, corrected=None, provisional_id
                 and row["id"] in references and row["answer"].strip() == references[row["id"]].strip()]
     if retained:
         parts.append(f"第 {labels(retained)} 空与参考一致，未单独验证")
+    if report.get("status") == "limit" and not cards:
+        parts.append("原答与参考版均触发运行资源上限（可能存在死循环或递归缺少终止条件），请重点核对循环推进与递归终止边界")
     if corrected is not None:
         parts.append("修正版用例通过" if corrected["status"] == "passed" else "修正版尚未通过全部对照")
         if corrected["status"] == "mismatch" and any(

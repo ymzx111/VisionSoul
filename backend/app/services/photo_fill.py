@@ -46,11 +46,16 @@ IMAGE_FILL_TASK += (
     "读入校验不算错答；平均值须计入首项，避免整数除法，独立核算小数。"
     "\nC 填空题原答只在转写资料里保留。交付源码必须代入 references，不能按‘保留原答’要求交付错码。"
     "有标准输入时必附 visionsoul-cases，按题意独立手算每行 expected，不得照抄原答输出；单个整数的字段分隔符写空白。"
-    "\n已作答的 C 行尾单空题采用原码模式，优先于前述片段规则。JSON 首先写 raw_source 代替 template，"
+    "\n已作答的 C 行尾单空题必须采用原码模式，严禁把单个数字（如 2、1）或孤立符号抠作空位而把运算符（/、%、/=、%=、<、>）留在模板外。"
+    "JSON 首先写 raw_source 代替 template，"
     "完整照抄学生代码及 // 填空题① 等标记，禁止提前改正格式符、运算符和类型。"
     "然后列 visible_ids、anchors 和 uncertain，answers 可省略，由本机按标号提取。"
     "最后 references 逐号给出修正后的完整标号行，正确行照抄。特别核对 printf 引号中的原始占位符与实参类型。"
     "空白、同行多空或行内占位题仍按原协议。"
+    "\n独立判断题意与排序方向：必须以输出标签和变量语义为准（如输出 a[0] 为最小值、a[n-1] 为最大值或使用 min_i 时为升序，反之降序），"
+    "严禁顺着学生可能写反的 < / > 倒推题意。原样保留 printf 提示语中的中英文冒号与空格，references 中不要附带 // 说明注释。"
+    "\n设计 visionsoul-cases 时优先使用 3～4 个小整数或 3～5 个字符的极简非对称输入，填写 expected 前必须按修正版逐行演算每一项输出，严禁估算。"
+    "\n涉及递归函数时须核查终止条件是否覆盖全部递推落点（如含 f(n-2) 时须覆盖 n <= 1，不能只判 n == 0 导致无限递归），严禁把会无限递归或死循环的原答抄进 references 与修正版。"
 )
 PHOTO_FILL_LINE = re.compile(r"^[ \t]*\[图片填空\][ \t]*[:：]?[ \t]*", re.M)
 _SPACED_C_MARKER = re.compile(r"/\*\s*\[\s*([1-9]\d{0,2})\s*\]\s*\*/", re.ASCII)
@@ -1027,12 +1032,24 @@ def _raw_c_slots(data, source):
         witness = anchor.get("text") if isinstance(anchor, dict) else None
         if isinstance(witness, str) and witness.strip():
             original = _anchor_line(witness, key, "c")
-            if source_tokens(original, "c") != source_tokens(line, "c"):
+            orig_toks = source_tokens(original, "c")
+            line_toks = source_tokens(line, "c")
+            # 若 anchor 仅摘录了该行内的清晰子片段，或仅在末尾多补了一个分号，视为与原行一致（保留原行漏分号），不误标冲突。
+            is_subseq = bool(orig_toks) and any(
+                line_toks[i:i + len(orig_toks)] == orig_toks
+                for i in range(len(line_toks) - len(orig_toks) + 1)
+            )
+            only_trailing_semi = (
+                orig_toks[:-1] == line_toks and orig_toks[-1:] == [";"]
+            ) or (
+                line_toks[:-1] == orig_toks and line_toks[-1:] == [";"]
+            )
+            if orig_toks != line_toks and not is_subseq and not only_trailing_semi:
                 # A separately numbered original format outranks a copy of the solution.
                 if (_END_LABEL.search(witness) and _print_key(line)
                         and _print_key(original) == _print_key(line)
                         and isinstance(refs.get(key), str)
-                        and source_tokens(refs[key], "c") == source_tokens(line, "c")):
+                        and source_tokens(refs[key], "c") == line_toks):
                     line = original
                 else:
                     conflicts.append(int(key))
@@ -1040,9 +1057,16 @@ def _raw_c_slots(data, source):
         ref = refs.get(key)
         if isinstance(ref, str) and ref.strip():
             ref = _END_LABEL.sub("", ref).strip()
-            condition = re.fullmatch(r"if\s*\((.*)\)", line)
-            if condition and not re.match(r"if\s*\(", ref):
+            if re.fullmatch(r"if\s*\((.*)\)", line) and not re.match(r"if\s*\(", ref):
                 ref = f"if({ref})"
+            elif re.fullmatch(r"else\s+if\s*\((.*)\)", line) and not re.match(r"else\s+if\s*\(", ref):
+                ref = f"else if({ref})"
+            elif re.fullmatch(r"while\s*\((.*)\)", line) and not re.match(r"while\s*\(", ref):
+                ref = f"while({ref})"
+            elif re.fullmatch(r"return\s+(.+);", line) and not re.match(r"return\b", ref):
+                ref = f"return {ref.rstrip(';')};"
+            elif (assign := re.fullmatch(r"(\{\s*)?([A-Za-z_]\w*(?:\[[^\]]+\])?(?:\.[A-Za-z_]\w*)?)\s*=\s*(.+);", line)) and "=" not in ref:
+                ref = f"{assign[1] or ''}{assign[2]} = {ref.rstrip(';')};"
             if source_tokens(line, "c") == source_tokens(ref, "c"):
                 ref = line
             replacements[key] = ref

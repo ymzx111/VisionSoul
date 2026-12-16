@@ -308,7 +308,15 @@ def analyze_fill(settings: Settings, language: Language, template: str, answers:
     changed_probes = {}
     line_probes = {}
     joint_probe = None
-    eligible = [blank.id for blank in blanks if blank.id in references and references[blank.id] != base[blank.id]]
+    def _norm_snippet(text: str) -> str:
+        # 仅在比较原答与参考是否实质相同时剥离尾部非字符串内单行注释并归一化空白，避免纯空格差异挤占预算。
+        cleaned = re.sub(r'(?m)(?<!:)//[^\r\n]*$', '', text) if language == "c" else text
+        return re.sub(r"\s+", "", cleaned)
+
+    eligible = [
+        blank.id for blank in blanks
+        if blank.id in references and _norm_snippet(references[blank.id]) != _norm_snippet(base[blank.id])
+    ]
     counterfactual_probes = {}
     # A passing reference program provides a controlled baseline even when the
     # original has several errors on one output line (or never terminates).
@@ -327,6 +335,18 @@ def analyze_fill(settings: Settings, language: Language, template: str, answers:
                 result, _, _ = run(reverted, f"空位 {number} 回退对照", [number])
                 if result.status in {"mismatch", "failed", "limit"}:
                     counterfactual_probes[number] = len(runs) - 1
+    limit_probes = {}
+    has_limit_stdout = bool((active.stdout or "").strip()) or any(
+        bool((row.stdout or "").strip()) for row in (active.case_results or ())
+    )
+    if (not counterfactual_probes and not video_lines and active.status == "limit"
+            and (baseline_index > 0 or not has_limit_stdout)
+            and not runs[baseline_index]["syntax"] and len(runs) < max_runs):
+        # 触发无输出死循环/无限递归超时（或修完编译错后超限）时，在剩余预算内逐空替换以实证摆脱超限的空位。
+        for number in eligible[:max_runs - len(runs)]:
+            test_result, _, _ = run({**base, number: references[number]}, f"空位 {number} 超限对照", [number])
+            if test_result.status in {"passed", "mismatch"} and not runs[-1]["syntax"]:
+                limit_probes[number] = len(runs) - 1
     if (not counterfactual_probes and failures and active.status in {"mismatch", "failed"}
             and not runs[baseline_index]["syntax"] and len(runs) < max_runs):
         remaining = max_runs - len(runs)
@@ -396,21 +416,35 @@ def analyze_fill(settings: Settings, language: Language, template: str, answers:
             status = "suspect"
             reason = "参考组合已通过；只将本空退回原答后，同组用例再次失败，说明本空原答对失败有独立影响。"
             hint = f"将 {short(answers[number])} 改为 {short(references[number])} 后复验。"
+        elif number in limit_probes:
+            supporting_run = limit_probes[number]
+            status = "suspect"
+            reason = "原答触发运行资源上限（如死循环）；单独替换本空后程序已能正常结束，实测证明本空导致超限。"
+            hint = f"将 {short(answers[number])} 改为 {short(references[number])} 后复验。"
         elif original.status in UNASSESSED:
             status = original.status
             reason = hint = UNASSESSED[status]
         elif syntax and blank_sites:
-            status = "suspect" if any(site["direct"] for site in blank_sites) or number in compile_probes else "unresolved"
-            reason = " ".join(
-                f'编译诊断指向答入后第 {site["line"]} 行第 {site["column"]} 列，此处落在本空。'
-                if site["direct"] else f'第 {site["line"]} 行的编译诊断与本空在同一行，可能涉及相邻语句。'
-                for site in blank_sites)
-            if number in compile_probes:
-                supporting_run = compile_probes[number]
-                probe = runs[supporting_run]
-                reason += (" 对照后本空的诊断未再出现，仍有其他编译错误。" if probe["syntax"]
-                           else " 单独代入本空参考后已能进入运行阶段。")
-            hint = "先核对括号、运算符和语句边界，再结合这一行所需的类型检查填写内容。"
+            same_as_ref = (
+                number in references
+                and _norm_snippet(answers[number]) == _norm_snippet(references[number])
+            )
+            if same_as_ref and number not in compile_probes:
+                status = "unresolved"
+                reason = "编译诊断落在本空附近，但本空原答与参考一致，报错可能来自空位外的括号或相邻语句。"
+                hint = "先核对空位外缺失的括号、分号或函数边界。"
+            else:
+                status = "suspect" if any(site["direct"] for site in blank_sites) or number in compile_probes else "unresolved"
+                reason = " ".join(
+                    f'编译诊断指向答入后第 {site["line"]} 行第 {site["column"]} 列，此处落在本空。'
+                    if site["direct"] else f'第 {site["line"]} 行的编译诊断与本空在同一行，可能涉及相邻语句。'
+                    for site in blank_sites)
+                if number in compile_probes:
+                    supporting_run = compile_probes[number]
+                    probe = runs[supporting_run]
+                    reason += (" 对照后本空的诊断未再出现，仍有其他编译错误。" if probe["syntax"]
+                               else " 单独代入本空参考后已能进入运行阶段。")
+                hint = "先核对括号、运算符和语句边界，再结合这一行所需的类型检查填写内容。"
         elif number in changed_probes and unique_recoveries[number]:
             supporting_run = changed_probes[number][0]
             recovered = unique_recoveries[number]
@@ -451,7 +485,7 @@ def analyze_fill(settings: Settings, language: Language, template: str, answers:
         classification = "unverified"
         if status == "matches":
             classification = "matches"
-        elif number in compile_probes or number in counterfactual_probes or status == "line_fixed":
+        elif number in compile_probes or number in counterfactual_probes or number in limit_probes or status == "line_fixed":
             classification = "located"
         elif number in changed_probes and unique_recoveries[number] and status == "suspect":
             classification = "located"

@@ -138,6 +138,55 @@ def _array_statistics_cases(test, anchor):
     return cases
 
 
+def _string_transform_cases(test, anchor):
+    """Independently recompute upper/lower conversion + digit & vowel count contracts."""
+    rule = str(anchor.get("计算与统计口径", "")) + " " + str(anchor.get("异常与边界规则", ""))
+    to_upper = bool(re.search(r"小写.{0,6}转.{0,4}大写", rule))
+    to_lower = bool(re.search(r"大写.{0,6}转.{0,4}小写", rule))
+    if to_upper == to_lower or "数字" not in rule or "元音" not in rule:
+        return None
+    pattern = re.compile(
+        r"([^\n]*转换结果[：:] *)([^\r\n]+)(\n[^\n]*数字个数[：:] *)\d+(\n[^\n]*元音个数[：:] *)\d+(\n?)"
+    )
+    cases = []
+    for case in test.cases:
+        s = case.stdin.strip()
+        match = pattern.fullmatch(case.expected or "")
+        if not s or any(ch.isspace() for ch in s) or not s.isascii() or not match:
+            return None
+        conv = s.upper() if to_upper else s.lower()
+        digits = sum("0" <= ch <= "9" for ch in conv)
+        vowels = sum(ch.upper() in "AEIOU" for ch in conv)
+        expected = f"{match[1]}{conv}{match[3]}{digits}{match[4]}{vowels}{match[5]}"
+        cases.append(case.model_copy(update={"expected": expected}))
+    return cases or None
+
+
+def _sorted_even_idx_cases(test, anchor):
+    """Independently recompute sorted array min/max + even-index sum contracts."""
+    rule = str(anchor.get("计算与统计口径", ""))
+    if "偶数下标" not in rule or not re.search(r"升序|降序", rule):
+        return None
+    desc = "降序" in rule and "升序" not in rule
+    pattern = re.compile(
+        r"([^\n]*最小值[：:] *)-?\d+(\n[^\n]*最大值[：:] *)-?\d+(\n[^\n]*偶数下标[^\n]*[：:] *)-?\d+(\n?)"
+    )
+    cases = []
+    for case in test.cases:
+        match = pattern.fullmatch(case.expected or "")
+        fields = case.stdin.split()
+        if not match or not fields or not all(re.fullmatch(r"-?\d{1,6}", x) for x in fields):
+            return None
+        n, *values = map(int, fields)
+        if not 1 <= n <= 50 or len(values) != n:
+            return None
+        arr = sorted(values, reverse=desc)
+        even_sum = sum(arr[0::2])
+        expected = f"{match[1]}{min(arr)}{match[2]}{max(arr)}{match[3]}{even_sum}{match[4]}"
+        cases.append(case.model_copy(update={"expected": expected}))
+    return cases or None
+
+
 def review_integer_cases(reply, test, anchor):
     """Recompute only model-generated integer cases before running either program."""
     if not test.cases or test.approved_file:
@@ -145,10 +194,11 @@ def review_integer_cases(reply, test, anchor):
     block = next((b for b in FENCE_BLOCK.finditer(reply) if b["language"] == "visionsoul-cases"), None)
     if not block:
         return reply, test
-    if stats := _array_statistics_cases(test, anchor):
-        payload = json.dumps([c.model_dump() for c in stats], ensure_ascii=False)
-        return (reply[:block.start("code")] + payload + "\n" + reply[block.end("code"):],
-                test.model_copy(update={"cases":stats}))
+    for builder in (_array_statistics_cases, _string_transform_cases, _sorted_even_idx_cases):
+        if stats := builder(test, anchor):
+            payload = json.dumps([c.model_dump() for c in stats], ensure_ascii=False)
+            return (reply[:block.start("code")] + payload + "\n" + reply[block.end("code"):],
+                    test.model_copy(update={"cases": stats}))
     if not (spec := _integer_oracle(anchor)):
         return reply, test
     shape, operation = spec

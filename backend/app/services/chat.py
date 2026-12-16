@@ -13,6 +13,7 @@ from app.core.persona import PERSONA_ID, PERSONA_PROMPT, load_persona
 from app.services.chat_store import ChatConflict, ChatStore
 from app.services.deepseek import CodeOutputTruncated, DeepSeekClient, DeepSeekError, ModelReply, add_usage, check_code_output, image_part
 from app.services.file_row_check import requests_row_check
+from app.services.images import has_faint_end_labels
 from app.services.photo_fill import IMAGE_FILL_TASK, UNREADABLE, extract_photo_fill, looks_like_missing_photo_fill
 from app.services.sandbox_output import declared_text_output, python_text_output, c_text_output
 from app.services.task_experience import InputMode, experience_prompt, retrieve_experiences
@@ -553,8 +554,11 @@ class ChatService:
                         if photo_explanation:
                             answer, photo_fill, photo_fill_detected = extract_photo_fill(result.answer)
                             result = result.model_copy(update={"answer": answer})
-                        missed_slots = (photo_explanation and not attached_video and not photo_fill_detected
-                                        and _missed_code_slots(result.answer, message))
+                        missed_slots = (
+                            photo_explanation and not attached_video and not photo_fill_detected
+                            and (_missed_code_slots(result.answer, message)
+                                 or any(has_faint_end_labels(pid, self.settings) for pid in photos))
+                        )
                         review_photo = bool(photo_explanation and not attached_video
                             and self.settings.deepseek_image_detail != "high"
                             and (missed_slots or (photo_fill_detected and (photo_fill is None or photo_fill.problem or photo_fill.uncertain))
@@ -611,12 +615,32 @@ class ChatService:
                                 review_photo = True
                                 reminder = (reminder or "") + (
                                     "\n放大核对首尾圈码和每处前面的原句，防止整组编号偏移。若原图确实从中间开始，保留原号。")
+                            elif len(ids) >= 2 and ids[-1] <= 10 and ids != list(range(1, ids[-1] + 1)):
+                                review_photo = True
+                                reminder = (reminder or "") + (
+                                    "\n当前仅识别到部分非连续空号，请放大逐行核对所有行尾圈号与编号，补齐遗漏的空位及原答；"
+                                    "若原图本身确实为非连续编号，则按实保留。")
+                            if sum(1 for s in snippets if re.fullmatch(r"\d+|[<>]", str(s).strip())) >= 2:
+                                review_photo = True
+                                reminder = (reminder or "") + (
+                                    "\n上次将多个空位抠成了孤立数字或单个符号，把可能写错的运算符（如 /、%、/=、%=）留在了模板外。"
+                                    "请改用 raw_source 整行原码模式，完整保留每条带 // 填空题 标号的整行学生原答，并在 references 中给出整行修正语句。")
                             if (any(re.search(r"[<>]=?\s*\d{2,}\b", s) for s in snippets)
                                     and any(re.search(r"%\s*\d+\s*={1,2}\s*\d", s) for s in snippets)):
                                 review_photo = True
                                 reminder = (reminder or "") + (
                                     "\n逐字符重读比较阈值和取余条件。对照输出标签中的数字，单独数清余数后有几个等号。"
                                     "原答即便不能编译也逐字保留，修正只放入参考和修正版。")
+                            if any(
+                                "printf" in str(photo_fill.answers.get(n, ""))
+                                and re.search(r"%(?:\d*\.\d+|\d*)?[fFeEgG]\b", str(photo_fill.answers.get(n, "")))
+                                and str(photo_fill.answers.get(n, "")).strip() == str(photo_fill.references.get(n, "")).strip()
+                                for n in ids
+                            ):
+                                review_photo = True
+                                reminder = (reminder or "") + (
+                                    "\n逐字符核对 printf 引号内的格式符（区分 %d 与 %.2f/%f）及每个行尾圈号精确对应的代码行，"
+                                    "严禁将学生原答中的错误格式符或相邻行语句提前改写为参考答案。")
                         if review_photo:
                             reminder = (reminder + "\n" if reminder else "") + (
                                 "本轮是同一题图的唯一一次按需高清复核。只复核缺失的题面或存疑空位，"

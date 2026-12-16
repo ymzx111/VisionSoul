@@ -1728,5 +1728,67 @@ int main(void) {
         self.assertEqual(bare_fill.answers, {1: "a < b", 2: "a"})
 
 
+    def test_minimal_change_strips_trailing_c_comment_but_keeps_string_slashes(self):
+        from app.services.fill_presentation import _minimal_change
+        self.assertEqual(
+            _minimal_change("if(a[j] > a[j + 1])", "if(a[j] < a[j + 1]) // 降序"),
+            "> → <",
+        )
+        self.assertIn("http://a", _minimal_change('printf("http://a");', 'printf("http://b");'))
+
+    def test_review_integer_cases_recomputes_string_transform_and_sorted_even_idx(self):
+        from app.services.photo_cases import review_integer_cases
+        from app.services.python_sandbox import CaseSpec, PythonTest
+
+        reply = '```visionsoul-cases\n[{"name":"c1","stdin":"aB3e\\n","expected":"提示: 转换结果: AB3E\\n数字个数: 1\\n元音个数: 3\\n"}]\n```'
+        test = PythonTest(cases=[CaseSpec(name="c1", stdin="aB3e\n", expected="提示: 转换结果: AB3E\n数字个数: 1\n元音个数: 3\n")])
+        _, fixed = review_integer_cases(reply, test, {"计算与统计口径": "小写字母转大写，统计数字与元音个数"})
+        self.assertIn("元音个数: 2", fixed.cases[0].expected)
+
+        reply2 = '```visionsoul-cases\n[{"name":"c2","stdin":"5\\n3 9 2 7 1\\n","expected":"提示: 排序后最小值: 1\\n排序后最大值: 9\\n偶数下标元素之和: 6\\n"}]\n```'
+        test2 = PythonTest(cases=[CaseSpec(name="c2", stdin="5\n3 9 2 7 1\n", expected="提示: 排序后最小值: 1\n排序后最大值: 9\n偶数下标元素之和: 6\n")])
+        _, fixed2 = review_integer_cases(reply2, test2, {"计算与统计口径": "升序选择排序，统计偶数下标元素之和"})
+        self.assertIn("偶数下标元素之和: 13", fixed2.cases[0].expected)
+
+    def test_raw_c_slots_accepts_anchor_subfragment_and_wraps_ref_shell(self):
+        from app.services.photo_fill import parse_photo_fill
+        payload = json.dumps({
+            "version": 2,
+            "language": "c",
+            "raw_source": (
+                "#include <stdio.h>\nint main(){int l=0,r=3,m;\n"
+                "while(l < r) // 填空题①\n"
+                "{\n"
+                "    m = (l + r) / 2; // 填空题②\n"
+                "    l++;\n}\nreturn 0;}\n"
+            ),
+            "visible_ids": [1, 2],
+            "anchors": {
+                "1": {"line": 3, "text": "l < r"},
+                "2": {"line": 4, "text": "(l + r) / 2"},
+            },
+            "references": {"1": "l <= r", "2": "(l + r) / 2"},
+            "uncertain": [],
+        }, ensure_ascii=False)
+        parsed = parse_photo_fill(payload)
+        self.assertEqual(parsed.uncertain, frozenset())
+        self.assertEqual(parsed.answers[1], "while(l < r)")
+        self.assertEqual(parsed.references[1], "while(l <= r)")
+        self.assertEqual(parsed.references[2], "m = (l + r) / 2;")
+
+    def test_identical_answer_and_reference_not_located_on_outer_compile_error(self):
+        from app.services.fill_analysis import analyze_fill
+        from app.services.python_sandbox import CaseSpec, PythonTest
+        # 空位外多了一个右花括号，导致 Clang 在空 [1] 处报语法错，但空 [1] 原答与参考完全一致，绝不能误判为 located
+        template = "#include <stdio.h>\nint main(void) {\n}\n/*[1]*/\nreturn 0;\n"
+        ans = {1: 'printf("ok\\n");'}
+        refs = {1: 'printf("ok\\n");'}
+        test = PythonTest(cases=[CaseSpec(name="c1", stdin="", expected="ok\n")])
+        analysis = analyze_fill(self.settings, "c", template, ans, refs, test, "outer brace error")
+        row = analysis.report["blanks"][0]
+        self.assertNotEqual(row["classification"], "located")
+        self.assertEqual(row["classification"], "candidate")
+
+
 if __name__ == "__main__":
     unittest.main()

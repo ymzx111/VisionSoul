@@ -309,6 +309,22 @@ class ChatSpaceTests(unittest.TestCase):
         self.assertEqual(source.crop((0,0,100,100)).tobytes(), result.crop((0,0,100,100)).tobytes())
         self.assertLess(result.crop((135,0,240,100)).convert("L").getextrema()[0], 100)
 
+    def test_faint_suffixes_never_invade_adjacent_code_rows(self):
+        from app.services.images import code_image_bytes
+        from PIL import ImageDraw
+        source = Image.new("RGB", (320, 120), "white")
+        draw = ImageDraw.Draw(source)
+        # 相邻行距仅 18px，行高 10px，验证增强后行尾标记不跨入中间空白行与相邻行
+        for y in (20, 38, 56):
+            draw.rectangle((10, y, 100, y + 10), fill="black")
+        for y in (20, 56):
+            draw.rectangle((150, y, 210, y + 10), outline="#aaaaaa")
+        buf = BytesIO()
+        source.save(buf, format="PNG")
+        result = Image.open(BytesIO(code_image_bytes(buf.getvalue(), labels_only=True))).convert("L")
+        # 中间行 (y=38..48) 右侧区域必须保持纯白，不能被上下两行的增强标记侵入
+        self.assertEqual(result.crop((145, 38, 260, 48)).getextrema()[0], 255)
+
     def test_explanation_images_keep_configured_detail_and_only_enhance_high_review(self):
         from app.services.deepseek import image_part
         from app.services.images import find_image

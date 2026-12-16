@@ -146,9 +146,10 @@ def _enlarge_faint_labels(view):
     for i, (top, bottom, left, right, darkest) in enumerate(labels):
         center = (top + bottom)//2
         h = bottom-top
-        height = min(4*h, 2*center, 2*(gray.height-center),
-                     top-labels[i-1][1]+h-2 if i else 4*h,
-                     labels[i+1][0]-bottom+h-2 if i+1 < len(labels) else 4*h)
+        max_h = max(h + 2, round(h * 1.35))
+        height = min(max_h, 2*center, 2*(gray.height-center),
+                     top-labels[i-1][1]+h-2 if i else max_h,
+                     labels[i+1][0]-bottom+h-2 if i+1 < len(labels) else max_h)
         for size in range(height, h, -1):
             width = round((right-left)*size/h)
             y = center-size//2
@@ -161,6 +162,24 @@ def _enlarge_faint_labels(view):
             changed = True
             break
     return changed
+
+
+def has_faint_end_labels(image_id: str, settings: Settings) -> bool:
+    """只读检测图片是否存在分离的行尾浅色标记，用于拦截低细节首读漏报 [图片填空]。"""
+    found = find_image(image_id, settings)
+    if not found:
+        return False
+    path, _ = found
+    try:
+        with Image.open(path) as source:
+            if max(source.size) > 2400:
+                return False
+            oriented = ImageOps.exif_transpose(source).convert("RGBA")
+            white = Image.new("RGBA", oriented.size, "white")
+            white.alpha_composite(oriented)
+            return _enlarge_faint_labels(white.convert("RGB"))
+    except Exception:
+        return False
 
 
 def code_image_bytes(data: bytes, *, labels_only=False) -> bytes:
