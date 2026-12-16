@@ -343,11 +343,12 @@ def analyze_fill(settings: Settings, language: Language, template: str, answers:
                 if result.status in {"mismatch", "failed", "limit"}:
                     counterfactual_probes[number] = len(runs) - 1
     limit_probes = {}
-    has_limit_stdout = bool((active.stdout or "").strip()) or any(
-        bool((row.stdout or "").strip()) for row in (active.case_results or ())
+    has_silent_limit = (
+        any(row.status == "limit" and not (row.stdout or "").strip() for row in (active.case_results or ()))
+        or (not (active.case_results or ()) and not (active.stdout or "").strip())
     )
     if (not counterfactual_probes and not video_lines and active.status == "limit"
-            and (baseline_index > 0 or not has_limit_stdout)
+            and (baseline_index > 0 or has_silent_limit)
             and not runs[baseline_index]["syntax"] and len(runs) < max_runs):
         # 触发无输出死循环/无限递归超时（或修完编译错后超限）时，在剩余预算内逐空替换以实证摆脱超限的空位。
         for number in eligible[:max_runs - len(runs)]:

@@ -546,7 +546,7 @@ class ChatService:
                                               "同一行双空 printf 的两个 anchors 都写同一行原文，第一空为带引号格式串、第二空为整个输出表达式。"
                                               "原码模式的 if 行保留 if 和括号。按输出标签决定求最大还是最小，只在修正版更正方向。"
                                               "格式符只用一个 %。无标号的普通完整题仍按原要求处理。"
-                                              "若为 scanf 标准输入填空题，源码块后立即另起一个 ```visionsoul-cases 代码块，"
+                                              "若为标准输入编程题（包括 C 的 scanf 或 Python 的 input 完整题与填空题），源码块后立即另起一个 ```visionsoul-cases 代码块，"
                                               "内含严格 JSON 数组，每项仅有 name、stdin、expected 三个字符串字段，"
                                               "提供两组非空输入，换行写成转义字符，包含全部提示语，平均数题至少一组结果有小数。")
                         content = ([*prior_photos, {"type": "text", "text": photo_message}, *photo_parts]

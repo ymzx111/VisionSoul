@@ -39,7 +39,10 @@ TRUNCATED_CODE_MESSAGE = "因代码过长触发输出截断，已拦截残缺文
 TASK_CHECKLIST_FIELDS = ("输入来源与字段", "字段分隔符", "输入样例结构", "异常与边界规则", "计算与统计口径", "输出格式要求")
 TASK_CHECKLIST_LINE = re.compile(r"^[ \t]*\[题意核对\][ \t]*[:：]?[ \t]*", re.MULTILINE)
 INPUT_DELIMITERS = {"逗号", "空白", "换行", "制表符", "分号", "竖线", "混合", "固定宽度", "无"}
-SAMPLE_EVIDENCE = re.compile(r"^(?:题干|题面|题目|原题(?:样例|要求)?|用户(?:确认|说明|提供))\s*[：:]\s*\S")
+SAMPLE_EVIDENCE = re.compile(
+    r"^(?:(?:根据|按)\s*)?(?:(?:图\s*[1-9]\d*(?:\s*[、,与和]\s*图?\s*[1-9]\d*)*|图片|题图|截图)\s*)?"
+    r"(?:题干|题面|题目|原题(?:样例|要求)?|用户(?:确认|说明|提供)|题图|图片|截图|代码(?:输入|结构))\s*[：:]\s*\S"
+)
 INFER_FILENAMES = {"python": "main.py", "py": "main.py", "c": "main.c"}
 # 用户是否明确要代码；只在这类请求没有拿到源码时才提示，不打扰普通提问。
 CODE_REQUEST = re.compile(r"代码|源码|程序|写出|编写|补全|填空|实现|(?:Python|C\+\+|C语言)\s*(?:编程)?题", re.IGNORECASE)

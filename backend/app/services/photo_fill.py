@@ -46,14 +46,14 @@ IMAGE_FILL_TASK += (
     "读入校验不算错答；平均值须计入首项，避免整数除法，独立核算小数。"
     "\nC 填空题原答只在转写资料里保留。交付源码必须代入 references，不能按‘保留原答’要求交付错码。"
     "有标准输入时必附 visionsoul-cases，按题意独立手算每行 expected，不得照抄原答输出；单个整数的字段分隔符写空白。"
-    "\n已作答的 C 行尾单空题必须采用原码模式，严禁把单个数字（如 2、1）或孤立符号抠作空位而把运算符（/、%、/=、%=、<、>）留在模板外。"
+    "\n已作答的 C 或 Python 行尾单空题必须采用原码模式，严禁把单个数字（如 2、1）或孤立符号抠作空位而把运算符（/、//、%、/=、%=、<、>）留在模板外。"
     "JSON 首先写 raw_source 代替 template，"
-    "完整照抄学生代码及 // 填空题① 等标记，禁止提前改正格式符、运算符和类型。"
+    "完整照抄学生代码、原始缩进及 // 填空题① 或 # 填空题① 等标记，禁止提前改正格式符、运算符、冒号和类型。"
     "然后列 visible_ids、anchors 和 uncertain，answers 可省略，由本机按标号提取。"
     "最后 references 逐号给出修正后的完整标号行，正确行照抄。特别核对 printf 引号中的原始占位符与实参类型。"
     "空白、同行多空或行内占位题仍按原协议。"
     "\n独立判断题意与排序方向：必须以输出标签和变量语义为准（如输出 a[0] 为最小值、a[n-1] 为最大值或使用 min_i 时为升序，反之降序），"
-    "严禁顺着学生可能写反的 < / > 倒推题意。原样保留 printf 提示语中的中英文冒号与空格，references 中不要附带 // 说明注释。"
+    "严禁顺着学生可能写反的 < / > 倒推题意。原样保留 printf 与 print 提示语中的中英文冒号与空格，references 中不要附带 // 或 # 说明注释。"
     "\n设计 visionsoul-cases 时优先使用 3～4 个小整数或 3～5 个字符的极简非对称输入，填写 expected 前必须按修正版逐行演算每一项输出，严禁估算。"
     "\n涉及递归函数时须核查终止条件是否覆盖全部递推落点（如含 f(n-2) 时须覆盖 n <= 1 或 n <= 2，不能只判 n == 0 或 n == 1 导致无限递归），"
     "逐一核对二分查找分支方向（升序时 a[mid] < key 才令 left = mid + 1）与循环上界（如前 n 项和须 i <= n），严禁把错条件或死循环原答照抄进 references 与修正版。"
@@ -160,7 +160,12 @@ def _recover_end_labels(text: str, language: Language, answers: dict, data: dict
             continue
         start = text.rfind("\n", 0, label.start()) + 1
         code = text[start:label.start()].rstrip()
-        answer = value.strip()
+        if language == "python" and _is_python_blank_placeholder(code.strip()):
+            indent = code[:len(code) - len(code.lstrip(" \t"))]
+            edits.append((start, label.end(), indent + f"___{number}___"))
+            answers.pop(number, None)
+            continue
+        answer = _END_LABEL.sub("", value).strip() if language == "python" else value.strip()
         if language == "c" and code.strip().startswith("printf"):
             args = re.fullmatch(r'printf\s*\(\s*"([^"]*)"\s*,\s*(\w+)\s*\)\s*;', code.strip())
             # A quoted format slot is lifted after labels on real statements.
@@ -180,9 +185,25 @@ def _recover_end_labels(text: str, language: Language, answers: dict, data: dict
         hits = [m for m in re.finditer(pattern, code)
                 if start + m.start() not in interior and start + m.end() not in interior]
         marker = f"/*[{number}]*/" if language == "c" else f"___{number}___"
-        if len(hits) == 1:
+        refs_map = data.get("references")
+        py_ref = refs_map.get(number) if isinstance(refs_map, dict) else None
+        # Python 行尾标号题：若原答在标注行无法唯一命中（如重复数字、中英文冒号差异），
+        # 或参考答案是整行语句而原答仅截取片段，则安全提升为同粒度的整行空位并保留缩进。
+        py_full_stmt_ref = (
+            language == "python" and isinstance(py_ref, str) and py_ref.strip()
+            and _looks_like_python_full_stmt(py_ref.strip())
+            and _python_line_tokens(code.strip()) != _python_line_tokens(answer)
+        )
+        if len(hits) == 1 and not py_full_stmt_ref:
             hit = hits[0]
             edits.append((start, label.end(), code[:hit.start()] + marker + code[hit.end():]))
+        elif language == "python" and code.strip() and len(code.strip()) <= MAX_SNIPPET_LENGTH:
+            indent = code[:len(code) - len(code.lstrip(" \t"))]
+            line_body = code.strip()
+            answers[number] = line_body
+            if isinstance(refs_map, dict) and isinstance(py_ref, str) and py_ref.strip():
+                refs_map[number] = _wrap_python_ref(line_body, py_ref)
+            edits.append((start, label.end(), indent + marker))
         else:
             # The model sometimes writes the solution into the skeleton. Recover only
             # when replacing that exact reference reconstructs the original anchor.
@@ -622,6 +643,9 @@ def _normalize_c_nonsemantic(tokens: list[str]) -> list[str]:
 
 
 def _same_solution(reference: str, code: str, language: Language) -> bool:
+    if language == "python":
+        reference = reference.rstrip("\r\n") + "\n"
+        code = code.rstrip("\r\n") + "\n"
     expected, actual = source_tokens(reference, language), source_tokens(code, language)
     if expected == actual:
         return True
@@ -801,7 +825,7 @@ def skeleton_problem(data: dict, fill: PhotoFill, doubts: set[int], *, recovered
             anchor = anchors.get(str(blank.id))
             text = anchor.get("text") if isinstance(anchor, dict) else None
             if not isinstance(text, str):
-                if labelled and blank.id in fill.answers:
+                if labelled and (blank.id in fill.answers or (fill.language == "python" and not fill.answers)):
                     continue
                 doubts.add(blank.id)
                 continue
@@ -1194,6 +1218,225 @@ def _raw_c_slots(data, source):
     return source
 
 
+_PY_FALLBACK_TOKEN = re.compile(
+    r"""f?"(?:\\.|[^"\\])*"|f?'(?:\\.|[^'\\])*'|//|==|!=|<=|>=|\+=|-=|\*=|/=|\*\*|[A-Za-z_]\w*|\d+(?:\.\d+)?|[^\s]"""
+)
+_PY_FULL_STMT_HEAD = re.compile(
+    r"^(?:if|elif|else|for|while|def|return|print|break|continue|pass|import|from)\b"
+    r"|^[A-Za-z_]\w*(?:\s*\[[^\]]+\])?(?:\s*,\s*[A-Za-z_]\w*(?:\s*\[[^\]]+\])?)*\s*(?:\+=|-=|\*=|/=|//=|%=|=)(?!=)"
+)
+
+
+def _is_python_blank_placeholder(line: str) -> bool:
+    """仅将纯下划线或 ___n___ 占位识别为空白未填；合法的 pass 语句绝不视为空白。"""
+    stripped = line.strip()
+    if not stripped:
+        return True
+    if stripped == "pass":
+        return False
+    if re.fullmatch(r"_{2,}", stripped):
+        return True
+    if re.fullmatch(r"___[1-9]\d{0,2}___", stripped):
+        return True
+    return False
+
+
+def _looks_like_python_full_stmt(text: str) -> bool:
+    return bool(_PY_FULL_STMT_HEAD.match(text.strip()))
+
+
+def _python_line_tokens(text: str) -> tuple[str, ...]:
+    """用 tokenize 提取 Python 词元；学生代码有语法错（如缺冒号/未闭合引号）时优雅回退正则，不阻断整题。"""
+    body = text.strip()
+    if not body:
+        return ()
+    try:
+        toks = []
+        for tok in tokenize.generate_tokens(StringIO(body).readline):
+            if tok.type in (
+                tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE,
+                tokenize.INDENT, tokenize.DEDENT, tokenize.ENDMARKER, tokenize.ENCODING,
+            ):
+                continue
+            toks.append(tok.string)
+        return tuple(toks)
+    except (tokenize.TokenError, IndentationError, SyntaxError):
+        return tuple(_PY_FALLBACK_TOKEN.findall(body))
+
+
+def _strip_python_comment_preserving_strings(line: str) -> str:
+    """仅剥离字符串外真正的 Python # 注释，保护 // 整除与字符串/f-string 内的 #。"""
+    for tok in TEMPLATE_TOKEN["python"].finditer(line):
+        if tok[0].startswith("#"):
+            return line[:tok.start()].rstrip()
+    return line.rstrip()
+
+
+def _wrap_python_ref(line: str, ref: str) -> str:
+    """将片段级 Python 参考答案安全对齐到原行语句粒度，严禁拼出重复关键字或重复缩进。"""
+    leading = ref[:len(ref) - len(ref.lstrip(" \t"))]
+    cleaned = _strip_python_comment_preserving_strings(_END_LABEL.sub("", ref)).strip()
+    if not cleaned:
+        return ref
+    line_s = line.strip()
+    if re.match(r"^if\b", line_s) and not re.match(r"^(?:if|elif|else)\b", cleaned):
+        cleaned = f"if {cleaned.rstrip(':')}:"
+    elif re.match(r"^elif\b", line_s) and not re.match(r"^(?:if|elif|else)\b", cleaned):
+        cleaned = f"elif {cleaned.rstrip(':')}:"
+    elif re.match(r"^while\b", line_s) and not re.match(r"^while\b", cleaned):
+        cleaned = f"while {cleaned.rstrip(':')}:"
+    elif (m_for := re.match(r"^for\s+(.+?)\s+in\s+", line_s)) and not re.match(r"^for\b", cleaned):
+        cleaned = f"for {m_for[1]} in {cleaned.rstrip(':')}:"
+    elif (re.match(r"^return\b", line_s) and not re.match(r"^return\b", cleaned)
+          and "\n" not in cleaned and not re.match(r"^(?:if|elif|else|for|while|def)\b", cleaned)):
+        cleaned = f"return {cleaned}"
+    elif (m_assign := re.match(r"^([A-Za-z_]\w*(?:\[[^\]]+\])?)\s*=\s*(?!=)", line_s)) and not _looks_like_python_full_stmt(cleaned):
+        cleaned = f"{m_assign[1]} = {cleaned}"
+    return (leading + cleaned) if leading else cleaned
+
+
+def _raw_python_slots(data: dict, source: str) -> str:
+    """Python 专属原码空位提取：保留前导缩进，仅识别非字符串内的 # 行尾标号，支持已填/部分填/全空白。"""
+    refs = data.get("references") or {}
+    anchors = data.get("anchors") or {}
+    if not isinstance(refs, dict) or not isinstance(anchors, dict):
+        raise ValueError("原码空位资料无效")
+    answers, replacements, edits, conflicts = {}, {}, [], []
+    seen_keys: set[str] = set()
+    visible = data.get("visible_ids")
+    inventory = {str(n) for n in visible} if isinstance(visible, list) else set()
+
+    witnessed: dict[tuple[str, ...], list[str]] = {}
+    for number, anchor in anchors.items():
+        text = anchor.get("text") if isinstance(anchor, dict) else None
+        if isinstance(text, str) and (tag := _END_LABEL.search(text)) and tag[1].translate(_CIRCLED) == number:
+            witnessed.setdefault(_python_line_tokens(text[:tag.start()]), []).append(number)
+
+    for token in TEMPLATE_TOKEN["python"].finditer(source):
+        label = _END_LABEL.fullmatch(token[0]) if token[0].startswith("#") else None
+        if not label:
+            continue
+        key = label[1].translate(_CIRCLED)
+        start = source.rfind("\n", 0, token.start()) + 1
+        prefix = source[start:token.start()]
+        indent = prefix[:len(prefix) - len(prefix.lstrip(" \t"))]
+        line = prefix.strip()
+        matches = witnessed.get(_python_line_tokens(line), [])
+        if key not in inventory and len(matches) == 1 and matches[0] in inventory:
+            key = matches[0]
+        if key in seen_keys or len(line) > MAX_SNIPPET_LENGTH or len(seen_keys) >= MAX_BLANKS:
+            raise ValueError("原码行尾编号重复或作答范围不明确")
+        seen_keys.add(key)
+
+        ref_raw = refs.get(key)
+        ref_str = _wrap_python_ref(line, ref_raw) if isinstance(ref_raw, str) and ref_raw.strip() else ""
+
+        if _is_python_blank_placeholder(line):
+            if ref_str:
+                replacements[key] = ref_str.strip()
+            edits.append((start + len(indent), token.end(), f"___{key}___"))
+            continue
+
+        anchor = anchors.get(key)
+        witness = anchor.get("text") if isinstance(anchor, dict) else None
+        if isinstance(witness, str) and witness.strip():
+            original = _anchor_line(witness, key, "python")
+            orig_toks = _python_line_tokens(original)
+            line_toks = _python_line_tokens(line)
+            is_subseq = bool(orig_toks) and any(
+                line_toks[i:i + len(orig_toks)] == orig_toks
+                for i in range(len(line_toks) - len(orig_toks) + 1)
+            )
+            only_trailing_colon = (
+                orig_toks[:-1] == line_toks and orig_toks[-1:] == (":",)
+            ) or (
+                line_toks[:-1] == orig_toks and line_toks[-1:] == (":",)
+            )
+            if orig_toks and orig_toks != line_toks and not is_subseq and not only_trailing_colon:
+                conflicts.append(int(key))
+
+        # 若参考答案显式带有与原行不同的前导缩进，将缩进纳入原答与参考以真实复现 IndentationError。
+        ref_indent = ref_str[:len(ref_str) - len(ref_str.lstrip(" \t"))] if ref_str else ""
+        if ref_indent and ref_indent != indent:
+            answers[key] = indent + line
+            replacements[key] = ref_str
+            edits.append((start, token.end(), f"___{key}___"))
+        else:
+            answers[key] = line
+            if ref_str:
+                ref_body = ref_str.strip()
+                if _python_line_tokens(line) == _python_line_tokens(ref_body):
+                    ref_body = line
+                replacements[key] = ref_body
+            edits.append((start + len(indent), token.end(), f"___{key}___"))
+
+    # 补找 raw_source 中漏抄行尾标号但 anchors 唯一匹配的未占用原行
+    missing_keys = [
+        k for k in sorted(inventory - seen_keys, key=lambda x: int(x) if x.isdecimal() else 999)
+        if k.isdecimal() and len(seen_keys) < MAX_BLANKS
+    ]
+    if missing_keys and edits:
+        occupied = [(s, e) for s, e, _ in edits]
+        line_spans = []
+        pos = 0
+        for raw_line in source.splitlines(keepends=True):
+            body = raw_line.rstrip("\r\n")
+            end = pos + len(body)
+            if body.strip() and not any(not (end <= os_ or pos >= oe_) for os_, oe_ in occupied):
+                line_spans.append((pos, end, body))
+            pos += len(raw_line)
+        for key in missing_keys:
+            anchor = anchors.get(key)
+            witness = anchor.get("text") if isinstance(anchor, dict) else None
+            if not isinstance(witness, str) or not witness.strip():
+                continue
+            original = _anchor_line(witness, key, "python")
+            orig_toks = _python_line_tokens(original)
+            if not orig_toks:
+                continue
+            hits = [(s, e, b) for s, e, b in line_spans if _python_line_tokens(b) == orig_toks]
+            if len(hits) != 1:
+                continue
+            hs, he, hbody = hits[0]
+            indent = hbody[:len(hbody) - len(hbody.lstrip(" \t"))]
+            line = hbody.strip()
+            if not line or len(line) > MAX_SNIPPET_LENGTH:
+                continue
+            seen_keys.add(key)
+            ref_raw = refs.get(key)
+            ref_str = _wrap_python_ref(line, ref_raw) if isinstance(ref_raw, str) and ref_raw.strip() else ""
+            if _is_python_blank_placeholder(line):
+                if ref_str:
+                    replacements[key] = ref_str.strip()
+                edits.append((hs + len(indent), he, f"___{key}___"))
+            else:
+                answers[key] = line
+                if ref_str:
+                    ref_body = ref_str.strip()
+                    if _python_line_tokens(line) == _python_line_tokens(ref_body):
+                        ref_body = line
+                    replacements[key] = ref_body
+                edits.append((hs + len(indent), he, f"___{key}___"))
+            line_spans = [item for item in line_spans if item[0] != hs]
+
+    if not edits:
+        return source
+    edits.sort(key=lambda item: item[0])
+    if visible is not None:
+        data["version"] = 2
+    elif set(anchors) - seen_keys:
+        raise ValueError("原码行尾空号与独立标号记录不完整")
+    for start, end, marker in reversed(edits):
+        source = source[:start] + marker + source[end:]
+    data.update(answers=answers, references=replacements)
+    if conflicts:
+        uncertain = data.get("uncertain") or []
+        if not isinstance(uncertain, list):
+            raise ValueError("存疑编号与模板不符")
+        data["uncertain"] = [*uncertain, *conflicts]
+    return source
+
+
 def parse_photo_fill(payload: str) -> PhotoFill:
     try:
         data = json.loads(payload, strict=False)
@@ -1212,14 +1455,14 @@ def parse_photo_fill(payload: str) -> PhotoFill:
     if not isinstance(data, dict):
         raise ValueError("图片填空数据不是对象")
     language = data.get("language").strip().lower() if isinstance(data.get("language"), str) else None
-    raw = data.get("raw_source") if language == "c" else None
+    raw = data.get("raw_source") if language in ("c", "python") else None
     template = raw or data.get("template")
     if language not in ("c", "python") or not isinstance(template, str) or len(template) > MAX_TEMPLATE_LENGTH:
         raise ValueError("图片填空的语言或题目骨架无效")
     template = _normalize_blank_markers(template.replace("\r\n", "\n").replace("\r", "\n"), language)
     _normalize_slot_keys(data)
     if raw:
-        template = _raw_c_slots(data, template)
+        template = _raw_c_slots(data, template) if language == "c" else _raw_python_slots(data, template)
     if language == "c":
         template = _restore_c_anchors(template, data)
         template = _recover_marked_c_lines(template, data)
@@ -1693,6 +1936,56 @@ def _align_statements(fill, code):
     return replace(fill, template="\n".join(lines), answers=answers, references=refs)
 
 
+def _align_python_statements(fill: PhotoFill, code: str) -> PhotoFill:
+    """对齐 Python 原答与参考答案粒度（防止片段原答对整行参考），并保留修正版与原答间的缩进层级差异。"""
+    lines = fill.template.splitlines()
+    answers = dict(fill.answers)
+    refs = dict(fill.references)
+    code_lines = code.splitlines()
+    for blank in template_blanks(fill.template, "python"):
+        key = blank.id
+        if not (1 <= blank.line <= len(lines)):
+            continue
+        line = lines[blank.line - 1]
+        marker = f"___{key}___"
+        if marker not in line or line.count(marker) != 1:
+            continue
+        other_markers = [m for m in marker_matches(line, "python") if int(m[1] or m[2]) != key]
+        if other_markers:
+            continue
+        indent = line[:len(line) - len(line.lstrip(" \t"))]
+        answer = answers.get(key)
+        ref = refs.get(key)
+        # 1) 行内占位 + 片段原答 vs 整行参考：提升为同粒度的整行占位，原答为代入后的学生完整行（绝不改写学生语义）。
+        if (isinstance(answer, str) and isinstance(ref, str)
+                and line.strip() != marker and _looks_like_python_full_stmt(ref.strip())):
+            rebuilt_answer = line.replace(marker, answer).strip()
+            if rebuilt_answer and len(rebuilt_answer) <= MAX_SNIPPET_LENGTH:
+                lines[blank.line - 1] = indent + marker
+                answers[key] = rebuilt_answer
+                refs[key] = _strip_python_comment_preserving_strings(ref).strip()
+                line = lines[blank.line - 1]
+                answer = answers[key]
+                ref = refs[key]
+        # 2) 整行占位：若修正版源码中该参考语句的缩进与模板行缩进不同，把缩进纳入原答与参考以在沙箱复现 IndentationError。
+        if isinstance(answer, str) and isinstance(ref, str) and line.strip() == marker:
+            ref_body = _strip_python_comment_preserving_strings(ref).strip()
+            ref_toks = _python_line_tokens(ref_body)
+            if ref_toks and not answer.startswith((" ", "\t")):
+                matched_indents = {
+                    cl[:len(cl) - len(cl.lstrip(" \t"))]
+                    for cl in code_lines
+                    if _python_line_tokens(_strip_python_comment_preserving_strings(cl)) == ref_toks
+                }
+                if len(matched_indents) == 1:
+                    code_indent = next(iter(matched_indents))
+                    if code_indent != indent:
+                        lines[blank.line - 1] = marker
+                        answers[key] = indent + answer
+                        refs[key] = code_indent + ref_body
+    return replace(fill, template="\n".join(lines), answers=answers, references=refs)
+
+
 def _photo_warning(message: str):
     # Windows redirected consoles can use GBK even for Unicode image labels.
     def printable(stream):
@@ -1738,7 +2031,12 @@ def extract_photo_fill(reply: str, previous: PhotoFill | None = None) -> tuple[s
         block = next((b for b in FENCE_BLOCK.finditer(cleaned) if b["language"] == "c"), None)
         if block:
             fill = _align_statements(fill, block["code"])
-    if fill and not fill.problem and fill.numbers <= fill.references.keys():
+    elif fill and fill.language == "python" and not fill.problem:
+        block = next((b for b in FENCE_BLOCK.finditer(cleaned) if b["language"].lower() in ("py", "python")), None)
+        if block:
+            fill = _align_python_statements(fill, block["code"])
+    is_clear_blank = bool(fill and not fill.answers and not fill.uncertain)
+    if fill and not fill.problem and not is_clear_blank and fill.numbers <= fill.references.keys():
         try:
             _, code = parse_generated_code_or_infer(cleaned)
             reference_source, _ = filled_source(fill.template, template_blanks(fill.template, fill.language), fill.references)

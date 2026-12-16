@@ -274,6 +274,13 @@ def split_model_cases(reply: str) -> tuple[str, PythonTest]:
             })
             if sample.approved_file and sample.approved_file.content.strip():
                 return source_reply, sample
+        if isinstance(data, dict) and set(data) == {"cases"} and isinstance(data.get("cases"), list):
+            data = [
+                {key: value for key, value in item.items() if key != "checks"} if isinstance(item, dict) else item
+                for item in data["cases"]
+            ]
+        if isinstance(data, list) and len(data) > 3:
+            data = data[:3]
         if not isinstance(data, list) or not 1 <= len(data) <= 3:
             return source_reply, PythonTest()
         test = PythonTest.model_validate({"cases": data})
@@ -443,7 +450,12 @@ def explanation_delivery_problem(reply: str, task: str = "", *, allow_followup: 
 
 
 def explanation_retry(problem: str) -> str:
-    return (f"上一版讲解交付未通过：{problem} 重新交付同题的完整源码、可用自测和四部分讲解。"
+    extra = (
+        " 源码块之后必须另起一个 ```visionsoul-cases 代码块，内含严格 JSON 数组（1～3 组），"
+        "每项仅含 name、stdin、expected 三个字符串字段，stdin 非空且换行写 \\n。"
+        if "输入自测样例" in problem else ""
+    )
+    return (f"上一版讲解交付未通过：{problem}{extra} 重新交付同题的完整源码、可用自测和四部分讲解。"
             "用户选择了讲解模式并提交完整题目，本轮直接交付，不要询问是否需要代码。")
 
 
