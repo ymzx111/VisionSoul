@@ -55,13 +55,14 @@ def confirmed_cards(view):
     evidence = view["evidence"]
     rows = {r["id"]: r for r in evidence["blanks"]}
     runs = evidence["runs"]
+    normalize = str.rstrip if evidence.get("submission", {}).get("language") == "python" else str.strip
     for card in view["cards"]:
         slot = card["id"]
         row = rows.get(slot)
         if (not row or slot in view.get("provisional_ids", []) or card["classification"] != "located"
                 or row["classification"] != "located" or row.get("attribution") == "combination"
                 or not card.get("replacement") or card["answer"] != row["answer"]
-                or card["answer"].strip() == card["replacement"].strip()):
+                or normalize(card["answer"]) == normalize(card["replacement"])):
             continue
         probe = row.get("supporting_run")
         if (isinstance(probe, int) and 0 < probe < len(runs)

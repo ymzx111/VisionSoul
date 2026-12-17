@@ -239,7 +239,8 @@ def analyze_fill(settings: Settings, language: Language, template: str, answers:
                  references: dict[int, str], test: PythonTest, task: str = "", *, max_runs: int = MAX_RUNS,
                  prepare_c: Callable[[str], str] | None = None,
                  provisional_run: Callable[[str], PythonCheck] | None = None, photo_lines=False,
-                 video_lines=False) -> FillAnalysis:
+                 video_lines=False,
+                 precomputed_corrected: tuple[str, PythonCheck] | None = None) -> FillAnalysis:
     started = perf_counter()
     template = template.replace("\r\n", "\n").replace("\r", "\n")
     blanks = template_blanks(template, language)
@@ -342,16 +343,58 @@ def analyze_fill(settings: Settings, language: Language, template: str, answers:
                 result, _, _ = run(reverted, f"空位 {number} 回退对照", [number])
                 if result.status in {"mismatch", "failed", "limit"}:
                     counterfactual_probes[number] = len(runs) - 1
+    elif (language == "python" and photo_lines and precomputed_corrected is not None
+            and active.status in {"mismatch", "failed", "limit"}
+            and not runs[baseline_index]["syntax"] and 2 <= len(eligible) <= 3):
+        repaired = {**base, **{number: references[number] for number in eligible}}
+        repaired_source, _ = filled_source(template, blanks, repaired)
+        reused_check: PythonCheck | None = None
+        if precomputed_corrected is not None:
+            pre_code, pre_check = precomputed_corrected
+            if pre_check.status == "passed":
+                try:
+                    from app.services.photo_fill import source_tokens as _py_tokens
+                    if (_py_tokens(repaired_source.rstrip("\r\n") + "\n", "python")
+                            == _py_tokens(pre_code.rstrip("\r\n") + "\n", "python")):
+                        reused_check = pre_check
+                except (SyntaxError, tokenize.TokenError):
+                    reused_check = None
+        real_used = sum(1 for item in runs if not item.get("reused"))
+        needed = (0 if reused_check is not None else 1) + len(eligible)
+        if real_used + needed <= max_runs:
+            if reused_check is not None:
+                repaired_result = reused_check
+                runs.append({
+                    **run_summary("参考组合对照（复用修正版）", eligible, reused_check, 0),
+                    "number": len(runs) + 1, "syntax": False, "diagnostics": [],
+                    "compared": list(eligible), "reused": True,
+                })
+            else:
+                repaired_result, _, _ = run(repaired, "参考组合对照", eligible)
+            if repaired_result.status == "passed":
+                for number in eligible:
+                    reverted = {**repaired, number: base[number]}
+                    result, _, _ = run(reverted, f"空位 {number} 回退对照", [number])
+                    if result.status in {"mismatch", "failed", "limit"}:
+                        counterfactual_probes[number] = len(runs) - 1
     limit_probes = {}
-    has_silent_limit = (
-        any(row.status == "limit" and not (row.stdout or "").strip() for row in (active.case_results or ()))
-        or (not (active.case_results or ()) and not (active.stdout or "").strip())
-    )
+    if language == "python":
+        limit_ready = (
+            baseline_index > 0
+            or any(row.status == "limit" and not (row.stdout or "").strip() for row in (active.case_results or ()))
+            or (not (active.case_results or ()) and not (active.stdout or "").strip())
+        )
+    else:
+        has_limit_stdout = bool((active.stdout or "").strip()) or any(
+            bool((row.stdout or "").strip()) for row in (active.case_results or ())
+        )
+        limit_ready = baseline_index > 0 or not has_limit_stdout
+    real_runs_now = sum(1 for item in runs if not item.get("reused"))
     if (not counterfactual_probes and not video_lines and active.status == "limit"
-            and (baseline_index > 0 or has_silent_limit)
-            and not runs[baseline_index]["syntax"] and len(runs) < max_runs):
+            and limit_ready
+            and not runs[baseline_index]["syntax"] and real_runs_now < max_runs):
         # 触发无输出死循环/无限递归超时（或修完编译错后超限）时，在剩余预算内逐空替换以实证摆脱超限的空位。
-        for number in eligible[:max_runs - len(runs)]:
+        for number in eligible[:max_runs - real_runs_now]:
             test_result, _, _ = run({**base, number: references[number]}, f"空位 {number} 超限对照", [number])
             if test_result.status in {"passed", "mismatch"} and not runs[-1]["syntax"]:
                 limit_probes[number] = len(runs) - 1

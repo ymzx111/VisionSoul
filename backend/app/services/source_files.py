@@ -89,6 +89,13 @@ def validate_task_checklist(text: str) -> dict[str, str]:
     if invalid:
         raise ValueError("以下清单项需要简短的非空文字 " + "、".join(invalid) + "。")
     delimiter = values["字段分隔符"].strip()
+    if fence and fence[2].strip().lower() in {"py", "python"}:
+        # 多行输入常同时说明行间和行内分隔，保留清单中的具体描述。
+        bare = re.sub(r"(换行|空白符?|空格)\s*(?:（[^（）]+）|\([^()]+\))", r"\1", delimiter)
+        bare = re.sub(r"第[一二三四五六七八九十\d]+行\s*[：:]?\s*", "", bare)
+        parts = re.split(r"\s*[与和及、，,+]\s*", bare)
+        if len(parts) == 2 and "换行" in parts and set(parts) & {"空白", "空格", "空白符"}:
+            delimiter = "混合"
     if delimiter not in INPUT_DELIMITERS and not mixed_delimiters(delimiter) and not re.fullmatch(r"其他[：:]\s*\S.{0,28}", delimiter):
         raise ValueError("字段分隔符需写明实际格式，例如逗号、空白、换行或无。")
     evidence = values["输入样例结构"].strip()

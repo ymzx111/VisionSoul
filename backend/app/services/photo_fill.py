@@ -48,7 +48,8 @@ IMAGE_FILL_TASK += (
     "有标准输入时必附 visionsoul-cases，按题意独立手算每行 expected，不得照抄原答输出；单个整数的字段分隔符写空白。"
     "\n已作答的 C 或 Python 行尾单空题必须采用原码模式，严禁把单个数字（如 2、1）或孤立符号抠作空位而把运算符（/、//、%、/=、%=、<、>）留在模板外。"
     "JSON 首先写 raw_source 代替 template，"
-    "完整照抄学生代码、原始缩进及 // 填空题① 或 # 填空题① 等标记，禁止提前改正格式符、运算符、冒号和类型。"
+    "完整照抄学生代码、原始缩进及 // 填空题① 或 # 填空题① 等标记，禁止提前改正格式符、运算符、冒号、缩进层级和类型。"
+    "Python 代码块头（if/elif/else/for/while/def 冒号行）的下一行必须按图片中实际左边界相对上一行的对齐位置逐空格抄录进 raw_source 和 anchors；若图中该行与上一行块头左端对齐（缺少缩进），严禁擅自补齐缩进，只在 references 和修正版中更正缩进。"
     "然后列 visible_ids、anchors 和 uncertain，answers 可省略，由本机按标号提取。"
     "最后 references 逐号给出修正后的完整标号行，正确行照抄。特别核对 printf 引号中的原始占位符与实参类型。"
     "空白、同行多空或行内占位题仍按原协议。"
@@ -1339,10 +1340,26 @@ def _raw_python_slots(data: dict, source: str) -> str:
 
         anchor = anchors.get(key)
         witness = anchor.get("text") if isinstance(anchor, dict) else None
+        prev_block_indent = None
+        for prev_raw in reversed(source[:start].splitlines()):
+            prev_clean = _strip_python_comment_preserving_strings(prev_raw)
+            if prev_clean.strip():
+                if prev_clean.rstrip().endswith(":"):
+                    prev_block_indent = prev_raw[:len(prev_raw) - len(prev_raw.lstrip(" \t"))]
+                break
         if isinstance(witness, str) and witness.strip():
+            # 检查 anchors 中保留的前导缩进是否与 raw_source 不一致（防止模型在 raw_source 擅自补齐缩进）。
+            anchor_indent = witness[:len(witness) - len(witness.lstrip(" \t"))]
             original = _anchor_line(witness, key, "python")
             orig_toks = _python_line_tokens(original)
             line_toks = _python_line_tokens(line)
+            if (orig_toks == line_toks and anchor_indent != indent
+                    and prev_block_indent is not None):
+                if len(anchor_indent) <= len(prev_block_indent) < len(indent):
+                    # anchors 忠实记录了紧跟块头后的浅/同级错误缩进，优先保留原图错误缩进，绝不以修正版覆盖原答。
+                    indent = anchor_indent
+                elif len(indent) > len(prev_block_indent) and len(anchor_indent) > len(prev_block_indent):
+                    conflicts.append(int(key))
             is_subseq = bool(orig_toks) and any(
                 line_toks[i:i + len(orig_toks)] == orig_toks
                 for i in range(len(line_toks) - len(orig_toks) + 1)
@@ -1355,8 +1372,16 @@ def _raw_python_slots(data: dict, source: str) -> str:
             if orig_toks and orig_toks != line_toks and not is_subseq and not only_trailing_colon:
                 conflicts.append(int(key))
 
-        # 若参考答案显式带有与原行不同的前导缩进，将缩进纳入原答与参考以真实复现 IndentationError。
+        # 若 contexts 明确指出该空存在缩进错误，但原答缩进与参考缩进完全一致，标为待核对而非静默判对。
+        contexts_map = data.get("contexts")
+        ctx_text = contexts_map.get(key) if isinstance(contexts_map, dict) else None
         ref_indent = ref_str[:len(ref_str) - len(ref_str.lstrip(" \t"))] if ref_str else ""
+        if (isinstance(ctx_text, str) and re.search(r"缩进|IndentationError", ctx_text, re.I)
+                and not (ref_indent and ref_indent != indent)
+                and (prev_block_indent is None or len(indent) > len(prev_block_indent))):
+            conflicts.append(int(key))
+
+        # 若参考答案显式带有与原行不同的前导缩进，将缩进纳入原答与参考以真实复现 IndentationError。
         if ref_indent and ref_indent != indent:
             answers[key] = indent + line
             replacements[key] = ref_str
@@ -2035,7 +2060,7 @@ def extract_photo_fill(reply: str, previous: PhotoFill | None = None) -> tuple[s
         block = next((b for b in FENCE_BLOCK.finditer(cleaned) if b["language"].lower() in ("py", "python")), None)
         if block:
             fill = _align_python_statements(fill, block["code"])
-    is_clear_blank = bool(fill and not fill.answers and not fill.uncertain)
+    is_clear_blank = bool(fill and fill.language == "python" and not fill.answers and not fill.uncertain)
     if fill and not fill.problem and not is_clear_blank and fill.numbers <= fill.references.keys():
         try:
             _, code = parse_generated_code_or_infer(cleaned)
@@ -2312,14 +2337,31 @@ def verify_photo_fill(settings: Settings, fill: PhotoFill, test: PythonTest,
                     else run_python_sandbox(settings, source, test))
 
     analysis_budget = max(1, MAX_RUNS - 1 - max(0, budget_used))
+    precomputed_corrected = None
+    corrected = None
+    result = None
+    if (fill.language == "python" and not fill.problem and not incomplete
+            and fill.numbers <= references.keys()):
+        corrected_start = perf_counter()
+        corrected = run_corrected(test)
+        result = trial_summary("修正版（同一组用例）", corrected, corrected_start, 0)
+        try:
+            ref_src, _ = filled_source(template, template_blanks(template, "python"), references)
+            precomputed_corrected = (ref_src, corrected)
+        except ValueError:
+            precomputed_corrected = None
     analysis = analyze_fill(settings, fill.language, template, fill.answers, references, test, task,
                             max_runs=analysis_budget, prepare_c=prepare, provisional_run=provisional, photo_lines=True,
-                            video_lines=bool(video_reply) and fill.language == "c")
+                            video_lines=bool(video_reply) and fill.language == "c",
+                            precomputed_corrected=precomputed_corrected)
     probes = _video_limit_probes(settings, fill, test, video_reply, analysis.report) if not prepare else {}
-    start = perf_counter()
-    corrected = run_corrected(test)
+    if corrected is None:
+        corrected_start = perf_counter()
+        corrected = run_corrected(test)
+        result = trial_summary("修正版（同一组用例）", corrected, corrected_start, len(analysis.report["runs"]) + 1)
+    else:
+        result["number"] = len(analysis.report["runs"]) + 1
     _apply_expectation_conflict_guard(analysis.report, corrected, test, verifier_meta=verifier_meta)
-    result = trial_summary("修正版（同一组用例）", corrected, start, len(analysis.report["runs"]) + 1)
     if incomplete and analysis.original.status not in {"failed", "mismatch"}:
         facts.append("使用可确认作答进行暂定试跑，原答整体未验证。暂定结果不用于判定未确认空位。")
         if note:

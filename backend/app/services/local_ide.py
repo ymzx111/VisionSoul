@@ -279,8 +279,6 @@ def split_model_cases(reply: str) -> tuple[str, PythonTest]:
                 {key: value for key, value in item.items() if key != "checks"} if isinstance(item, dict) else item
                 for item in data["cases"]
             ]
-        if isinstance(data, list) and len(data) > 3:
-            data = data[:3]
         if not isinstance(data, list) or not 1 <= len(data) <= 3:
             return source_reply, PythonTest()
         test = PythonTest.model_validate({"cases": data})
