@@ -12,6 +12,36 @@ from app.services.video_result import decode_video_result, ResultFormatError
 
 
 class VideoTranscriptTests(unittest.TestCase):
+    def test_frame_alignment_requires_consistent_gutter_and_sibling(self):
+        from unittest.mock import patch
+        from app.services.video_indent import aligned_blocks
+        lines = ["s=input()", "for c in s:", "    if c:", "        x+=1",
+                 "    else:", "        y+=1", "print(x)"]
+        rows = [(i*20, 24, x) for i, x in enumerate([40,40,70,100,70,70,40])]
+        with patch("app.services.video_indent._row_starts", return_value=rows):
+            self.assertEqual(aligned_blocks(lines, {5: "2"}, [1,2]), {5})
+            self.assertFalse(aligned_blocks(lines, {5: "2"}, [1]))
+            rows[5] = (100,24,100)
+            self.assertFalse(aligned_blocks(lines, {5: "2"}, [1,2]))
+
+    def test_adjacent_duplicate_update_requests_review(self):
+        from app.services.videos import _suspect_video_slots
+        from types import SimpleNamespace
+        draft = SimpleNamespace(template="left++;\n    /*[1]*/;", language="c",
+                                numbers={1}, answers={1:"left++"}, references={1:"right--"})
+        self.assertIn(1, _suspect_video_slots(draft))
+        draft.answers[1] = "right++"
+        self.assertFalse(_suspect_video_slots(draft))
+
+    def test_assignment_needs_independent_whole_line(self):
+        from app.services.videos import _bind_scrolling_c_slots
+        fill = dict(language="c", template="a=0; b=/*[1]*/;", answers={"1":"b=n"}, references={"1":"n"})
+        obs = dict(description="空1原答：`b=n`（原行 `a=0; b=n;`）")
+        aligned = _bind_scrolling_c_slots(fill, [obs])
+        self.assertEqual(aligned["template"], "a=0; /*[1]*/;")
+        self.assertEqual(aligned["references"], {"1":"b = n"})
+        self.assertEqual(_bind_scrolling_c_slots(fill, [])["template"], fill["template"])
+
     def test_grouped_slots_keep_text_and_frame(self):
         row = dict(frame_index=3, keywords=["循环"], description="空1原答：x；" * 36)
         parts = [Observation.model_validate(x) for x in _split_fill_observations([row])]

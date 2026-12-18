@@ -324,7 +324,7 @@ def _marked_python_refs(source, code):
     return {key: corrected[i][1] for i, (kind, key) in enumerate(original) if kind == "slot"}
 
 
-def _video_transcript(fill, summary, observations, reply=""):
+def _video_transcript(fill, summary, observations, reply="", *, frame_paths=()):
     """Keep video slot identity independent of the corrected program."""
     from app.services.photo_fill import _CIRCLED, _END_LABEL
     from app.services.fill_analysis import TEMPLATE_TOKEN
@@ -363,6 +363,12 @@ def _video_transcript(fill, summary, observations, reply=""):
         lines = source.splitlines()
         answers, refs = answers.copy(), refs.copy()
         if fill.get("raw_source") and reply:
+            if frame_paths:
+                from app.services.video_indent import aligned_blocks
+                for i in aligned_blocks(lines, labels, frame_paths):
+                    prefix = lines[i-1][:len(lines[i-1]) - len(lines[i-1].lstrip())]
+                    lines[i] = prefix + lines[i].lstrip()
+                source = fill["raw_source"] = "\n".join(lines)
             # A model may indent every reference relative to a fictitious
             # wrapper. Only align references with a unique corrected line.
             from app.services.photo_fill import _strip_python_comment_preserving_strings
@@ -464,6 +470,33 @@ def _bind_scrolling_c_slots(fill, observations, reply=""):
     # Do not take text from the proposed solution or from a C string literal.
     markers = list(marker_matches(template, "c"))
     marked = {m[1] or m[2] for m in markers}
+    # A quoted full line can prove that the assignment prefix belongs
+    # inside the slot. Keep the answer intact and expand its reference.
+    refs = fill.get("references")
+    if isinstance(refs, dict):
+        for marker in reversed(markers):
+            key = marker[1] or marker[2]
+            answer, ref = answers.get(key), refs.get(key)
+            if (not isinstance(answer, str) or not isinstance(ref, str) or key in doubts
+                    or observed.get(key) != {answer} or ";" in answer):
+                continue
+            start = template.rfind("\n", 0, marker.start()) + 1
+            prefix = template[start:marker.start()]
+            lhs = re.search(r"(?:^|;)\s*([A-Za-z_]\w*)\s*=\s*$", prefix)
+            if not lhs or not re.match(re.escape(lhs[1]) + r"\s*=(?!=)", answer.strip()):
+                continue
+            if not template[marker.end():].lstrip().startswith(";") or re.search(r"[;=]", ref):
+                continue
+            line = source_tokens(prefix[:lhs.start(1)] + answer + ";", "c")
+            if not any(source_tokens(quote, "c") == line for obs in observations or []
+                       if isinstance(obs, dict) and not obs.get("uncertain")
+                       if any(m[1] == key for m in _OBSERVED_SLOT.finditer(str(obs.get("description", ""))))
+                       for quote in str(obs.get("description", "")).split(chr(96))[1::2]):
+                continue
+            template = template[:start + lhs.start(1)] + template[marker.start():]
+            refs = {**refs, key: lhs[1] + " = " + ref}
+            fill = {**fill, "template": template, "references": refs}
+        markers = list(marker_matches(template, "c"))
     labelled = {}
     for token in TEMPLATE_TOKEN["c"].finditer(template):
         if token[0].startswith("//") and (label := _END_LABEL.fullmatch(token[0])):
@@ -592,6 +625,13 @@ def _suspect_video_slots(draft):
     suspects = {n for n, value in draft.answers.items()
                 if re.search(r"(?<![=!<>+*/%&|^-])=(?!=)", value) and "==" in draft.references.get(n, "")}
     for blank in template_blanks(draft.template, "c"):
+        value = draft.answers.get(blank.id, "").strip().rstrip(";")
+        if re.fullmatch(r"\w+\s*(?:\+\+|--)", value):
+            above = draft.template[:blank.start].splitlines()
+            if above and not above[-1].strip():
+                above.pop()
+            if above and re.sub(r"\s+", "", above[-1].split("//")[0]).rstrip(";") == re.sub(r"\s+", "", value):
+                suspects.add(blank.id)
         if (re.fullmatch(r"/\*\[\d+\]\*/", blank.context)
                 and re.fullmatch(r"\w+\s*(?:\+\+|--)", draft.answers.get(blank.id, ""))
                 and not draft.references.get(blank.id, "").endswith(";")):
@@ -899,6 +939,7 @@ class VideoService:
         if delivery and self.explain_code:
             if not short_video:
                 parts.append({"type": "text", "text": "滚动 C 题逐个核对行尾编号，已填的声明行也要记录。"
+                              "连续自增自减语句先按行号分别抄写，沿标号所在行水平向左读取变量和运算符，勿复制上一行。"
                               "观察写空号和反引号内的完整原句。条件只挖括号内部，模板保留 if/while、括号和花括号。"
                               "若整行挖空，原答和参考都要保留整句。"})
             if previous:
@@ -979,7 +1020,9 @@ class VideoService:
                             fill = _align_video_conditions(fill)
                             fill, conflicts = _video_slot_check(fill, raw.get("observations"), prior_answers,
                                                                 previous if fill.get("language") == "c" else None)
-                            fill = _video_transcript(fill, raw.get("summary"), raw.get("observations"), raw["reply"])
+                            fill = _video_transcript(fill, raw.get("summary"), raw.get("observations"), raw["reply"],
+                                                     frame_paths=[directory / f"frame-{f.index}.jpg" for f in frames
+                                                                  if f.index < len(info.frames)])
                             if "observations" in raw:
                                 raw["observations"] = _split_fill_observations(raw["observations"])
                             conflict_frames.update(conflicts)
