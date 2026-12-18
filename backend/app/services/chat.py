@@ -782,10 +782,16 @@ class ChatService:
                                       if explain_code else needs_task_clarification(result.answer))
                         if not reply_only:
                             if explain_code:
+                                degraded_keep = bool(
+                                    attached_video and video_context
+                                    and any("已保留前一轮有效交付" in note or "已保留首轮有效交付" in note
+                                            for note in (video_context.get("evidence_notes") or []))
+                                )
                                 problem = explanation_delivery_problem(
                                     result.answer, sample_task, allow_followup=allow_explanation_followup,
                                     check_samples=auto_sample_retry and not file_example_needed(result.answer),
-                                    row_required=inherited_row_check)
+                                    row_required=inherited_row_check,
+                                    allow_missing_comment=degraded_keep)
                                 if problem:
                                     raise DeepSeekError(f"讲解交付未完成。{problem}请重试。", 502)
                             source_reply, _ = split_model_cases(result.answer)

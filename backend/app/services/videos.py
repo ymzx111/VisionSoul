@@ -765,6 +765,55 @@ def _suspect_video_slots(draft):
             and re.search(r"\bprintf\s*\([^;\n]*,\s*$", draft.template[:blank.start])}
 
 
+def _explain_delivery_profile(reply_text: str, question: str, *, allow_followup: bool, check_samples: bool) -> dict:
+    """客观评估单轮视频讲解交付的真实有效性，绝不跨骨架拼装。"""
+    from app.services.local_ide import explanation_reply_only
+    from app.services.photo_fill import extract_photo_fill
+    strict_problem = explanation_delivery_problem(
+        reply_text, question, allow_followup=allow_followup, check_samples=check_samples,
+    )
+    hard_problem = explanation_delivery_problem(
+        reply_text, question, allow_followup=allow_followup, check_samples=check_samples,
+        allow_missing_comment=True,
+    )
+    reply_only = explanation_reply_only(reply_text, allow_followup=allow_followup)
+    _, draft, detected = extract_photo_fill(reply_text)
+    fill_usable = bool(draft is not None and not draft.blocked)
+    fill_clean = bool(fill_usable and not draft.problem and not draft.uncertain)
+    confirmed_slots = (
+        len([k for k in draft.answers if k not in draft.uncertain])
+        if fill_usable and draft.answers else 0
+    )
+    return {
+        "reply_only": reply_only,
+        "strict_problem": strict_problem,
+        "hard_problem": hard_problem,
+        "usable_delivery": (not reply_only) and (hard_problem is None),
+        "fill_detected": detected,
+        "fill_usable": fill_usable,
+        "fill_clean": fill_clean,
+        "confirmed_slots": confirmed_slots,
+    }
+
+
+def _should_keep_prior_delivery(prior: dict, retry: dict, *, is_reread: bool = False) -> bool:
+    """重试/复核质量下降时保留前一轮整份可用交付；若新高清复核产出可用交付则不掩盖新视觉证据。"""
+    if not prior["usable_delivery"]:
+        return False
+    # 1. 重试/复核退化为无源码追问或丢失硬性交付要素（完整源码/合法清单/讲解/自测样例）
+    if not retry["usable_delivery"]:
+        return True
+    # 2. 同组画面的交付重试（无新高清视觉证据）：严禁破坏原本干净完整的填空骨架
+    if not is_reread:
+        if prior["fill_clean"] and not retry["fill_clean"]:
+            return True
+        if prior["fill_usable"] and not retry["fill_usable"]:
+            return True
+        if prior["fill_clean"] and retry["confirmed_slots"] < prior["confirmed_slots"]:
+            return True
+    return False
+
+
 def _video_fill_record(fill, reply):
     """Trim trailing prose only when the entire replacement condition exists in delivered C."""
     answers, refs = fill.get("answers"), fill.get("references")
@@ -1218,11 +1267,47 @@ class VideoService:
             review_pending |= fill_review
             if delivery and allow_delivery_retry and not retried and not review_pending:
                 if self.explain_code:
+                    check_samples_flag = self.auto_sample_retry and not file_example_needed(content.reply)
                     problem = explanation_delivery_problem(content.reply, question,
                         allow_followup=self.allow_explanation_followup,
-                        check_samples=self.auto_sample_retry and not file_example_needed(content.reply))
+                        check_samples=check_samples_flag)
                     if problem:
-                        content = retry_reply(explanation_retry(problem), parse_task_checklist(content.reply))
+                        first_content = content
+                        first_prof = _explain_delivery_profile(
+                            first_content.reply, question,
+                            allow_followup=self.allow_explanation_followup,
+                            check_samples=check_samples_flag,
+                        )
+                        try:
+                            candidate_content = retry_reply(explanation_retry(problem), parse_task_checklist(content.reply))
+                        except CodeOutputTruncated:
+                            if first_prof["usable_delivery"]:
+                                note = f"重试触发截断（原重试原因：{problem}），已保留前一轮有效交付。"
+                                first_content.evidence_notes = [*first_content.evidence_notes, note][:8]
+                                content = first_content
+                            else:
+                                raise
+                        except (DeepSeekError, ValueError):
+                            if first_prof["usable_delivery"]:
+                                note = f"重试失败（原重试原因：{problem}），已保留前一轮有效交付。"
+                                first_content.evidence_notes = [*first_content.evidence_notes, note][:8]
+                                content = first_content
+                            else:
+                                raise
+                        else:
+                            retry_check_samples = self.auto_sample_retry and not file_example_needed(candidate_content.reply)
+                            retry_prof = _explain_delivery_profile(
+                                candidate_content.reply, question,
+                                allow_followup=self.allow_explanation_followup,
+                                check_samples=retry_check_samples,
+                            )
+                            if _should_keep_prior_delivery(first_prof, retry_prof, is_reread=False):
+                                degrade = retry_prof["hard_problem"] or retry_prof["strict_problem"] or "填空骨架完整度下降"
+                                note = f"重试结果质量下降（{degrade}），已保留前一轮有效交付。"
+                                first_content.evidence_notes = [*first_content.evidence_notes, note][:8]
+                                content = first_content
+                            else:
+                                content = candidate_content
                 elif incomplete_code_reply(content.reply, caption, video_evidence=content.summary if auto_task else ""):
                     first_content = content
                     try:
@@ -1278,8 +1363,27 @@ class VideoService:
                     except (DeepSeekError, VideoError, OSError) as exc:
                         logger.warning("视频自动高清复核未完成 error=%s", type(exc).__name__)
                     else:
-                        return reviewed.model_copy(update={"usage": add_usage(reply.usage, reviewed.usage)})
-                if not (overview and has_source_and_sample(content.reply)):
+                        if self.explain_code:
+                            first_prof = _explain_delivery_profile(
+                                content.reply, question,
+                                allow_followup=self.allow_explanation_followup,
+                                check_samples=self.auto_sample_retry and not file_example_needed(content.reply),
+                            )
+                            rev_prof = _explain_delivery_profile(
+                                reviewed.reply, question,
+                                allow_followup=self.allow_explanation_followup,
+                                check_samples=self.auto_sample_retry and not file_example_needed(reviewed.reply),
+                            )
+                            if _should_keep_prior_delivery(first_prof, rev_prof, is_reread=True):
+                                degrade = rev_prof["hard_problem"] or "复核未返回完整可用源码"
+                                content.evidence_notes = [*content.evidence_notes, f"高清复核结果质量下降（{degrade}），已保留首轮有效交付。"][:8]
+                                reply = reply.model_copy(update={"usage": add_usage(reply.usage, reviewed.usage)})
+                                review_pending = False
+                            else:
+                                return reviewed.model_copy(update={"usage": add_usage(reply.usage, reviewed.usage)})
+                        else:
+                            return reviewed.model_copy(update={"usage": add_usage(reply.usage, reviewed.usage)})
+                if review_pending and not (overview and has_source_and_sample(content.reply)):
                     content.reply = visual_clarification(content.reply, focus or intervals or interval)
             stage = "evidence"
             normalized_links, auto_notes = normalize_model_links(content.audio_links, info.audio, frames)

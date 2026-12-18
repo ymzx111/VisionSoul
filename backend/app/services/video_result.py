@@ -23,24 +23,35 @@ def decode_video_result(answer: str, *, video_fill=False) -> dict:
         text = fenced.group(1).strip()
     try:
         # 部分模型在代码字符串中输出真实换行；允许控制字符不改变原有字符串内容。
-        try:
-            payload = json.loads(text, strict=False)
-        except json.JSONDecodeError as error:
-            # Only recover a single unquoted slot key at the parser's exact
-            # failure position. Never rewrite code or accept duplicate keys.
-            match = re.match(r'([1-9]\d{0,2})"?(?=\s*:)', text[error.pos:])
-            marker = "__vs_unquoted_slot__"
-            if not video_fill or not match or marker in text:
-                raise
-            payload = json.loads(text[:error.pos] + json.dumps(marker) + text[error.pos + match.end():], strict=False)
+        repaired_keys: list[tuple[str, str]] = []
+        candidate_text = text
+        for attempt in range(4):
+            try:
+                payload = json.loads(candidate_text, strict=False)
+                break
+            except json.JSONDecodeError as error:
+                # Only recover up to 3 unquoted slot keys at the parser's exact
+                # failure position. Never rewrite code or accept duplicate keys.
+                match = re.match(r'([1-9]\d{0,2})"?(?=\s*:)', candidate_text[error.pos:])
+                marker = f"__vs_unquoted_slot_{attempt}__"
+                if not video_fill or attempt >= 3 or not match or marker in candidate_text:
+                    raise
+                candidate_text = (
+                    candidate_text[:error.pos]
+                    + json.dumps(marker)
+                    + candidate_text[error.pos + match.end():]
+                )
+                repaired_keys.append((marker, match[1]))
+        if repaired_keys:
             fill = payload.get("fill") if isinstance(payload, dict) else None
-            for field in ("answers", "references", "contexts"):
-                values = fill.get(field) if isinstance(fill, dict) else None
-                if isinstance(values, dict) and marker in values and match[1] not in values:
-                    values[match[1]] = values.pop(marker)
-                    break
-            else:
-                raise
+            for marker, digit in repaired_keys:
+                for field in ("answers", "references", "contexts"):
+                    values = fill.get(field) if isinstance(fill, dict) else None
+                    if isinstance(values, dict) and marker in values and digit not in values:
+                        values[digit] = values.pop(marker)
+                        break
+                else:
+                    raise ValueError("unquoted slot key outside fill map")
     except (ValueError, TypeError) as exc:
         raise ResultFormatError("invalid_json") from exc
     if not isinstance(payload, dict):

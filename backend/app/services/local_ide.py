@@ -414,7 +414,8 @@ def explanation_reply_only(reply: str, *, allow_followup: bool = False) -> bool:
 
 
 def explanation_delivery_problem(reply: str, task: str = "", *, allow_followup: bool = False,
-                                 check_samples: bool = True, row_required: bool = False) -> str | None:
+                                 check_samples: bool = True, row_required: bool = False,
+                                 allow_missing_comment: bool = False) -> str | None:
     """Check the explanation contract independently of regular code delivery."""
     if explanation_reply_only(reply, allow_followup=allow_followup):
         return None
@@ -438,7 +439,7 @@ def explanation_delivery_problem(reply: str, task: str = "", *, allow_followup: 
             annotated = any(token.type == tokenize.COMMENT and CHINESE_COMMENT.search(token.string) for token in tokens)
         except (tokenize.TokenError, SyntaxError):
             return "Python 源码的语法或缩进不完整。"
-    if not annotated:
+    if not annotated and not allow_missing_comment:
         return "源码缺少中文代码注释。"
     if not explanation_sections(reply):
         return "缺少可展示的代码讲解。"
