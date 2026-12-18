@@ -2379,17 +2379,17 @@ def verify_photo_fill(settings: Settings, fill: PhotoFill, test: PythonTest,
     precomputed_corrected = None
     corrected = None
     result = None
-    # Three C video reversions fit only if the verified delivery is also
+    # Two or three C video reversions fit when the verified delivery is also
     # the reference baseline. Never assume the assembled code was executed.
-    video_triple = (video_reply and fill.language == "c" and not prepare and analysis_budget >= 4
-                    and sum(fill.answers.get(n) != ref for n, ref in references.items()) >= 3)
-    if (((fill.language == "python" and not fill.problem) or video_triple) and not incomplete
+    video_multi = (video_reply and fill.language == "c" and not prepare and analysis_budget >= 4
+                   and 2 <= sum(fill.answers.get(n) != ref for n, ref in references.items()) <= 3)
+    if (((fill.language == "python" and not fill.problem) or video_multi) and not incomplete
             and fill.numbers <= references.keys()):
         corrected_start = perf_counter()
         corrected = run_corrected(test)
         result = trial_summary("修正版（同一组用例）", corrected, corrected_start, 0)
         try:
-            if video_triple:
+            if video_multi:
                 _, ref_src = parse_generated_code_or_infer(video_reply)
             else:
                 ref_src, _ = filled_source(template, template_blanks(template, "python"), references)

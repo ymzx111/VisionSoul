@@ -344,7 +344,7 @@ def analyze_fill(settings: Settings, language: Language, template: str, answers:
                 if result.status in {"mismatch", "failed", "limit"}:
                     counterfactual_probes[number] = len(runs) - 1
     elif (photo_lines and precomputed_corrected is not None
-            and (language == "python" or (language == "c" and video_lines and len(eligible) == 3))
+            and (language == "python" or (language == "c" and video_lines and 2 <= len(eligible) <= 3))
             and active.status in {"mismatch", "failed", "limit"}
             and not runs[baseline_index]["syntax"] and 2 <= len(eligible) <= 3):
         repaired = {**base, **{number: references[number] for number in eligible}}

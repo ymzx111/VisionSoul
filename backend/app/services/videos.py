@@ -694,7 +694,19 @@ def _align_video_conditions(fill, reply=""):
             after = t_cur[blank.end:line_end]
             after_code = after.split("//", 1)[0]
 
-            # 1) for(init; /*[k]*/) -> for(init; /*[k]*/; step)
+            # 1a) for(/*[k]*/) -> for(init; /*[k]*/; step) 当 ref 含三段而 ans 仅为中间条件
+            if (re.search(r"\bfor\s*\(\s*$", before)
+                    and re.match(r"\s*\)", after_code)
+                    and ";" not in ans
+                    and ref.count(";") == 2):
+                ref_init, ref_cond, ref_step = (part.strip() for part in ref.split(";", 2))
+                if ref_init and ref_cond and ref_step and source_tokens(ref_cond, "c") == source_tokens(ans, "c"):
+                    t_cur = t_cur[:blank.start] + f"{ref_init}; " + t_cur[blank.start:blank.end] + f"; {ref_step}" + t_cur[blank.end:]
+                    ref_cur[key] = ref_cond
+                    changed = True
+                    continue
+
+            # 1b) for(init; /*[k]*/) -> for(init; /*[k]*/; step)
             if (re.search(r"\bfor\s*\([^;()]+;\s*$", before)
                     and re.match(r"\s*\)", after_code)
                     and ";" not in ans

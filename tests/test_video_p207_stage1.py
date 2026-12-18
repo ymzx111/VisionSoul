@@ -84,6 +84,42 @@ class Stage1ExpectationVerificationTests(unittest.TestCase):
         self.assertEqual(new_test.cases[0].expected_source, "local_verified")
         self.assertEqual(new_test.cases[0].conflict_status, "aligned")
 
+    def test_list_filter_agg_allows_explicit_exclusion_phrase(self):
+        anchor = {
+            "输入来源与字段": "标准输入，第一行整数n，第二行n个空格分隔的整数",
+            "输入样例结构": "题干：第一行整数n，第二行n个空格分隔的整数",
+            "异常与边界规则": "严格大于50不含50，负数整除余数按Python取模",
+            "计算与统计口径": "统计严格大于50的元素个数，累加所有3的倍数元素之和",
+            "输出格式要求": "标准输出两行",
+        }
+        test = PythonTest(
+            cases=[CaseSpec(name="正常", stdin="4\n50 51 60 -3\n", expected="大于50个数: 2\n3的倍数之和: 57")]
+        )
+        reply = '```visionsoul-cases\n[{"name":"正常","stdin":"4\\n50 51 60 -3\\n","expected":"大于50个数: 2\\n3的倍数之和: 57"}]\n```\n'
+        _, new_test = review_integer_cases(reply, test, anchor)
+        self.assertEqual(new_test.cases[0].expected, "大于50个数: 2\n3的倍数之和: 108")
+        self.assertEqual(new_test.cases[0].expected_source, "local_verified")
+
+    def test_char_category_allows_empty_line_case_when_contract_specifies(self):
+        anchor = {
+            "输入来源与字段": "标准输入，一行字符串",
+            "输入样例结构": "题干：一行任意字符串",
+            "异常与边界规则": "空行时三类计数均为0；按字符逐个分类",
+            "计算与统计口径": "元音为a/e/i/o/u且不区分大小写；数字为'0'到'9'含两端；其余计入其他",
+            "输出格式要求": "控制台依次输出元音、数字、其他三行",
+        }
+        test = PythonTest(
+            cases=[
+                CaseSpec(name="混合字符", stdin="AEi5z0", expected="元音: 2\n数字: 2\n其他: 2"),
+                CaseSpec(name="空行", stdin="", expected="元音: 0\n数字: 0\n其他: 0"),
+            ]
+        )
+        reply = '```visionsoul-cases\n[{"name":"混合字符","stdin":"AEi5z0","expected":"元音: 2\\n数字: 2\\n其他: 2"},{"name":"空行","stdin":"","expected":"元音: 0\\n数字: 0\\n其他: 0"}]\n```\n'
+        _, new_test = review_integer_cases(reply, test, anchor)
+        self.assertEqual(new_test.cases[0].expected, "元音: 3\n数字: 2\n其他: 1")
+        self.assertEqual(new_test.cases[0].expected_source, "local_verified")
+        self.assertEqual(new_test.cases[1].expected, "元音: 0\n数字: 0\n其他: 0")
+
     def test_trusted_problem_sample_is_never_overwritten(self):
         anchor = {
             "输入来源与字段": "标准输入，第一行整数n，第二行n个整数",
@@ -121,6 +157,27 @@ class Stage1CVideoSkeletonTests(unittest.TestCase):
         }
         aligned = _align_video_conditions(fill)
         self.assertIn("for(i = 0; /*[2]*/; i++){", aligned["template"])
+        self.assertEqual(aligned["answers"]["2"], "i < n")
+        self.assertEqual(aligned["references"]["2"], "i < n")
+
+    def test_align_for_header_missing_init_and_step_clauses(self):
+        fill = {
+            "language": "c",
+            "template": (
+                "#include <stdio.h>\nint main() {\n"
+                "    int n, i, a[50] = {0}, *p, sum = 0;\n"
+                "    p = /*[1]*/;\n"
+                "    for(/*[2]*/) {\n"
+                "        sum += /*[3]*/;\n"
+                "    }\n"
+                "    return 0;\n}\n"
+            ),
+            "answers": {"1": "a + 1", "2": "i < n", "3": "*p"},
+            "references": {"1": "a", "2": "i = 0; i < n; i++", "3": "*p"},
+            "uncertain": [],
+        }
+        aligned = _align_video_conditions(fill)
+        self.assertIn("for(i = 0; /*[2]*/; i++) {", aligned["template"])
         self.assertEqual(aligned["answers"]["2"], "i < n")
         self.assertEqual(aligned["references"]["2"], "i < n")
 

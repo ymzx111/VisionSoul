@@ -494,7 +494,7 @@ def _parse_list_metric(label: str, rule: str):
                 return None
             pred = lambda x, t=t_val: x >= t
         elif op_txt in {"大于", "严格大于", "超过", "高于"}:
-            if re.search(rf"(?:大于等于|不小于|>=)\s*{t_val}|含\s*{t_val}", rule):
+            if re.search(rf"(?:大于等于|不小于|>=)\s*{t_val}|(?<!不)含\s*{t_val}", rule):
                 return None
             pred = lambda x, t=t_val: x > t
         elif op_txt in {"小于等于", "不大于"}:
@@ -502,7 +502,7 @@ def _parse_list_metric(label: str, rule: str):
                 return None
             pred = lambda x, t=t_val: x <= t
         else:
-            if re.search(rf"(?:小于等于|不大于|<=)\s*{t_val}|含\s*{t_val}", rule):
+            if re.search(rf"(?:小于等于|不大于|<=)\s*{t_val}|(?<!不)含\s*{t_val}", rule):
                 return None
             pred = lambda x, t=t_val: x < t
         return (f"cmp_{op_txt}_{t_val}", (lambda nums, p=pred: sum(x for x in nums if p(x))) if is_sum else (lambda nums, p=pred: sum(1 for x in nums if p(x))))
@@ -585,7 +585,9 @@ def _char_category_cases(test, anchor):
     for case in test.cases:
         raw_in = case.stdin
         s = raw_in[:-2] if raw_in.endswith("\r\n") else raw_in[:-1] if raw_in.endswith(("\n", "\r")) else raw_in
-        if not s or "\n" in s or "\r" in s or not s.isascii():
+        if "\n" in s or "\r" in s or not s.isascii():
+            return None
+        if not s and not re.search(r"空行|空串|空字符串", rule + inputs):
             return None
         if re.search(r"不含空格", rule + inputs) and any(ch.isspace() for ch in s):
             return None
