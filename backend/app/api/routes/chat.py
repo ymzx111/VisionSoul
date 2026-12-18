@@ -412,9 +412,10 @@ def deliver_message(body: SendMessage, request: Request, service: ChatService) -
         photo_fill = turn.get("_photo_fill")
         verifier_budget_used = 0
         verifier_meta = None
-        if photo_fill and not (requires_file or approved or output_name):
+        if (photo_fill or (active_anchor and model_test.cases)) and not (requires_file or approved or output_name):
             model_test = tag_case_sources(model_test, active_anchor, repair_task)
-            reply, model_test = review_array_reply(reply, model_test, photo_fill)
+            if photo_fill:
+                reply, model_test = review_array_reply(reply, model_test, photo_fill)
             reply, model_test = review_integer_cases(reply, model_test, active_anchor)
             if verifier_code or verifier_skip:
                 model_test, verifier_budget_used, verifier_meta = run_verifier_for_cases(
@@ -468,6 +469,16 @@ def deliver_message(body: SendMessage, request: Request, service: ChatService) -
                 sample = diagnose_run(sample, code, language, runtime_code)
                 reused = turn.get("_reused_expectation") and sample.status in {"ran", "passed", "mismatch"}
                 has_reference = re.search(r"参考输出|样例输出|预期输出为|独立核算", original_task + "\n" + repair_task)
+                all_local_verified = bool(model_test.cases) and all(
+                    c.expected_source in {"local_verified", "verifier_verified", "user", "problem_sample"}
+                    for c in model_test.cases
+                )
+                if sample.status == "mismatch" and all_local_verified and not reused:
+                    return sample.model_copy(update={
+                        "case_source": "model", "data_file": None, "sample_file": model_test.approved_file,
+                        "expectation_pending": False,
+                        "detail": "样例预期已由独立核算确认，当前修正版源码输出与预期不符，请检查修正版逻辑。",
+                    })
                 if (reused or sample.status == "mismatch") and not (manual_test.has_local_data or has_reference):
                     reason = ("本轮题意已更新，模型仍沿用旧输入和预期。" if reused
                               else "模型样例的实际输出与其预期不同。")

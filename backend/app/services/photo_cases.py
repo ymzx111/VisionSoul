@@ -469,6 +469,207 @@ def _array_search_cases(test, anchor):
     return cases or None
 
 
+def _parse_list_metric(label: str, rule: str):
+    """从单行输出标签与题意规则中无歧义地解析整数序列的统计指标；无法唯一确定则返回 None。"""
+    clean = re.sub(r"\s+", "", label)
+    if not clean or re.search(r"下标|位置|平均|均值|排序|去重|逆序|第[一二三0-9]+|前[一二三0-9]+|绝对值", clean):
+        return None
+    is_sum = bool(re.search(r"之和|总和|求和|累加和?|的和|和$", clean))
+    is_cnt = bool(re.search(r"个数|数量|总数|人数|次数|有几个", clean))
+    if is_sum and is_cnt:
+        return None
+    if not is_sum and not is_cnt:
+        if re.fullmatch(r"(?:最大值|最大元素|最大数)", clean):
+            return ("max", max)
+        if re.fullmatch(r"(?:最小值|最小元素|最小数)", clean):
+            return ("min", min)
+        return None
+
+    # 1. 阈值比较：大于/大于等于/小于/小于等于 T
+    cmp_m = re.search(r"(严格大于|大于等于|不小于|小于等于|不大于|大于|超过|高于|小于|低于)(-?\d{1,6})", clean)
+    if cmp_m:
+        op_txt, t_val = cmp_m[1], int(cmp_m[2])
+        if op_txt in {"大于等于", "不小于"}:
+            if re.search(rf"严格大于\s*{t_val}|不含\s*{t_val}|不包含\s*{t_val}", rule):
+                return None
+            pred = lambda x, t=t_val: x >= t
+        elif op_txt in {"大于", "严格大于", "超过", "高于"}:
+            if re.search(rf"(?:大于等于|不小于|>=)\s*{t_val}|含\s*{t_val}", rule):
+                return None
+            pred = lambda x, t=t_val: x > t
+        elif op_txt in {"小于等于", "不大于"}:
+            if re.search(rf"严格小于\s*{t_val}|不含\s*{t_val}", rule):
+                return None
+            pred = lambda x, t=t_val: x <= t
+        else:
+            if re.search(rf"(?:小于等于|不大于|<=)\s*{t_val}|含\s*{t_val}", rule):
+                return None
+            pred = lambda x, t=t_val: x < t
+        return (f"cmp_{op_txt}_{t_val}", (lambda nums, p=pred: sum(x for x in nums if p(x))) if is_sum else (lambda nums, p=pred: sum(1 for x in nums if p(x))))
+
+    # 2. 倍数 / 整除：k 的倍数、能被 k 整除
+    div_m = re.search(r"([1-9]\d{0,3})的倍数|能?被([1-9]\d{0,3})整除", clean)
+    if div_m:
+        k = int(div_m[1] or div_m[2])
+        if re.search(r"不含\s*0|排除\s*0|正倍数|大于\s*0", rule) and not re.search(r"包含.{0,4}0|含.{0,4}0|余数为0|%\s*" + str(k) + r"\s*==\s*0", rule):
+            return None
+        return (f"div_{k}", (lambda nums, d=k: sum(x for x in nums if x % d == 0)) if is_sum else (lambda nums, d=k: sum(1 for x in nums if x % d == 0)))
+
+    # 3. 奇偶 / 正负 / 全部总和
+    if "偶数" in clean and "奇数" not in clean:
+        return ("even", (lambda nums: sum(x for x in nums if x % 2 == 0)) if is_sum else (lambda nums: sum(1 for x in nums if x % 2 == 0)))
+    if "奇数" in clean and "偶数" not in clean:
+        return ("odd", (lambda nums: sum(x for x in nums if x % 2 != 0)) if is_sum else (lambda nums: sum(1 for x in nums if x % 2 != 0)))
+    if "正数" in clean and "非正" not in clean and "负数" not in clean:
+        if re.search(r"正数.{0,4}(?:包含|含)\s*0|>=\s*0", rule):
+            return None
+        return ("pos", (lambda nums: sum(x for x in nums if x > 0)) if is_sum else (lambda nums: sum(1 for x in nums if x > 0)))
+    if "负数" in clean and "非负" not in clean and "正数" not in clean:
+        if re.search(r"负数.{0,4}(?:包含|含)\s*0|<=\s*0", rule):
+            return None
+        return ("neg", (lambda nums: sum(x for x in nums if x < 0)) if is_sum else (lambda nums: sum(1 for x in nums if x < 0)))
+    if is_sum and re.fullmatch(r"(?:总和|元素总和|数组总和|所有元素之和|元素之和|之和|和)", clean):
+        return ("sum_all", sum)
+    return None
+
+
+def _list_filter_agg_cases(test, anchor):
+    """通用整数序列条件计数/求和/最值核算器（输入 n + n 个整数，每行输出 <标签>:<整数>）。"""
+    rule = str(anchor.get("计算与统计口径", "")) + "\n" + str(anchor.get("异常与边界规则", ""))
+    inputs = str(anchor.get("输入来源与字段", "")) + "\n" + str(anchor.get("输入样例结构", ""))
+    if re.search(r"排序|去重|连续|子串|下标|平均|均值|矩阵|二维|多组|字符串|单词|词频|字典", rule + inputs):
+        return None
+    if not re.search(r"整数|数组|列表|nums", inputs + rule, re.I):
+        return None
+    cases = []
+    for case in test.cases:
+        fields = case.stdin.split()
+        if len(fields) < 2 or not all(re.fullmatch(r"-?\d{1,6}", x) for x in fields):
+            return None
+        n, *values = map(int, fields)
+        if not (1 <= n <= 200 and len(values) == n):
+            return None
+        raw_exp = case.expected or ""
+        lines = raw_exp.splitlines(keepends=True)
+        if not (1 <= len(lines) <= 4):
+            return None
+        rebuilt = []
+        tags = []
+        for line in lines:
+            text = line.rstrip("\r\n")
+            eol = line[len(text):]
+            m = re.fullmatch(r"([^\r\n:：]+?[：:]\s*)(-?\d+)\s*", text)
+            if not m:
+                return None
+            metric = _parse_list_metric(m[1].rstrip(":： \t"), rule)
+            if metric is None:
+                return None
+            name, fn = metric
+            tags.append(name)
+            rebuilt.append(f"{m[1]}{fn(values)}{eol}")
+        computed = "".join(rebuilt)
+        cases.append(_apply_verified_case(case, computed, f"本地序列统计核算：{'+'.join(tags)}"))
+    return cases or None
+
+
+def _char_category_cases(test, anchor):
+    """通用单行字符串字符分类计数核算器（英文字母/大小写/数字/元音/其他字符）。"""
+    rule = str(anchor.get("计算与统计口径", "")) + "\n" + str(anchor.get("异常与边界规则", ""))
+    inputs = str(anchor.get("输入来源与字段", "")) + "\n" + str(anchor.get("输入样例结构", ""))
+    if not re.search(r"字符|字符串", rule + inputs):
+        return None
+    if re.search(r"转大写|转小写|大小写转换|去重|逆序|回文|子串|单词|词频|出现次数|多行", rule + inputs):
+        return None
+    ci_vowel = bool(re.search(r"不区分大小写|大小写.{0,4}元音|AEIOU", rule, re.I))
+    cases = []
+    for case in test.cases:
+        raw_in = case.stdin
+        s = raw_in[:-2] if raw_in.endswith("\r\n") else raw_in[:-1] if raw_in.endswith(("\n", "\r")) else raw_in
+        if not s or "\n" in s or "\r" in s or not s.isascii():
+            return None
+        if re.search(r"不含空格", rule + inputs) and any(ch.isspace() for ch in s):
+            return None
+        lines = (case.expected or "").splitlines(keepends=True)
+        if not (2 <= len(lines) <= 5):
+            return None
+        specs = []
+        for line in lines:
+            text = line.rstrip("\r\n")
+            eol = line[len(text):]
+            m = re.fullmatch(r"([^\r\n:：]+?[：:]\s*)(\d+)\s*", text)
+            if not m:
+                return None
+            label = re.sub(r"\s+", "", m[1].rstrip(":： \t"))
+            kind = None
+            if re.fullmatch(r"(?:英文)?字母(?:个数|数量|数)?", label):
+                kind = "alpha"
+            elif re.fullmatch(r"大写(?:英文字母|字母)?(?:个数|数量|数)?", label):
+                kind = "upper"
+            elif re.fullmatch(r"小写(?:英文字母|字母)?(?:个数|数量|数)?", label):
+                kind = "lower"
+            elif re.fullmatch(r"数字(?:字符)?(?:个数|数量|数)?", label):
+                kind = "digit"
+            elif re.fullmatch(r"元音(?:字母|字符)?(?:个数|数量|数)?", label) and ci_vowel:
+                kind = "vowel"
+            elif re.fullmatch(r"其他(?:字符)?(?:个数|数量|数)?", label):
+                kind = "other"
+            if kind is None:
+                return None
+            specs.append((m[1], kind, eol))
+        kinds = [k for _, k, _ in specs]
+        if len(set(kinds)) != len(kinds):
+            return None
+        if "other" in kinds and (
+            ("alpha" in kinds and any(k in kinds for k in ("upper", "lower", "vowel")))
+            or ("vowel" in kinds and any(k in kinds for k in ("upper", "lower")))
+        ):
+            return None
+        counts = {
+            "alpha": sum(("a" <= ch <= "z") or ("A" <= ch <= "Z") for ch in s),
+            "upper": sum("A" <= ch <= "Z" for ch in s),
+            "lower": sum("a" <= ch <= "z" for ch in s),
+            "digit": sum("0" <= ch <= "9" for ch in s),
+            "vowel": sum(ch.lower() in "aeiou" for ch in s),
+        }
+        named_total = sum(counts[k] for k in kinds if k != "other")
+        counts["other"] = len(s) - named_total
+        if counts["other"] < 0:
+            return None
+        computed = "".join(f"{prefix}{counts[kind]}{eol}" for prefix, kind, eol in specs)
+        cases.append(_apply_verified_case(case, computed, f"本地字符分类核算：{'+'.join(kinds)}"))
+    return cases or None
+
+
+def _sort_summary_cases(test, anchor):
+    """通用数组升序/降序排序输出核算器（最小值+最大值+排序序列），独立校验预期不掩盖修正版错误。"""
+    rule = str(anchor.get("计算与统计口径", "")) + "\n" + str(anchor.get("输出格式要求", ""))
+    if not re.search(r"排序|冒泡|选择排序|插入排序", rule):
+        return None
+    if re.search(r"偶数下标|去重|逆序|倒序|下标|平均|中位数|查找", rule):
+        return None
+    asc = "升序" in rule or "从小到大" in rule
+    desc = "降序" in rule or "从大到小" in rule
+    if asc == desc:
+        return None
+    pattern = re.compile(
+        r"([^\n]*最小值[：:] *)-?\d+(\n[^\n]*最大值[：:] *)-?\d+(\n)(-?\d+(?: +-?\d+)*)(\n?)"
+    )
+    cases = []
+    for case in test.cases:
+        match = pattern.fullmatch(case.expected or "")
+        fields = case.stdin.split()
+        if not match or len(fields) < 2 or not all(re.fullmatch(r"-?\d{1,6}", x) for x in fields):
+            return None
+        n, *values = map(int, fields)
+        if not (1 <= n <= 200 and len(values) == n):
+            return None
+        ordered = sorted(values, reverse=desc)
+        seq = " ".join(str(x) for x in ordered)
+        computed = f"{match[1]}{min(ordered)}{match[2]}{max(ordered)}{match[3]}{seq}{match[5]}"
+        cases.append(_apply_verified_case(case, computed, "本地排序核算：最值+升序序列" if asc else "本地排序核算：最值+降序序列"))
+    return cases or None
+
+
 def review_integer_cases(reply, test, anchor):
     """Recompute only model-generated cases before running either program; never overwrite trusted samples."""
     if not test.cases or test.approved_file:
@@ -486,6 +687,9 @@ def review_integer_cases(reply, test, anchor):
         _matrix_row_stat_cases,
         _matrix_diag_cases,
         _array_search_cases,
+        _list_filter_agg_cases,
+        _char_category_cases,
+        _sort_summary_cases,
     )
     for builder in builders:
         if stats := builder(tagged, anchor):

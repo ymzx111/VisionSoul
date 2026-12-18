@@ -359,6 +359,57 @@ def _video_transcript(fill, summary, observations, reply="", *, frame_paths=()):
     if any(total > len(supplied) for total in counts) or (supplied and not ids <= supplied):
         doubts.update(answers or labels.values())
 
+    if language == "c" and not fill.get("raw_source"):
+        lines = source.splitlines()
+        slot_re = re.compile(r"/\*\[(\d+)\]\*/|___(\d+)___")
+        # 1. 若 C 模板不含任何占位符，但完整保留了所有 // 填空题① 等行尾标号，转交 raw_source 走既有 _raw_c_slots 切分。
+        has_any_slot = bool(slot_re.search(source))
+        if not has_any_slot and labels and len(labels) >= len(ids) and not doubts:
+            fill = {**fill, "raw_source": source}
+            fill.pop("template", None)
+            fill["uncertain"] = [int(n) if n.isdecimal() else n for n in sorted(doubts)]
+            return fill
+        # 2. 行尾标号与同行占位符编号冲突校验（如 // 填空题② 行中写了 /*[3]*/ 或单行单标号塞入多个占位符）
+        for index, line in enumerate(lines):
+            tag = labels.get(index)
+            if not tag:
+                continue
+            code_part = line[:line.rfind("//")]
+            slots = list(slot_re.finditer(code_part))
+            slot_nums = [m[1] or m[2] for m in slots]
+            if len(slot_nums) > 1:
+                doubts.update(slot_nums)
+                doubts.add(tag)
+            elif len(slot_nums) == 1 and slot_nums[0] != tag:
+                doubts.add(slot_nums[0])
+                doubts.add(tag)
+        # 3. 碎片化空位导致空外残留错值检查：answers[k] == references[k]，但模板该行代入后在修正版源码中缺失
+        if reply and not doubts:
+            from app.services.photo_fill import source_tokens
+            try:
+                _, delivered_c = parse_generated_code_or_infer(reply)
+            except ValueError:
+                delivered_c = ""
+            if delivered_c:
+                delivered_lines = {tuple(source_tokens(ln.split("//", 1)[0], "c")) for ln in delivered_c.splitlines()}
+                for index, line in enumerate(lines):
+                    code_part = line.split("//", 1)[0]
+                    slots = list(slot_re.finditer(code_part))
+                    if len(slots) != 1:
+                        continue
+                    slot = slots[0]
+                    key = slot[1] or slot[2]
+                    ans, ref = answers.get(key), refs.get(key)
+                    if not isinstance(ans, str) or not isinstance(ref, str):
+                        continue
+                    if source_tokens(ans, "c") == source_tokens(ref, "c"):
+                        rebuilt = code_part[:slot.start()] + ref + code_part[slot.end():]
+                        toks = tuple(source_tokens(rebuilt, "c"))
+                        if toks and toks not in delivered_lines:
+                            head_toks = toks[:min(4, len(toks))]
+                            if len(head_toks) >= 3 and any(d[:len(head_toks)] == head_toks and d != toks for d in delivered_lines):
+                                doubts.add(key)
+
     if language == "python":
         lines = source.splitlines()
         answers, refs = answers.copy(), refs.copy()
@@ -566,7 +617,7 @@ def _bind_scrolling_c_slots(fill, observations, reply=""):
     return {**fill, "template": template, "answers": answers, "uncertain": uncertain}
 
 
-def _align_video_conditions(fill):
+def _align_video_conditions(fill, reply=""):
     """Align a whole condition with a condition-only slot, without guessing missing text."""
     from app.services.fill_analysis import template_blanks
 
@@ -613,6 +664,77 @@ def _align_video_conditions(fill):
                 match = re.fullmatch(head[1] + r"\s*\((.+)\)", parts[key].strip())
                 if match:
                     parts[key] = match[1].strip()
+    # 通用 C 模板占位符边界对齐（长短片通用）：
+    # 1) for(init; /*[k]*/) 缺第3段步进，且 answers[k] 无分号而 references[k] 为 "<cond>; <step>"；
+    # 2) if/while(/*[k]*/ <tail>) 占位符右侧重复残留比较尾部（如 == 1）；
+    # 3) lhs = <head> /*[k]*/; 占位符左侧重复残留表达式前缀（如 p = a /*[1]*/;）。
+    if isinstance(aligned.get("answers"), dict) and isinstance(aligned.get("references"), dict):
+        delivered_c = ""
+        if reply:
+            try:
+                _, delivered_c = parse_generated_code_or_infer(reply)
+            except ValueError:
+                delivered_c = ""
+        delivered_lines = ({tuple(source_tokens(ln.split("//", 1)[0], "c")) for ln in delivered_c.splitlines()}
+                           if delivered_c else set())
+        t_cur = aligned["template"]
+        ans_cur = dict(aligned["answers"])
+        ref_cur = dict(aligned["references"])
+        changed = False
+        for blank in reversed(template_blanks(t_cur, "c")):
+            key = str(blank.id)
+            ans, ref = ans_cur.get(key), ref_cur.get(key)
+            if not isinstance(ans, str) or not isinstance(ref, str) or not ans.strip() or not ref.strip():
+                continue
+            line_start = t_cur.rfind("\n", 0, blank.start) + 1
+            line_end = t_cur.find("\n", blank.end)
+            if line_end == -1:
+                line_end = len(t_cur)
+            before = t_cur[line_start:blank.start]
+            after = t_cur[blank.end:line_end]
+            after_code = after.split("//", 1)[0]
+
+            # 1) for(init; /*[k]*/) -> for(init; /*[k]*/; step)
+            if (re.search(r"\bfor\s*\([^;()]+;\s*$", before)
+                    and re.match(r"\s*\)", after_code)
+                    and ";" not in ans
+                    and ref.count(";") == 1):
+                ref_cond, ref_step = (part.strip() for part in ref.split(";", 1))
+                if ref_cond and ref_step and source_tokens(ref_cond, "c") == source_tokens(ans, "c"):
+                    t_cur = t_cur[:blank.end] + f"; {ref_step}" + t_cur[blank.end:]
+                    ref_cur[key] = ref_cond
+                    changed = True
+                    continue
+
+            # 2) if/while(/*[k]*/ == 1) -> if/while(/*[k]*/) 当 ans/ref 已含完整比较表达式
+            tail_m = re.match(r"(\s*(?:==|!=|<=|>=|<|>)\s*[^;()]+?)(\s*\))", after_code)
+            if re.search(r"\b(?:if|while)\s*\(\s*$", before) and tail_m:
+                tail_toks = source_tokens(tail_m[1], "c")
+                ans_toks = source_tokens(ans, "c")
+                ref_toks = source_tokens(ref, "c")
+                if (tail_toks and len(ans_toks) > len(tail_toks) and ans_toks[-len(tail_toks):] == tail_toks
+                        and any(op in ref_toks for op in ("==", "!=", "<=", ">=", "<", ">"))):
+                    rebuilt = before + ref + after_code[tail_m.start(2):]
+                    if not delivered_lines or tuple(source_tokens(rebuilt, "c")) in delivered_lines:
+                        t_cur = t_cur[:blank.end] + t_cur[blank.end + tail_m.start(2):]
+                        changed = True
+                        continue
+
+            # 3) lhs = <head> /*[k]*/; -> lhs = /*[k]*/; 当 ans 以运算符开头且 ref 重复了 <head>
+            pref_m = re.search(r"([A-Za-z_]\w*\s*=\s*)([A-Za-z_]\w*)\s+$", before)
+            if (pref_m and after_code.lstrip().startswith(";")
+                    and re.match(r"^[+\-*/%]\s*", ans.strip())):
+                head_id = pref_m[2]
+                ref_toks = source_tokens(ref, "c")
+                if ref_toks and ref_toks[0] == head_id:
+                    rebuilt = before[:pref_m.start(2)] + ref + after_code
+                    if not delivered_lines or tuple(source_tokens(rebuilt, "c")) in delivered_lines:
+                        t_cur = t_cur[:line_start + pref_m.start(2)] + t_cur[blank.start:]
+                        ans_cur[key] = f"{head_id} {ans.strip()}"
+                        changed = True
+                        continue
+        if changed:
+            aligned = {**aligned, "template": t_cur, "answers": ans_cur, "references": ref_cur}
     return aligned
 
 
@@ -623,7 +745,8 @@ def _suspect_video_slots(draft):
         return set()
     from app.services.photo_fill import unmapped_video_labels
     suspects = {n for n, value in draft.answers.items()
-                if re.search(r"(?<![=!<>+*/%&|^-])=(?!=)", value) and "==" in draft.references.get(n, "")}
+                if (re.search(r"(?<![=!<>+*/%&|^-])=(?!=)", value) and "==" in draft.references.get(n, ""))
+                or re.search(r"(?:^|[{;])\s*1\s*=(?!=)", value)}
     for blank in template_blanks(draft.template, "c"):
         value = draft.answers.get(blank.id, "").strip().rstrip(";")
         if re.fullmatch(r"\w+\s*(?:\+\+|--)", value):
@@ -1017,7 +1140,7 @@ class VideoService:
                             fill = _video_fill_record(fill, raw["reply"])
                             if not short_video:
                                 fill = _bind_scrolling_c_slots(fill, raw.get("observations"), raw["reply"])
-                            fill = _align_video_conditions(fill)
+                            fill = _align_video_conditions(fill, raw["reply"])
                             fill, conflicts = _video_slot_check(fill, raw.get("observations"), prior_answers,
                                                                 previous if fill.get("language") == "c" else None)
                             fill = _video_transcript(fill, raw.get("summary"), raw.get("observations"), raw["reply"],
