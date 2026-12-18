@@ -28,7 +28,7 @@ def decode_video_result(answer: str, *, video_fill=False) -> dict:
         except json.JSONDecodeError as error:
             # Only recover a single unquoted slot key at the parser's exact
             # failure position. Never rewrite code or accept duplicate keys.
-            match = re.match(r'([1-9]\d{0,2})(?=\s*:)', text[error.pos:])
+            match = re.match(r'([1-9]\d{0,2})"?(?=\s*:)', text[error.pos:])
             marker = "__vs_unquoted_slot__"
             if not video_fill or not match or marker in text:
                 raise

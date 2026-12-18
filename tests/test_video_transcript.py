@@ -4,13 +4,48 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
-from app.services.videos import _video_transcript, _video_checklist
+from app.services.videos import (_video_transcript, _video_checklist, _marked_python_refs,
+                                 _split_fill_observations, Observation)
 from app.services.source_files import TASK_CHECKLIST_FIELDS, validate_task_checklist
 from app.services.photo_fill import parse_photo_fill
 from app.services.video_result import decode_video_result, ResultFormatError
 
 
 class VideoTranscriptTests(unittest.TestCase):
+    def test_grouped_slots_keep_text_and_frame(self):
+        row = dict(frame_index=3, keywords=["循环"], description="空1原答：x；" * 36)
+        parts = [Observation.model_validate(x) for x in _split_fill_observations([row])]
+        self.assertEqual("".join(p.description for p in parts), row["description"])
+        self.assertTrue(all(p.frame_index == 3 for p in parts))
+
+    def test_slot_key_missing_open_quote_only_in_video_fill(self):
+        text = '{"fill":{"references":{4": "x % 3 == 0"}}}'
+        self.assertEqual(decode_video_result(text, video_fill=True)["fill"]["references"]["4"], "x % 3 == 0")
+        with self.assertRaises(ResultFormatError):
+            decode_video_result(text)
+        with self.assertRaises(ResultFormatError):
+            decode_video_result('{"fill":{"answers":{"4":"a",4":"b"}}}', video_fill=True)
+
+    def test_missing_refs_require_same_skeleton(self):
+        raw = "n = 4\nfor i in range(n): # 填空题①\n    s -= i # 填空题②"
+        fixed = raw.replace("range(n)", "range(n+1)").replace("-=", "+=")
+        data = _video_transcript(dict(language="python", raw_source=raw), "", [],
+                                 "[文件名: main.py]\n" + "```" + "python\n" + fixed + "\n" + "```")
+        self.assertEqual(data["references"]["2"], "    s += i")
+        self.assertEqual(data["raw_source"], raw)
+        self.assertFalse(_marked_python_refs(raw, fixed.replace("②", "③")))
+        self.assertFalse(_marked_python_refs(raw, fixed.replace("4", "5")))
+        self.assertFalse(_marked_python_refs(raw, fixed.replace("②", "①")))
+
+    def test_video_duplicate_checklist(self):
+        fields = dict.fromkeys(TASK_CHECKLIST_FIELDS, "输入")
+        fields.update(输入样例结构="题干：单行", 字段分隔符="空白", 输出格式要求="逆序整数，空格分隔")
+        body = _video_checklist("code", fields)
+        changed = dict(fields, 输出格式要求="逆序后的整数，空格分隔")
+        self.assertEqual(validate_task_checklist(_video_checklist(body, changed, fill_delivery=True)), changed)
+        with self.assertRaises(ValueError):
+            _video_checklist(body, dict(fields, 输出格式要求="正序整数"), fill_delivery=True)
+
     def test_video_delimiter_synonyms(self):
         fields = dict.fromkeys(TASK_CHECKLIST_FIELDS, "输入")
         fields.update(输入来源与字段="一行字符串", 输入样例结构="题干：单行输入")

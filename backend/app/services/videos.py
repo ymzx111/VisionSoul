@@ -167,7 +167,7 @@ _OBSERVED_SLOT = re.compile(
 )
 
 
-def _video_checklist(reply, checklist):
+def _video_checklist(reply, checklist, *, fill_delivery=False):
     """Serialize structured video metadata locally; preserve legacy inline replies."""
     from app.services.source_files import TASK_CHECKLIST_LINE, validate_task_checklist
     if not isinstance(checklist, dict):
@@ -188,6 +188,15 @@ def _video_checklist(reply, checklist):
     if TASK_CHECKLIST_LINE.search(reply.partition("```")[0]):
         existing = parse_task_checklist(reply)
         if existing and existing != fields:
+            # Only the root object is contractual for fill videos. Check
+            # machine-readable constraints before dropping redundant prose.
+            def constraints(data):
+                return (data["字段分隔符"], re.findall(r"\d+|[<>=!+*/%-]+|升序|降序|逆序|正序|最大|最小",
+                        data["计算与统计口径"] + " " + data["输出格式要求"]))
+
+            if (fill_delivery and reply.startswith("[题意核对]") and parse_task_checklist(reply.splitlines()[0])
+                    and constraints(existing) == constraints(fields)):
+                return line + "\n" + reply.partition("\n")[2]
             raise ValueError("视频题意清单不一致")
         head, _, rest = reply.partition("\n")
         if not existing and TASK_CHECKLIST_LINE.match(head) and rest.lstrip().startswith("[文件名"):
@@ -258,6 +267,63 @@ def _video_slot_check(fill, observations, prior=None, previous=None):
     return fill, indices
 
 
+def _split_fill_observations(rows):
+    """Keep the original frame and all text when a model groups several slots."""
+    if not isinstance(rows, list):
+        return rows
+    result = []
+    for row in rows:
+        text = row.get("description") if isinstance(row, dict) else None
+        if isinstance(text, str) and 120 < len(text) <= 1920:
+            while len(text) > 120:
+                cut = max(text.rfind(ch, 0, 120) for ch in "。；，\n") + 1
+                cut = cut if cut >= 60 else 120
+                result.append({**row, "description": text[:cut]})
+                text = text[cut:]
+            if text.strip():
+                result.append({**row, "description": text})
+        else:
+            result.append(row)
+    return result
+
+
+def _marked_python_refs(source, code):
+    """Recover only explicitly numbered statements on the same code skeleton."""
+    from app.services.fill_analysis import TEMPLATE_TOKEN
+    from app.services.photo_fill import _CIRCLED, _END_LABEL, _strip_python_comment_preserving_strings
+
+    def layout(text):
+        tags = {}
+        for token in TEMPLATE_TOKEN["python"].finditer(text):
+            if tag := _END_LABEL.fullmatch(token[0]):
+                tags[text.count("\n", 0, token.start())] = tag[1].translate(_CIRCLED)
+        rows, marked = [], {}
+        for i, line in enumerate(text.splitlines()):
+            body = _strip_python_comment_preserving_strings(line).rstrip()
+            if i in tags:
+                key = tags[i]
+                if not body or key in marked:
+                    return None, {}
+                marked[key] = body
+                rows.append(("slot", key))
+            elif body:
+                rows.append(("code", body))
+        return rows, marked
+
+    original, _ = layout(source)
+    corrected, refs = layout(code)
+    if original and original == corrected:
+        return refs
+    # The solution may omit all labels. Use positions only when every
+    # unmarked statement is anchored at exactly the same position.
+    if not original or not corrected or refs or len(original) != len(corrected):
+        return {}
+    anchors = [i for i, row in enumerate(original) if row[0] == "code"]
+    if not anchors or any(original[i] != corrected[i] for i in anchors):
+        return {}
+    return {key: corrected[i][1] for i, (kind, key) in enumerate(original) if kind == "slot"}
+
+
 def _video_transcript(fill, summary, observations, reply=""):
     """Keep video slot identity independent of the corrected program."""
     from app.services.photo_fill import _CIRCLED, _END_LABEL
@@ -304,6 +370,20 @@ def _video_transcript(fill, summary, observations, reply=""):
                 _, code = parse_generated_code_or_infer(reply)
             except ValueError:
                 code = ""
+            if code and not doubts and len(labels) == len(ids):
+                recovered = _marked_python_refs(source, code)
+                # A reference copied from an adjacent fixed line would
+                # duplicate that line instead of preserving the matching slot.
+                for i, key in labels.items():
+                    if (isinstance(refs.get(key), str) and key in recovered
+                            and recovered[key] == _strip_python_comment_preserving_strings(lines[i]).rstrip()
+                            and any(j not in labels and 0 <= j < len(lines)
+                                    and refs[key].strip() == _strip_python_comment_preserving_strings(lines[j]).strip()
+                                    for j in (i - 1, i + 1))):
+                        refs[key] = recovered[key]
+                if all(k in recovered and isinstance(v, str) and v.strip() == recovered[k].strip()
+                       for k, v in refs.items()):
+                    refs = {**recovered, **refs}
             by_body = {}
             for corrected in code.splitlines():
                 stmt = _strip_python_comment_preserving_strings(corrected).rstrip()
@@ -863,7 +943,7 @@ class VideoService:
             return message.replace("不会自动重试。", "本轮已重试一次。") if retried else message
 
         conflict_frames = set()
-        def decode_content(model_reply):
+        def decode_content(model_reply, prior_checklist=None):
             conflict_frames.clear()
             nonlocal stage
             stage = "json"
@@ -876,8 +956,10 @@ class VideoService:
                 if delivery and isinstance(raw.get("reply"), str):
                     if self.explain_code:
                         from app.services.source_files import strip_repeated_checklist
+                        fallback = prior_checklist if raw.get("fill") and "[题意核对]" not in raw["reply"] else None
                         raw["reply"] = _video_checklist(
-                            strip_repeated_checklist(raw["reply"].replace("\r\n", "\n")), raw.pop("checklist", None))
+                            strip_repeated_checklist(raw["reply"].replace("\r\n", "\n")), raw.pop("checklist", fallback),
+                            fill_delivery=bool(raw.get("fill")))
                         fill = raw.pop("fill", None)
                         contexts = raw.pop("contexts", None)
                         raw.pop("comparison", None)  # Only explicit comparison requests use this field.
@@ -898,6 +980,8 @@ class VideoService:
                             fill, conflicts = _video_slot_check(fill, raw.get("observations"), prior_answers,
                                                                 previous if fill.get("language") == "c" else None)
                             fill = _video_transcript(fill, raw.get("summary"), raw.get("observations"), raw["reply"])
+                            if "observations" in raw:
+                                raw["observations"] = _split_fill_observations(raw["observations"])
                             conflict_frames.update(conflicts)
                             # Preserve strict validation of observations and required fields.
                             # Ignore only unrelated root metadata for a complete fill delivery.
@@ -919,7 +1003,7 @@ class VideoService:
             stage = "schema"
             return VideoContent.model_validate(raw)
 
-        def retry_reply(reminder):
+        def retry_reply(reminder, prior_checklist=None):
             nonlocal retried, reply
             retried = True
             first_usage = reply.usage
@@ -932,7 +1016,7 @@ class VideoService:
                 raise DeepSeekError(f"{retry_error} 本轮已重试一次，首次分析可能已有用量。", retry_error.status_code) from retry_error
             logger.info("视频交付重试用量 first=%s retry=%s", first_usage, reply.usage)
             reply = reply.model_copy(update={"usage": add_usage(first_usage, reply.usage)})
-            return decode_content(reply)
+            return decode_content(reply, prior_checklist)
 
         try:
             try:
@@ -972,7 +1056,7 @@ class VideoService:
                         allow_followup=self.allow_explanation_followup,
                         check_samples=self.auto_sample_retry and not file_example_needed(content.reply))
                     if problem:
-                        content = retry_reply(explanation_retry(problem))
+                        content = retry_reply(explanation_retry(problem), parse_task_checklist(content.reply))
                 elif incomplete_code_reply(content.reply, caption, video_evidence=content.summary if auto_task else ""):
                     first_content = content
                     try:
