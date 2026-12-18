@@ -343,7 +343,8 @@ def analyze_fill(settings: Settings, language: Language, template: str, answers:
                 result, _, _ = run(reverted, f"空位 {number} 回退对照", [number])
                 if result.status in {"mismatch", "failed", "limit"}:
                     counterfactual_probes[number] = len(runs) - 1
-    elif (language == "python" and photo_lines and precomputed_corrected is not None
+    elif (photo_lines and precomputed_corrected is not None
+            and (language == "python" or (language == "c" and video_lines and len(eligible) == 3))
             and active.status in {"mismatch", "failed", "limit"}
             and not runs[baseline_index]["syntax"] and 2 <= len(eligible) <= 3):
         repaired = {**base, **{number: references[number] for number in eligible}}
@@ -353,9 +354,13 @@ def analyze_fill(settings: Settings, language: Language, template: str, answers:
             pre_code, pre_check = precomputed_corrected
             if pre_check.status == "passed":
                 try:
-                    from app.services.photo_fill import source_tokens as _py_tokens
-                    if (_py_tokens(repaired_source.rstrip("\r\n") + "\n", "python")
-                            == _py_tokens(pre_code.rstrip("\r\n") + "\n", "python")):
+                    from app.services.photo_fill import source_tokens, same_c_video_program
+                    if language == "c":
+                        equivalent = same_c_video_program(repaired_source, pre_code, test)
+                    else:
+                        equivalent = (source_tokens(repaired_source.rstrip("\r\n") + "\n", "python")
+                                      == source_tokens(pre_code.rstrip("\r\n") + "\n", "python"))
+                    if equivalent:
                         reused_check = pre_check
                 except (SyntaxError, tokenize.TokenError):
                     reused_check = None

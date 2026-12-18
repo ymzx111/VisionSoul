@@ -31,6 +31,17 @@ class MistakeMemoryTests(unittest.TestCase):
     def record(self):
         collect_mistakes(self.settings, self.view, "print(___1___)")
 
+    def test_video_only_rejects_provisional_and_broken_statement_boundaries(self):
+        for source, provisional in (("print(1)", [2]), ("if x::\n    print(1)", []),
+                                    ("    += 1", [])):
+            self.view["provisional_ids"] = provisional
+            self.evidence["source"] = source
+            collect_mistakes(self.settings, self.view, "print(___1___)", video_id="clip")
+            self.assertFalse(self.path.exists())
+        self.evidence["source"] = "print(1)"
+        collect_mistakes(self.settings, self.view, "print(___1___)", video_id="clip")
+        self.assertTrue(self.path.exists())
+
     def test_partial_conflict_filters_slots_and_preserves_compile_evidence(self):
         self.evidence["expectation_conflicts"] = [{"index": 1}]
         self.runs[0].update(status="failed", syntax=True)

@@ -15,7 +15,7 @@ class ResultFormatError(ValueError):
         super().__init__(reason)
 
 
-def decode_video_result(answer: str) -> dict:
+def decode_video_result(answer: str, *, video_fill=False) -> dict:
     text = answer.strip().lstrip("\ufeff")
     # 仅移除完整包裹的Markdown，不从任意说明或残缺JSON中猜补结果。
     fenced = re.fullmatch(r"```(?:json)?\s*\n?(.*?)\n?```", text, re.S | re.I)
@@ -23,7 +23,24 @@ def decode_video_result(answer: str) -> dict:
         text = fenced.group(1).strip()
     try:
         # 部分模型在代码字符串中输出真实换行；允许控制字符不改变原有字符串内容。
-        payload = json.loads(text, strict=False)
+        try:
+            payload = json.loads(text, strict=False)
+        except json.JSONDecodeError as error:
+            # Only recover a single unquoted slot key at the parser's exact
+            # failure position. Never rewrite code or accept duplicate keys.
+            match = re.match(r'([1-9]\d{0,2})(?=\s*:)', text[error.pos:])
+            marker = "__vs_unquoted_slot__"
+            if not video_fill or not match or marker in text:
+                raise
+            payload = json.loads(text[:error.pos] + json.dumps(marker) + text[error.pos + match.end():], strict=False)
+            fill = payload.get("fill") if isinstance(payload, dict) else None
+            for field in ("answers", "references", "contexts"):
+                values = fill.get(field) if isinstance(fill, dict) else None
+                if isinstance(values, dict) and marker in values and match[1] not in values:
+                    values[match[1]] = values.pop(marker)
+                    break
+            else:
+                raise
     except (ValueError, TypeError) as exc:
         raise ResultFormatError("invalid_json") from exc
     if not isinstance(payload, dict):

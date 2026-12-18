@@ -1159,7 +1159,23 @@ class ChatSpaceTests(unittest.TestCase):
             self.assertEqual(src["fill_review_view"]["evidence"]["runs"][0]["cases"][0]["actual"].strip(), "4")
         self.assertEqual(len(self.calls), 2)
 
-    def test_video_explanation_low_then_high_fill_wasi_and_replay(self):
+    def test_video_explanation_first_read_boundary(self):
+        for seconds, expected in ((12, "high"), (13, "low")):
+            with self.subTest(seconds=seconds):
+                path = Path(self.temp.name) / f"clip-{seconds}.mp4"
+                make_video(path, seconds=seconds)
+                video = self.chat.videos.upload(BytesIO(path.read_bytes()))
+                self.answers.append(json.dumps({**result_payload(), "reply": EXPLAIN_SOURCE}))
+                start = len(self.calls)
+                with self.api() as api:
+                    response = api.post("/api/chat/messages", json=dict(request_id=f"{seconds:032d}",
+                             space="explain", message="", video_id=video.video_id))
+                self.assertEqual(response.status_code, 200, response.text[:200])
+                parts = self.calls[start]["messages"][-1]["content"]
+                self.assertEqual({part["image_url"]["detail"] for part in parts
+                                  if part["type"] == "image_url"}, {expected})
+
+    def test_video_explanation_short_high_then_focused_fill_wasi_and_replay(self):
         if not self.settings.c_sandbox_compiler.is_file():
             self.skipTest("WASI compiler unavailable")
         data = dict(language="c", template=PHOTO_FILL_TEMPLATE, answers={"1":"&number","2":"number"},
@@ -1184,7 +1200,7 @@ class ChatSpaceTests(unittest.TestCase):
         self.assertEqual(len(self.calls), 2)
         details = [{part["image_url"]["detail"] for part in call["messages"][-1]["content"]
                     if part["type"] == "image_url"} for call in self.calls]
-        self.assertEqual(details[0], {"low"})
+        self.assertEqual(details[0], {"high"})
         self.assertIn("high", details[1])
 
     def test_video_prompts_reports_and_followups_do_not_cross_spaces(self):

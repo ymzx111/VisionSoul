@@ -120,6 +120,15 @@ def collect_mistakes(settings, view, template, *, request_id=None, reply="", tas
 
         submission = evidence["submission"]
         language = submission["language"]
+        if video_id and language == "python":
+            # Partial video transcripts can shift slot identities. Never persist
+            # a diagnosis caused by an incomplete or duplicated template boundary.
+            if view.get("provisional_ids") or any(
+                re.match(r"^\s*(?:[+\-*/%]|//)=", line)
+                or re.match(r"^\s*(?:if|elif|while|for|else)\b.*::\s*(?:#.*)?$", line)
+                for line in evidence["source"].splitlines()
+            ):
+                return
         template = template.replace("\r\n", "\n").replace("\r", "\n")
         task = parse_task_checklist(reply) if reply else task_note
         if request_id:

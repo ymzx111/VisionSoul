@@ -2139,6 +2139,45 @@ def invalid_video_fragment(value: str) -> bool:
                for i, token in enumerate(tokens))
 
 
+def same_c_video_program(reference: str, delivered: str, test: PythonTest) -> bool:
+    """Only share a passing baseline for matching C or proven redundant input guards."""
+    if reference == delivered:
+        return True
+    if any(re.search(r"\\\r?\n|__LINE__|^\s*#\s*(?!include\b)\w", src, re.M)
+           for src in (reference, delivered)):
+        return False
+    expected, actual = (source_tokens(src, "c") for src in (reference, delivered))
+    if _normalize_c_nonsemantic(expected) == _normalize_c_nonsemantic(actual):
+        return True
+    # For n followed by exactly n integers, scanf failure and n < 1 cannot
+    # fire. Do not extend this equivalence to arbitrary guards or input types.
+    if not test.cases or expected.count("scanf") != 2 or actual.count("scanf") != 2:
+        return False
+    for case in test.cases:
+        fields = case.stdin.split()
+        if (not fields or not all(re.fullmatch(r"[+-]?[0-9]{1,9}", x) for x in fields)
+                or not 0 < int(fields[0]) == len(fields) - 1):
+            return False
+    start = expected.index("scanf")
+    read = expected[start:start+8]
+    if len(read) != 8 or read != ["scanf", "(", '"%d"', ",", "&", read[5], ")", ";"]:
+        return False
+    n = read[5]
+    loop = _normalize_input_loops(expected)[start+8:start+32]
+    if len(loop) != 24:
+        return False
+    i = loop[2]
+    if loop != ["for", "(", i, "=", "0", ";", i, "<", n, ";", i, "++", ")",
+                "scanf", "(", '"%d"', ",", "&", loop[18], "[", i, "]", ")", ";"]:
+        return False
+    for condition in ([n, "<", "1"], [n, "<=", "0"]):
+        guard = ["if", "(", *read[:-1], "!=", "1", "||", *condition, ")", "return", "1", ";"]
+        if actual[start:start+len(guard)] == guard:
+            actual = actual[:start] + read + actual[start+len(guard):]
+            break
+    return _normalize_c_nonsemantic(expected) == _normalize_c_nonsemantic(_unwrap_input_checks(actual))
+
+
 def _video_reference_matches(reference, delivered, test):
     """Accept only unchanged C or input guards that cannot fire on these cases."""
     expected, actual = source_tokens(reference, "c"), source_tokens(delivered, "c")
@@ -2340,13 +2379,20 @@ def verify_photo_fill(settings: Settings, fill: PhotoFill, test: PythonTest,
     precomputed_corrected = None
     corrected = None
     result = None
-    if (fill.language == "python" and not fill.problem and not incomplete
+    # Three C video reversions fit only if the verified delivery is also
+    # the reference baseline. Never assume the assembled code was executed.
+    video_triple = (video_reply and fill.language == "c" and not prepare and analysis_budget >= 4
+                    and sum(fill.answers.get(n) != ref for n, ref in references.items()) >= 3)
+    if (((fill.language == "python" and not fill.problem) or video_triple) and not incomplete
             and fill.numbers <= references.keys()):
         corrected_start = perf_counter()
         corrected = run_corrected(test)
         result = trial_summary("修正版（同一组用例）", corrected, corrected_start, 0)
         try:
-            ref_src, _ = filled_source(template, template_blanks(template, "python"), references)
+            if video_triple:
+                _, ref_src = parse_generated_code_or_infer(video_reply)
+            else:
+                ref_src, _ = filled_source(template, template_blanks(template, "python"), references)
             precomputed_corrected = (ref_src, corrected)
         except ValueError:
             precomputed_corrected = None

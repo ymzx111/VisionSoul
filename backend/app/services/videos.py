@@ -54,6 +54,7 @@ AUDIO_TASK = (Path(__file__).resolve().parents[1] / "prompts" / "audio.md").read
 UPLOAD_LOCK = threading.Lock()
 ANALYSIS_LOCK = threading.Lock()
 VIDEO_FILL_TASK = """
+本轮已启用图片填空约定，视频中的 C/Python 行尾标号题属于完整交付，禁止以 [讲解不适用] 退回。结构化 fill 放根对象。
 录屏讲解：按时间、缩进和相邻帧重叠内容拼成一道题，重复行只保留一次。按注释确定目标，不要用错误代码推测题意。
 视频根对象使用 observations、summary、reply，保留需要的音频依据，不写 comparison。只有填空题另加根字段 fill（对象，不是字符串），
 含 language(c/python)、template、answers、references、uncertain。即使行尾标空已填满也必须写 fill。
@@ -171,6 +172,14 @@ def _video_checklist(reply, checklist):
     from app.services.source_files import TASK_CHECKLIST_LINE, validate_task_checklist
     if not isinstance(checklist, dict):
         return reply
+    delimiter = checklist.get("字段分隔符")
+    if delimiter in ("空格", "空白符"):
+        checklist = {**checklist, "字段分隔符": "空白"}
+    elif delimiter == "不适用" and re.search(r"一行字符串|单个字符串", str(checklist.get("输入来源与字段"))):
+        checklist = {**checklist, "字段分隔符": "无"}
+    if isinstance(delimiter, str) and (annotated := re.fullmatch(
+            r"(空白|换行|无)\s*[（(](?:单行|整行|逐行)(?:读取|转换|输入)[）)]", delimiter)):
+        checklist = {**checklist, "字段分隔符": annotated[1]}
     line = "[题意核对]" + json.dumps(checklist, ensure_ascii=False)
     try:
         fields = validate_task_checklist(line)
@@ -194,6 +203,10 @@ def _video_slot_check(fill, observations, prior=None, previous=None):
         return fill, set()
 
     def key(value):
+        if fill.get("language") == "python":
+            from app.services.photo_fill import _END_LABEL
+            if tag := _END_LABEL.search(value):
+                value = value[:tag.start()]
         value = value.strip().removesuffix(";").strip()
         if match := re.fullmatch(r"if\s*\((.*)\)", value):
             value = match[1]
@@ -243,6 +256,109 @@ def _video_slot_check(fill, observations, prior=None, previous=None):
     if conflicts:
         fill = {**fill, "uncertain": [*fill.get("uncertain", []), *sorted(conflicts)]}
     return fill, indices
+
+
+def _video_transcript(fill, summary, observations, reply=""):
+    """Keep video slot identity independent of the corrected program."""
+    from app.services.photo_fill import _CIRCLED, _END_LABEL
+    from app.services.fill_analysis import TEMPLATE_TOKEN
+
+    fill = dict(fill)
+    for field in ("template", "raw_source"):
+        value = fill.get(field)
+        if isinstance(value, list) and all(isinstance(s, str) for s in value):
+            fill[field] = "\n".join(value)
+    language = fill.get("language")
+    source = fill.get("raw_source") or fill.get("template")
+    if language not in ("c", "python") or not isinstance(source, str):
+        return fill
+    answers, refs = fill.get("answers", {}), fill.get("references", {})
+    if not isinstance(answers, dict) or not isinstance(refs, dict) or not isinstance(fill.get("uncertain", []), list):
+        return fill
+    doubts = set(map(str, fill.get("uncertain", [])))
+    labels = {}
+    for token in TEMPLATE_TOKEN[language].finditer(source):
+        if tag := _END_LABEL.fullmatch(token[0]):
+            labels[source.count("\n", 0, token.start())] = tag[1].translate(_CIRCLED)
+    evidence = [str(summary), *(str(o.get("description", "")) for o in (observations if isinstance(observations, list) else [])
+                                if isinstance(o, dict))]
+    counts = {int(n) for text in evidence for n in re.findall(r"(\d{1,3})\s*(?:个|处|道)\s*(?:填空|空位|空格)", text)}
+    ids = set(labels.values()) | set(map(str, answers)) | set(map(str, refs))
+    visible = fill.get("visible_ids")
+    if isinstance(visible, list):
+        ids.update(str(n).translate(_CIRCLED) for n in visible)
+    ids.update(m[1] for text in evidence for m in _OBSERVED_SLOT.finditer(text))
+    # A compressed numbering cannot be mapped back by position. Request a reread.
+    supplied = set(labels.values()) if fill.get("raw_source") else answers.keys() | refs.keys()
+    if any(total > len(supplied) for total in counts) or (supplied and not ids <= supplied):
+        doubts.update(answers or labels.values())
+
+    if language == "python":
+        lines = source.splitlines()
+        answers, refs = answers.copy(), refs.copy()
+        if fill.get("raw_source") and reply:
+            # A model may indent every reference relative to a fictitious
+            # wrapper. Only align references with a unique corrected line.
+            from app.services.photo_fill import _strip_python_comment_preserving_strings
+            try:
+                _, code = parse_generated_code_or_infer(reply)
+            except ValueError:
+                code = ""
+            by_body = {}
+            for corrected in code.splitlines():
+                stmt = _strip_python_comment_preserving_strings(corrected).rstrip()
+                if stmt:
+                    by_body.setdefault(stmt.lstrip(), set()).add(stmt)
+            for n, ref in refs.items():
+                matches = by_body.get(_strip_python_comment_preserving_strings(ref).strip()) if isinstance(ref, str) else None
+                if matches and len(matches) == 1:
+                    refs[n] = next(iter(matches))
+            fill["references"] = refs
+            # Generated commentary on an identical, correctly indented line
+            # is not independent evidence of an indentation error.
+            if isinstance(fill.get("contexts"), dict):
+                contexts = fill["contexts"].copy()
+                for index, n in labels.items():
+                    original = _strip_python_comment_preserving_strings(lines[index])
+                    if original and original == refs.get(n) and original in by_body.get(original.strip(), ()):
+                        contexts.pop(n, None)
+                fill["contexts"] = contexts
+        for index, line in enumerate(lines):
+            tag = labels.get(index)
+            body = line[:line.rfind("#")].rstrip() if tag else line
+            if fill.get("raw_source"):
+                if tag and re.match(r"^\s*(?:[+\-*/%]|//)=", body):
+                    doubts.add(tag)
+                continue
+            slots = list(re.finditer(r"___(\d+)___|/\*\[(\d+)\]\*/", body))
+            if len(slots) != 1:
+                continue
+            slot = slots[0]
+            n = slot[1] or slot[2]
+            if tag and n != tag:
+                doubts.add(n)
+                continue
+            before, after = body[:slot.start()], body[slot.end():]
+            answer, ref = answers.get(n), refs.get(n)
+            if not isinstance(answer, str) or not isinstance(ref, str):
+                continue
+            if not before.strip() and re.match(r"^\s*(?:[+\-*/%]|//)=", answer):
+                doubts.add(n)
+                continue
+            if not tag or not before.strip():
+                continue
+            # Expand a labelled fragment once, including f-string expressions.
+            # Keep student and reference substitutions completely separate.
+            def expand(value):
+                if after.strip() == ":" and value.rstrip().endswith(":"):
+                    value = value.rstrip()[:-1]
+                return before + value + after
+            answers[n], refs[n] = expand(answer), expand(ref)
+            lines[index] = f"___{n}___"
+        if not fill.get("raw_source"):
+            fill.update(template="\n".join(lines), answers=answers, references=refs)
+    fill["uncertain"] = [int(n) if n.isdecimal() else n for n in sorted(doubts)]
+    return fill
 
 
 def _bind_scrolling_c_slots(fill, observations, reply=""):
@@ -596,6 +712,7 @@ class VideoService:
         if overview:
             from app.services.mistake_memory import previous_video_reading
             previous = previous_video_reading(self.settings, info.video_id)
+        if overview and not short_video:
             selection = DetailSelection(profile="text", frame_indices=[])
             detailed = {}
         elif short_video:
@@ -686,7 +803,7 @@ class VideoService:
                 from app.services.mistake_stats import history_prompt
                 prompt += VIDEO_FILL_TASK + SLOT_CONTEXT_TASK + history_prompt(self.settings)
         visual_task = SHORT_VIDEO_TASK if short_video else VISUAL_REREAD_TASK if reread else VISUAL_REVIEW_TASK
-        if overview:
+        if overview and not short_video:
             visual_task = VISUAL_REVIEW_TASK
         elif self.explain_code and reread:
             visual_task = VISUAL_REREAD_TASK
@@ -717,7 +834,12 @@ class VideoService:
                 'C 模板严格用 /*[编号]*/ 替换原答，若外层已有 if(...)，原答与参考均只写括号内表达式。'
                 '行尾标号的赋值只取等号右侧表达式，printf只取末个变量，分号留在模板。只有整句占空时才连同可见分号抄录。'
                 '观察记录和 answers 使用同一片段。占位符替换片段，不能追加在完整语句后。'
-                '题意清单用根字段 checklist 对象（输入来源与字段、字段分隔符、输入样例结构、异常与边界规则、计算与统计口径、输出格式要求），reply 内不重复写 [题意核对]。'
+                '先独立清点全部实见标号填入 fill.visible_ids，按画面原号填写，不因漏行重编号。核对数字1与小写字母l。'
+                'Python 行尾标号已作答时改用 fill.raw_source 逐行数组代替 template，逐字保留每个 # 填空题① 等原标号及错误缩进。'
+                'Python 原码模式省略 answers，references 按原空号写完整语句，保留缩进、变量和冒号。'
+                '逐行比较块头与下一行左边界，若与 else: 同列也要照抄，不能补缩进。编号键必须用双引号。'
+                'Python 的 reply 在完整源码后紧跟 ```visionsoul-cases 代码块，内含 JSON 数组，每项 name、stdin、expected 均为字符串。'
+                '题意清单用根字段 checklist 对象（输入来源与字段、字段分隔符、输入样例结构、异常与边界规则、计算与统计口径、输出格式要求），reply 内不重复写 [题意核对]。输入样例结构写“题干：”加具体结构，分隔符只填实际名称。'
                 '修正版严格按模板代入参考，不改空外语句。'
                 '仅非填空题写 fill:null。按注释独立解题，注意正数不含零、偶数余数为零、升序与降序比较方向。'
                 'C 填空题 reply 源码只代入 references，原答保留在 fill。标准输入必附 visionsoul-cases，按题意独立计算 expected，单个整数的字段分隔符写空白。'
@@ -750,7 +872,7 @@ class VideoService:
                     if delivery:
                         raise CodeOutputTruncated()
                     raise ValueError("truncated")
-                raw = decode_video_result(model_reply.answer)
+                raw = decode_video_result(model_reply.answer, video_fill=delivery and self.explain_code)
                 if delivery and isinstance(raw.get("reply"), str):
                     if self.explain_code:
                         from app.services.source_files import strip_repeated_checklist
@@ -767,19 +889,19 @@ class VideoService:
                         if isinstance(fill, dict) and fill:
                             if isinstance(contexts, dict):
                                 fill.setdefault("contexts", contexts)
-                            template = fill.get("template")
-                            if isinstance(template, list) and all(isinstance(line, str) for line in template):
-                                fill["template"] = "\n".join(template)
+                            if isinstance(fill.get("template"), list) and all(isinstance(s, str) for s in fill["template"]):
+                                fill["template"] = "\n".join(fill["template"])
                             fill = _video_fill_record(fill, raw["reply"])
                             if not short_video:
                                 fill = _bind_scrolling_c_slots(fill, raw.get("observations"), raw["reply"])
                             fill = _align_video_conditions(fill)
                             fill, conflicts = _video_slot_check(fill, raw.get("observations"), prior_answers,
                                                                 previous if fill.get("language") == "c" else None)
+                            fill = _video_transcript(fill, raw.get("summary"), raw.get("observations"), raw["reply"])
                             conflict_frames.update(conflicts)
                             # Preserve strict validation of observations and required fields.
                             # Ignore only unrelated root metadata for a complete fill delivery.
-                            if (isinstance(fill.get("answers"), dict) and fill.get("template")
+                            if ((fill.get("raw_source") or (isinstance(fill.get("answers"), dict) and fill.get("template")))
                                     and not any(k in raw and raw[k] != fill.get(k)
                                                 for k in ("answers", "references", "template", "uncertain", "language"))):
                                 raw = {key: value for key, value in raw.items() if key in VideoContent.model_fields}
