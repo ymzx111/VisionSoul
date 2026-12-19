@@ -266,6 +266,8 @@ def _video_slot_check(fill, observations, prior=None, previous=None):
     for number, original in (prior or {}).items():
         answer = answers.get(str(number))
         if isinstance(answer, str) and key(answer) != key(original):
+            if str(number) in lines and source_tokens(original, "c") == lines[str(number)]:
+                continue
             conflicts.add(number)
     if conflicts:
         fill = {**fill, "uncertain": [*fill.get("uncertain", []), *sorted(conflicts)]}
@@ -655,6 +657,15 @@ def _video_slot_boundaries(fill):
         trailing = re.fullmatch(r"(\s*填空题\s*([①-⑳0-9]+)\s*)/\*\[(\d+)\]\*/\s*", comment)
         if not trailing:
             label = re.fullmatch(r"\s*填空题?\s*([①-⑳0-9]+)\s*", comment)
+            if label:
+                k = label[1].translate(_CIRCLED)
+                loop = re.fullmatch(r"(\s*for\s*\([^;]*;\s*)([^;]+?)(\s*;[^;]*\)\s*\{?\s*)", code)
+                if (loop and isinstance(answers.get(k), str) and isinstance(refs.get(k), str)
+                        and not list(marker_matches(code, "c")) and ";" not in refs[k]
+                        and source_tokens(loop[2], "c") in (source_tokens(answers[k], "c"), source_tokens(refs[k], "c"))
+                        and re.fullmatch(r"[^;{}]+", answers[k])):
+                    lines[i] = loop[1] + f"/*[{k}]*/" + loop[3] + "//" + comment
+                    continue
             if label and code.strip().endswith(";"):
                 k = label[1].translate(_CIRCLED)
                 if (isinstance(answers.get(k), str) and isinstance(refs.get(k), str)
@@ -691,6 +702,14 @@ def _video_slot_boundaries(fill):
         if not isinstance(ans, str):
             continue
         before, after = code[:m.start()], code[m.end():]
+        # The reference predicate may already be printed before a whole-line slot.
+        head = re.fullmatch(r"(\s*)(if|while)\s*\((.+)\)\s*\{\s*", before)
+        if head and not after.strip() and isinstance(ref, str):
+            whole = re.fullmatch(head[2] + r"\s*\((.+)\)\s*\{", ans.strip())
+            if whole and source_tokens(head[3], "c") == source_tokens(ref, "c"):
+                lines[i] = head[1] + line[m.start():]
+                refs[k] = before.strip()
+                continue
         # A comparison slot may contain the whole predicate, or just its operator.
         op = r"(?:==|!=|>=|<=|<|>)"
         loop = re.fullmatch(r"(\s*for\s*\([^;]*;\s*)(\w+)\s*(" + op + r")\s*", before)
@@ -729,7 +748,54 @@ def _video_slot_boundaries(fill):
         elif (re.fullmatch(r"\s*\w+\s*", before) and after.strip() == ";"
               and re.fullmatch(r"[+-]\s*\d+", ans.strip()) and re.match(r"[+-]=", str(ref).strip())):
             doubts.append(k)
+    # Some replies duplicate the corrected program as raw_source. Never treat
+    # it as student code when the complete template independently proves this.
+    raw = fill.get("raw_source")
+    if isinstance(raw, list) and all(isinstance(line, str) for line in raw):
+        raw = "\n".join(raw)
+    if isinstance(raw, str) and raw and answers and refs:
+        reconstructed = "\n".join(lines)
+        slots = list(marker_matches(reconstructed, "c"))
+        ids = [m[1] or m[2] for m in slots]
+        if (len(set(ids)) == len(ids) and set(ids) == set(answers) == set(refs)
+                and all(isinstance(refs[k], str) and isinstance(answers[k], str) for k in ids)):
+            for slot, k in reversed(list(zip(slots, ids))):
+                reconstructed = reconstructed[:slot.start()] + refs[k] + reconstructed[slot.end():]
+            if source_tokens(reconstructed, "c") == source_tokens(raw, "c"):
+                fill.pop("raw_source", None)
+                for k in ids:
+                    array = re.fullmatch(r"\w+\s*\[(.+)\]", refs[k])
+                    if array and source_tokens(array[1], "c") == source_tokens(answers[k], "c"):
+                        doubts.append(k)
     return {**fill, "template":"\n".join(lines), "answers":answers, "references":refs, "uncertain":doubts}
+
+
+def _expand_video_updates(fill, reply):
+    """Keep observations bound to the original fragment before expanding its scope."""
+    from app.services.fill_analysis import template_blanks
+    t_cur = fill.get("template")
+    if (fill.get("language") != "c" or not isinstance(t_cur, str)
+            or not isinstance(fill.get("answers"), dict) or not isinstance(fill.get("references"), dict)):
+        return fill
+    try:
+        _, delivered_c = parse_generated_code_or_infer(reply)
+        blanks = template_blanks(t_cur, "c")
+    except ValueError:
+        return fill
+    ans_cur, ref_cur = fill["answers"].copy(), fill["references"].copy()
+    for blank in reversed(blanks):
+        key = str(blank.id)
+        # Expand a numeric slot only if a unique delivered update differs in sign.
+        line_start = t_cur.rfind("\n", 0, blank.start) + 1
+        update = re.fullmatch(r"(\s*)([a-zA-Z_]\w*)\s*([+-]=)\s*", t_cur[line_start:blank.start])
+        if (update and ans_cur.get(key) == ref_cur.get(key) == "1"
+                and re.fullmatch(r"\s*;\s*(?://.*)?", t_cur[blank.end:].split("\n")[0])):
+            name, old = update[2], update[3]
+            candidates = re.findall(r"(?m)^[ \t]*" + name + r"\s*([+-]=\s*1|\+\+|--)\s*;", delivered_c)
+            if len(candidates) == 1 and candidates[0][0] != old[0]:
+                ans_cur[key], ref_cur[key] = name + " " + old + " 1", name + " " + candidates[0]
+                t_cur = t_cur[:line_start] + update[1] + t_cur[blank.start:]
+    return {**fill, "template": t_cur, "answers": ans_cur, "references": ref_cur}
 
 
 def _align_video_conditions(fill, reply=""):
@@ -1283,6 +1349,7 @@ class VideoService:
                 '修正版严格按模板代入参考，不改空外语句。'
                 '仅非填空题写 fill:null。按注释独立解题，注意正数不含零、偶数余数为零、升序与降序比较方向。'
                 'C 填空题 reply 源码只代入 references，原答保留在 fill。标准输入必附 visionsoul-cases，按题意独立计算 expected，单个整数的字段分隔符写空白。'
+                'contexts各键之间用逗号。计数器每命中一次加一，核对修正版更新方向；填空行若包含赋值运算符，应把运算符纳入空位。'
                 '条件空若保留两侧操作数，原答和参考均只写运算符。带标号的复合赋值整句设空，保留原运算符。自测逐字符、逐元素核算，确认最值和输出顺序。'
                 '逐字核对题头列举的输出项顺序，按该顺序逐行计算，禁止根据错答倒推或调换题意。行尾标号对应的原语句与 answers 必须相符。'
                 '禁止在 reply 中写 [图片填空] 或嵌套 JSON 骨架。template 可用逐行字符串数组，保留引号和转义。'
@@ -1341,6 +1408,7 @@ class VideoService:
                             fill = _align_video_conditions(fill, raw["reply"])
                             fill, conflicts = _video_slot_check(fill, raw.get("observations"), prior_answers,
                                                                 previous if fill.get("language") == "c" else None)
+                            fill = _expand_video_updates(fill, raw["reply"])
                             fill = _video_transcript(fill, raw.get("summary"), raw.get("observations"), raw["reply"],
                                                      frame_paths=[directory / f"frame-{f.index}.jpg" for f in frames
                                                                   if f.index < len(info.frames)])

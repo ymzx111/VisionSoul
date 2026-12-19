@@ -25,16 +25,32 @@ def decode_video_result(answer: str, *, video_fill=False) -> dict:
         # 部分模型在代码字符串中输出真实换行；允许控制字符不改变原有字符串内容。
         repaired_keys: list[tuple[str, str]] = []
         candidate_text = text
-        for attempt in range(4):
+        context_fixes = 0
+        for attempt in range(12):
             try:
                 payload = json.loads(candidate_text, strict=False)
                 break
             except json.JSONDecodeError as error:
+                # Only repair separators at a decoder error inside a numbered contexts map.
+                if video_fill and context_fixes < 8 and error.msg.startswith("Expecting ','"):
+                    left, right = candidate_text[:error.pos], candidate_text[error.pos:]
+                    start = left.rfind('"contexts"')
+                    if start >= 0 and re.fullmatch(
+                            r'"contexts"\s*:\s*\{\s*"[1-9]\d*"\s*:\s*"(?:[^"\\]|\\.)*"'
+                            r'(?:\s*,\s*"[1-9]\d*"\s*:\s*"(?:[^"\\]|\\.)*")*\s*', left[start:]):
+                        if re.match(r'"[1-9]\d*"\s*:\s*"', right):
+                            candidate_text = left + "," + right
+                            context_fixes += 1
+                            continue
+                        if re.match(r'\]\s*\}\s*\}', right):
+                            candidate_text = left + right[1:]
+                            context_fixes += 1
+                            continue
                 # Only recover up to 3 unquoted slot keys at the parser's exact
                 # failure position. Never rewrite code or accept duplicate keys.
                 match = re.match(r'([1-9]\d{0,2})"?(?=\s*:)', candidate_text[error.pos:])
                 marker = f"__vs_unquoted_slot_{attempt}__"
-                if not video_fill or attempt >= 3 or not match or marker in candidate_text:
+                if not video_fill or len(repaired_keys) >= 3 or not match or marker in candidate_text:
                     raise
                 candidate_text = (
                     candidate_text[:error.pos]
@@ -42,6 +58,14 @@ def decode_video_result(answer: str, *, video_fill=False) -> dict:
                     + candidate_text[error.pos + match.end():]
                 )
                 repaired_keys.append((marker, match[1]))
+        if context_fixes:
+            def unique(items):
+                if len(dict(items)) != len(items):
+                    raise ValueError("duplicate key in repaired reply")
+                return dict(items)
+            payload = json.loads(candidate_text, strict=False, object_pairs_hook=unique)
+            if not isinstance(payload, dict) or not isinstance(payload.get("fill"), dict) or not isinstance(payload["fill"].get("contexts"), dict):
+                raise ValueError("invalid contexts")
         if repaired_keys:
             fill = payload.get("fill") if isinstance(payload, dict) else None
             for marker, digit in repaired_keys:

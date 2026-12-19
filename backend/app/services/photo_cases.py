@@ -548,6 +548,8 @@ def _list_filter_agg_cases(test, anchor):
     """通用整数序列条件计数/求和/最值核算器（输入 n + n 个整数，每行输出 <标签>:<整数>）。"""
     rule = str(anchor.get("计算与统计口径", "")) + "\n" + str(anchor.get("异常与边界规则", ""))
     inputs = str(anchor.get("输入来源与字段", "")) + "\n" + str(anchor.get("输入样例结构", ""))
+    for threshold in re.findall(r"严格(?:大于|小于)(-?\d+)","".join(rule.split())):
+        rule = re.sub(r"(?<![\d.-])" + re.escape(threshold) + r"本身不计入(?=[，,。；\n]|$)", "", rule)
     # Explicit exclusions at a strict boundary do not filter the input sequence.
     rule = re.sub(r"等于(-?\d+)不计入(大于|小于)\1的个数(?=[；。，\n]|$)", "", rule)
     if all(re.fullmatch(r"(?:正数|负数)(?:个数|之和)\s*[：:]\s*-?\d+", line.strip())
