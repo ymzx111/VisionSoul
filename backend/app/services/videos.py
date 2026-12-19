@@ -255,6 +255,9 @@ def _video_slot_check(fill, observations, prior=None, previous=None):
         if not isinstance(obs, dict) or type(obs.get("frame_index")) is not int:
             continue
         for match in _OBSERVED_SLOT.finditer(str(obs.get("description", ""))):
+            # "空1至空5：`first`、..." does not bind the first quoted statement to slot 5.
+            if re.search(r"空(?:位|题)?\s*\[?\d+\]?\s*(?:至|到|[-~～])\s*$", match.string[:match.start()]):
+                continue
             number = match[1]
             answer = answers.get(number)
             if int(number) in conflicts or (isinstance(answer, str) and (
@@ -626,6 +629,54 @@ def _bind_scrolling_c_slots(fill, observations, reply=""):
             template = render(pending)
             uncertain.extend(sorted(pending))
     return {**fill, "template": template, "answers": answers, "uncertain": uncertain}
+
+
+def _preserve_video_semicolons(fill, witnessed):
+    """Remember explicit C delimiters within one video request, never from solution code."""
+    from app.services.fill_analysis import marker_matches
+    from app.services.photo_fill import _CIRCLED, _END_LABEL, source_tokens
+
+    template, answers = fill.get("template"), fill.get("answers")
+    if (fill.get("language") != "c" or not isinstance(template, str)
+            or not isinstance(answers, dict) or not isinstance(fill.get("uncertain", []), list)):
+        return fill
+    doubtful = set(map(str, fill.get("uncertain", [])))
+    lines = template.split("\n")
+    seen = set()
+    for i, line in enumerate(lines):
+        code, sep, comment = line.partition("//")
+        tag = _END_LABEL.fullmatch(sep + comment) if sep else None
+        label = tag[1].translate(_CIRCLED) if tag else None
+        slots = list(marker_matches(code, "c"))
+        if len(slots) > 1:
+            continue
+        slot = slots[0] if slots else None
+        key = (slot[1] or slot[2]) if slot else label
+        if not key or key in doubtful or (label and key != label):
+            continue
+        answer = answers.get(key)
+        if not isinstance(answer, str):
+            continue
+        tokens = tuple(source_tokens(answer, "c"))
+        if not tokens or any(t in tokens for t in (";", "{", "}")):
+            continue
+        identity = (key, tokens)
+        if slot:
+            if code[:slot.start()].strip():
+                continue
+            tail = code[slot.end():].strip()
+            refs = fill.get("references")
+            ref = refs.get(key) if isinstance(refs, dict) else None
+            # A reference that explicitly adds a semicolon may be correcting the student.
+            if (not tail and identity in witnessed and isinstance(ref, str)
+                    and ref.strip() and ";" not in source_tokens(ref, "c")):
+                lines[i] = line[:slot.end()] + ";" + line[slot.end():]
+            elif tail == ";":
+                seen.add(identity)
+        elif tuple(source_tokens(code, "c")) == tokens + (";",):
+            seen.add(identity)
+    witnessed.update(seen)
+    return {**fill, "template": "\n".join(lines)}
 
 
 def _video_slot_boundaries(fill):
@@ -1194,7 +1245,7 @@ class VideoService:
                                         focus_ranges_ms=intervals, focus_frames=focus_frames)
         return selection, paths
 
-    def _observe(self, info: VideoInfo, caption: str = "", history: list[dict] | None = None, memory_text: str = "", inspect: bool = False, debug_code: bool = False, *, auto_task: bool = False, reread: bool = False, reread_text: bool = False, focus_override: tuple[int, int] | list[tuple[int, int]] | None = None, supplemental: list[dict] | None = None, allow_delivery_retry: bool = True, prior_answers: dict[int, str] | None = None) -> VideoAnswer:
+    def _observe(self, info: VideoInfo, caption: str = "", history: list[dict] | None = None, memory_text: str = "", inspect: bool = False, debug_code: bool = False, *, auto_task: bool = False, reread: bool = False, reread_text: bool = False, focus_override: tuple[int, int] | list[tuple[int, int]] | None = None, supplemental: list[dict] | None = None, allow_delivery_retry: bool = True, prior_answers: dict[int, str] | None = None, prior_semicolons=None) -> VideoAnswer:
         directory = video_directory(info.video_id, self.settings)
         short_video = info.duration_seconds <= SHORT_VIDEO_SECONDS
         parts = [{"type": "text", "text": "图号@原视频秒，区间是重复图的采样点，不代表连续动作。"}]
@@ -1371,6 +1422,7 @@ class VideoService:
             return message.replace("不会自动重试。", "本轮已重试一次。") if retried else message
 
         conflict_frames = set()
+        semicolons = set(prior_semicolons or ())
         def decode_content(model_reply, prior_checklist=None):
             conflict_frames.clear()
             nonlocal stage
@@ -1402,6 +1454,7 @@ class VideoService:
                             if isinstance(fill.get("template"), list) and all(isinstance(s, str) for s in fill["template"]):
                                 fill["template"] = "\n".join(fill["template"])
                             fill = _video_fill_record(fill, raw["reply"])
+                            fill = _preserve_video_semicolons(fill, semicolons)
                             fill = _video_slot_boundaries(fill)
                             if not short_video:
                                 fill = _bind_scrolling_c_slots(fill, raw.get("observations"), raw["reply"])
@@ -1574,7 +1627,7 @@ class VideoService:
                                                  reread_text=reading or wants_text_detail(content.summary + content.reply),
                                                  focus_override=focus, supplemental=supplemental,
                                                  allow_delivery_retry=allow_delivery_retry and not retried,
-                                                 prior_answers=confirmed or None)
+                                                 prior_answers=confirmed or None, prior_semicolons=semicolons)
                     except CodeOutputTruncated:
                         raise
                     except (DeepSeekError, VideoError, OSError) as exc:

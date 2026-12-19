@@ -26,7 +26,9 @@ def decode_video_result(answer: str, *, video_fill=False) -> dict:
         repaired_keys: list[tuple[str, str]] = []
         candidate_text = text
         context_fixes = 0
-        for attempt in range(12):
+        # Eight context separator repairs, five context keys, three code keys,
+        # then one final parse. Validate the field budgets after decoding.
+        for attempt in range(17):
             try:
                 payload = json.loads(candidate_text, strict=False)
                 break
@@ -46,11 +48,11 @@ def decode_video_result(answer: str, *, video_fill=False) -> dict:
                             candidate_text = left + right[1:]
                             context_fixes += 1
                             continue
-                # Only recover up to 3 unquoted slot keys at the parser's exact
+                # Only recover numeric slot keys at the parser's exact
                 # failure position. Never rewrite code or accept duplicate keys.
                 match = re.match(r'([1-9]\d{0,2})"?(?=\s*:)', candidate_text[error.pos:])
                 marker = f"__vs_unquoted_slot_{attempt}__"
-                if not video_fill or len(repaired_keys) >= 3 or not match or marker in candidate_text:
+                if not video_fill or len(repaired_keys) >= 8 or not match or marker in candidate_text:
                     raise
                 candidate_text = (
                     candidate_text[:error.pos]
@@ -58,20 +60,28 @@ def decode_video_result(answer: str, *, video_fill=False) -> dict:
                     + candidate_text[error.pos + match.end():]
                 )
                 repaired_keys.append((marker, match[1]))
-        if context_fixes:
+        if context_fixes or repaired_keys:
             def unique(items):
                 if len(dict(items)) != len(items):
                     raise ValueError("duplicate key in repaired reply")
                 return dict(items)
             payload = json.loads(candidate_text, strict=False, object_pairs_hook=unique)
-            if not isinstance(payload, dict) or not isinstance(payload.get("fill"), dict) or not isinstance(payload["fill"].get("contexts"), dict):
+            if context_fixes and (not isinstance(payload, dict) or not isinstance(payload.get("fill"), dict)
+                                  or not isinstance(payload["fill"].get("contexts"), dict)):
                 raise ValueError("invalid contexts")
         if repaired_keys:
             fill = payload.get("fill") if isinstance(payload, dict) else None
+            code_keys = context_keys = 0
             for marker, digit in repaired_keys:
                 for field in ("answers", "references", "contexts"):
                     values = fill.get(field) if isinstance(fill, dict) else None
                     if isinstance(values, dict) and marker in values and digit not in values:
+                        if field == "contexts":
+                            context_keys += 1
+                        else:
+                            code_keys += 1
+                        if context_keys > 5 or code_keys > 3:
+                            raise ValueError("too many unquoted slot keys")
                         values[digit] = values.pop(marker)
                         break
                 else:
