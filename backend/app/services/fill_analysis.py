@@ -346,7 +346,8 @@ def analyze_fill(settings: Settings, language: Language, template: str, answers:
     elif (photo_lines and precomputed_corrected is not None
             and (language == "python" or (language == "c" and (video_lines or len(eligible) == 3 or compile_probes)))
             and active.status in {"mismatch", "failed", "limit"}
-            and not runs[baseline_index]["syntax"] and 2 <= len(eligible) <= 3):
+            and not runs[baseline_index]["syntax"] and 2 <= len(eligible)
+            and (len(eligible) <= 3 or language == "python")):
         repaired = {**base, **{number: references[number] for number in eligible}}
         repaired_source, _ = filled_source(template, blanks, repaired)
         reused_check: PythonCheck | None = None
@@ -365,19 +366,29 @@ def analyze_fill(settings: Settings, language: Language, template: str, answers:
                 except (SyntaxError, tokenize.TokenError):
                     reused_check = None
         real_used = sum(1 for item in runs if not item.get("reused"))
-        needed = (0 if reused_check is not None else 1) + len(eligible)
+        targets = eligible
+        if language == "python" and reused_check is not None and len(eligible) > 3:
+            # Spend scarce reversions on changes to data flow before numeric
+            # initializer variants. Unprobed slots remain unverified.
+            def priority(number):
+                old, new = base[number].strip(), references[number].strip()
+                literal = r"([a-zA-Z_]\w*)\s*=\s*[-+]?\d+(?:\s*\*\*\s*\d+)?"
+                a, b = re.fullmatch(literal, old), re.fullmatch(literal, new)
+                return int(bool(a and b and a[1] == b[1]))
+            targets = sorted(eligible, key=priority)[:max(0, max_runs-real_used)]
+        needed = (0 if reused_check is not None else 1) + len(targets)
         if real_used + needed <= max_runs:
             if reused_check is not None:
                 repaired_result = reused_check
                 runs.append({
                     **run_summary("参考组合对照（复用修正版）", eligible, reused_check, 0),
                     "number": len(runs) + 1, "syntax": False, "diagnostics": [],
-                    "compared": list(eligible), "reused": True,
+                    "compared": list(targets), "reused": True,
                 })
             else:
                 repaired_result, _, _ = run(repaired, "参考组合对照", eligible)
             if repaired_result.status == "passed":
-                for number in eligible:
+                for number in targets:
                     reverted = {**repaired, number: base[number]}
                     result, _, _ = run(reverted, f"空位 {number} 回退对照", [number])
                     if result.status in {"mismatch", "failed", "limit"}:

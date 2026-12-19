@@ -789,7 +789,8 @@ def _closed_range_counts(test, anchor):
     """Compose a bounded integer interval with a single explicit counting predicate."""
     rule = str(anchor.get("计算与统计口径", ""))
     bounds = str(anchor.get("异常与边界规则", ""))
-    if "闭区间" not in rule + bounds or re.search(r"不含|排除|不计端点|左开|右开|半开", rule + bounds):
+    inputs = str(anchor.get("输入来源与字段", ""))
+    if "闭区间" not in rule + bounds + inputs or re.search(r"不含|排除|不计端点|左开|右开|半开", rule + bounds + inputs):
         return None
     normalized = re.sub(r"\s+", "", rule).replace("≤", "<=")
     normalized = re.sub(r"^(?:先)?(?:通过指针)?交换使a<=b[，,；;]?(?:再|然后)?", "", normalized)
@@ -812,6 +813,9 @@ def _closed_range_counts(test, anchor):
                        for n in range(max(100, lo), min(999, hi)+1))
     else:
         return None
+    # When the checklist also quotes an exclusive loop bound, only correct
+    # counts that are invariant to whether the right endpoint is included.
+    ambiguous_end = bool(re.search(r"b\s*[-−]\s*1|range\(a,\s*b\)", rule + bounds))
     results = []
     endpoint = None
     for case in test.cases:
@@ -824,6 +828,9 @@ def _closed_range_counts(test, anchor):
             if "交换" not in rule + bounds:
                 return None
             lo, hi = hi, lo
+        if ambiguous_end and count(hi, hi):
+            results.append(case)
+            continue
         computed = f"{fmt[1]}{count(lo, hi)}{fmt[2]}"
         checked = _apply_verified_case(case, computed, f"闭区间独立核算：{label}个数")
         if checked.expected != case.expected:
@@ -843,7 +850,7 @@ def _closed_range_counts(test, anchor):
                                     verify_basis="截去末尾不满足条件的整数，闭区间计数不变")
     if parity and any((int(c.stdin.split()[1])-int(c.stdin.split()[0]))%2 == 0 for c in results):
         endpoint = None
-    if (endpoint and len(results) < MAX_CASES and all(c.expected_source == "model" for c in test.cases)
+    if (endpoint and not ambiguous_end and len(results) < MAX_CASES and all(c.expected_source == "model" for c in test.cases)
             and not any(c.stdin.split() == endpoint.stdin.split() for c in results)):
         results.append(endpoint)
     return results

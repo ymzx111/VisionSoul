@@ -2176,6 +2176,35 @@ def _align_python_statements(fill: PhotoFill, code: str) -> PhotoFill:
                         lines[blank.line - 1] = marker
                         answers[key] = indent + answer
                         refs[key] = code_indent + ref_body
+    # Recover several copied whole-line references together. Require identical
+    # statement positions, indentation and a full token match after substitution.
+    if not fill.uncertain and fill.numbers == refs.keys() == answers.keys():
+        fixed = [_strip_python_comment_preserving_strings(row).rstrip() for row in code_lines]
+        fixed = [row for row in fixed if row.strip()]
+        active = [i for i, row in enumerate(lines) if row.strip() and not row.lstrip().startswith("#")]
+        if len(active) == len(fixed):
+            proposed = refs.copy()
+            for i, row in zip(active, fixed):
+                match = re.fullmatch(r"( *)___(\d+)___", lines[i])
+                if not match:
+                    continue
+                key = int(match[2])
+                if key not in refs or answers[key] != refs[key] or not row.startswith(match[1]):
+                    continue
+                candidate = row[len(match[1]):]
+                if not candidate or candidate[0].isspace() or len(candidate) > MAX_SNIPPET_LENGTH:
+                    continue
+                head = re.match(r"(?:for\s+\w+\s+in\b|[a-zA-Z_]\w*\s*=(?!=)|if\b|return\b)", answers[key])
+                if head and candidate.startswith(head[0]) and ";" not in candidate:
+                    proposed[key] = candidate
+            if proposed != refs:
+                template = "\n".join(lines)
+                trial, _ = filled_source(template, template_blanks(template, "python"), proposed)
+                try:
+                    if source_tokens(trial.strip(), "python") == source_tokens(code.strip(), "python"):
+                        refs = proposed
+                except (SyntaxError, tokenize.TokenError):
+                    pass
     # A comment alone cannot replace an executable statement.
     for n, ref in list(refs.items()):
         if ref.lstrip().startswith("#") and n in answers and fill.numbers == refs.keys():
