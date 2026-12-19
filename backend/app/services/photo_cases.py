@@ -701,14 +701,99 @@ def _sort_summary_cases(test, anchor):
     return cases or None
 
 
+def _text_metrics(test, anchor):
+    """Select a supported operation from the task, then verify its input and output contract."""
+    rule = re.sub(r"\s+", "", anchor.get("计算与统计口径", "")).lower()
+    if re.search(r"去重|不重复|长度|仅统计|排除|并且|同时|不以|不是|不属于|非元音", rule):
+        return None
+    if ("单词" in rule and "不区分大小写" in rule and "首字母" in rule
+            and re.search(r"元音|(?<![a-z])a[,、]?e[,、]?i[,、]?o[,、]?u(?![a-z])", rule)
+            and "尾" not in rule):
+        return _initial_counts(test)
+    upper = re.search(r"小写.{0,8}(?:转.{0,3}大写|减32|-32)", rule)
+    lower = re.search(r"大写.{0,8}(?:转.{0,3}小写|加32|\+32)", rule)
+    if bool(upper) == bool(lower) or not re.search(r"转换(?:的)?(?:次数|个数|数量)|统计转换", rule):
+        return None
+    cases = []
+    for case in test.cases:
+        text = case.stdin.rstrip("\r\n")
+        fmt = re.fullmatch(r"(\S+)([ \t]+)\d+(\n?)", case.expected or "")
+        if not fmt or not re.fullmatch(r"[!-~]+", text):
+            return None
+        converted = text.upper() if upper else text.lower()
+        if fmt[1] != converted:
+            return None
+        changes = sum(a != b for a, b in zip(text, converted))
+        cases.append(_apply_verified_case(case, f"{converted}{fmt[2]}{changes}{fmt[3]}", "逐字符比较转换前后的差异数"))
+    return cases
+
+
+def _initial_counts(test):
+    cases = []
+    distinguishes = False
+    probe = None
+    for case in test.cases:
+        fmt = re.fullmatch(r"(元音开头[:：] *)\d+(\n?)", case.expected or "")
+        words = case.stdin.split()
+        if not fmt or not words or not all(w.isascii() and w.isalpha() for w in words):
+            return None
+        first = sum(w[0].lower() in "aeiou" for w in words)
+        last = sum(w[-1].lower() in "aeiou" for w in words)
+        distinguishes |= first != last
+        cases.append(_apply_verified_case(case, f"{fmt[1]}{first}{fmt[2]}", "按英文单词首字母计数"))
+        if not probe:
+            word = next((w for w in words if w[0].lower() in "aeiou" and w[-1].lower() not in "aeiou"), "ant")
+            probe = CaseSpec(name="本机核算·首尾区分", stdin=word,
+                             expected=f"{fmt[1]}1{fmt[2]}", expected_source="local_verified",
+                             verify_basis="首字母为元音、末字母为辅音")
+    if (probe and not distinguishes and len(cases) < MAX_CASES
+            and all(c.expected_source == "model" for c in test.cases)):
+        cases.append(probe)
+    return cases
+
+
+def _grouped_totals(test, anchor):
+    """Count-prefixed key/integer records, summed by key, with a unique extremum."""
+    rule = anchor.get("计算与统计口径", "")
+    if (not re.search(r"类别|分类|分组", rule) or not re.search(r"累加|求和|合计|汇总", rule)
+            or re.search(r"折扣|平均|税|去重|权重|仅|忽略|筛选|超过|前\s*\d", rule)):
+        return None
+    extrema = set(re.findall(r"最([大小高低])", rule))
+    if len(extrema) != 1 or not re.search(r"总额|总和|总金额|总销售额|合计", rule):
+        return None
+    select = max if extrema.pop() in "大高" else min
+    cases = []
+    for case in test.cases:
+        rows = case.stdin.strip().splitlines()
+        fmt = re.fullmatch(r"(\S+)([ \t]+)-?\d+(\n?)", case.expected or "")
+        if not fmt or not rows or not re.fullmatch(r"\d{1,4}", rows[0]) or int(rows[0]) != len(rows)-1:
+            return None
+        totals = {}
+        for row in rows[1:]:
+            fields = row.split()
+            if len(fields) != 2 or not re.fullmatch(r"-?\d{1,8}", fields[1]):
+                return None
+            key, value = fields
+            totals[key] = totals.get(key, 0) + int(value)
+        if fmt[1] not in totals or any(abs(t) >= 2**31 for t in totals.values()):
+            return None
+        best = select(totals.values())
+        winners = [key for key, value in totals.items() if value == best]
+        if len(winners) != 1:
+            return None
+        cases.append(_apply_verified_case(case, f"{winners[0]}{fmt[2]}{best}{fmt[3]}", "分组求和后选唯一极值"))
+    return cases
+
+
 def _closed_range_counts(test, anchor):
     """Compose a bounded integer interval with a single explicit counting predicate."""
     rule = str(anchor.get("计算与统计口径", ""))
     bounds = str(anchor.get("异常与边界规则", ""))
     if "闭区间" not in rule + bounds or re.search(r"不含|排除|不计端点|左开|右开|半开", rule + bounds):
         return None
-    parity = re.fullmatch(r"(?:通过指针)?(?:交换使\s*a\s*<=\s*b[，,]\s*)?统计闭区间\s*"
-                          r"(?:\[a\s*[,，]\s*b\])?\s*内(奇数|偶数)(?:的)?个数[。]?", rule)
+    normalized = re.sub(r"\s+", "", rule).replace("≤", "<=")
+    normalized = re.sub(r"^(?:先)?(?:通过指针)?交换使a<=b[，,；;]?(?:再|然后)?", "", normalized)
+    parity = re.fullmatch(r"(?:统计|计算|求)闭区间(?:\[a[,，]b\])?(?:内|中)(奇数|偶数)(?:的)?(?:个数|数量)[。]?", normalized)
     cubes = (re.search(r"水仙花数|各位(?:数字)?立方和(?:是否)?等于(?:本身|自身)", rule)
              and re.search(r"计数|统计|个数", rule)
              and not re.search(r"同时|且|不等于|奇数|偶数|倍数|质数|整除|不超过|不小于", rule))
@@ -804,6 +889,8 @@ def review_integer_cases(reply, test, anchor, *, video=False):
     builders = (
         lambda t, a: _diagonal_and_rows(t, str(a.get("计算与统计口径", "")), reply),
         _closed_range_counts,
+        _text_metrics,
+        _grouped_totals,
         _array_statistics_cases,
         _string_transform_cases,
         _sorted_even_idx_cases,

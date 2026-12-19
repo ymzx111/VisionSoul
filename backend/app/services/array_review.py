@@ -437,18 +437,6 @@ def review_boundary_cases(reply, test, fill):
         if not extra or len(cases) >= 8:
             return reply, test
         cases.append(extra)
-    elif (fill.language == "python" and "首字母" in task and "不区分大小写" in task
-          and "a,e,i,o,u" in task.lower().replace(" ", "") and "单词" in task):
-        for i,c in enumerate(cases):
-            fmt = re.fullmatch(r"(元音开头[:：] *)\d+(\n?)", c.expected or "")
-            words = c.stdin.split()
-            if not fmt or not words or not all(w.isascii() and w.isalpha() for w in words):
-                return reply, test
-            count = sum(w[0].lower() in "aeiou" for w in words)
-            expected = f"{fmt[1]}{count}{fmt[2]}"
-            if expected != c.expected:
-                cases[i] = c.model_copy(update=dict(expected=expected, raw_expected=c.expected,
-                                                    expected_source="local_verified"))
     if cases == test.cases:
         return reply, test
     payload = json.dumps([c.model_dump(include={"name","stdin","expected"}) for c in cases], ensure_ascii=False)
