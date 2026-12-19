@@ -216,9 +216,36 @@ def _exercise_key(language, template, rows, cards):
     return _fingerprint([language, tokens])
 
 
+def _c_line_key(template, rows, cards):
+    """Secondary match for C recordings that expanded fragments to full lines."""
+    from app.services.photo_fill import source_tokens
+
+    blanks = template_blanks(template, "c")
+    original = {b["id"]: b["answer"] for b in rows}
+    fixed = original | {c["id"]: c["replacement"] for c in cards}
+    anchors = []
+    whole = True
+    for b in blanks:
+        start = template.rfind("\n", 0, b.start) + 1
+        tail = template[b.end:].split("\n", 1)[0]
+        if "\n" in original[b.id].strip() or "\n" in fixed[b.id].strip():
+            return None
+        whole &= not (template[start:b.start].strip() or tail.strip())
+        anchors.append((b.id, start))
+    if len({start for _, start in anchors}) != len(blanks):
+        return None
+    pair = []
+    for answers in (original, fixed):
+        code, spans = filled_source(template, blanks, answers)
+        positions = [(slot, len(source_tokens(code[:code.rfind("\n", 0, spans[slot][0]) + 1], "c")))
+                     for slot, _ in anchors]
+        pair.append((source_tokens(code, "c"), positions))
+    return _fingerprint(pair), whole
+
+
 def _question_keys(db):
     """Read-only aliases. Preserve existing recording groups and all submission IDs."""
-    aliases, first = {}, {}
+    aliases, first, lines = {}, {}, {}
     for row in db.execute("""
         SELECT question, json_extract(snapshot, '$.template') AS template,
                json_extract(snapshot, '$.evidence.submission.language') AS language,
@@ -228,12 +255,26 @@ def _question_keys(db):
     """):
         question = row["question"]
         try:
-            key = _exercise_key(row["language"], row["template"], json.loads(row["blanks"]),
-                                json.loads(row["cards"]))
+            blanks, cards = json.loads(row["blanks"]), json.loads(row["cards"])
+            key = _exercise_key(row["language"], row["template"], blanks, cards)
+            if key:
+                aliases[question] = first.setdefault(key, question)
+                if row["language"] == "c":
+                    match = _c_line_key(row["template"], blanks, cards)
+                    if match:
+                        signature, whole = match
+                        lines.setdefault(signature, {}).setdefault(whole, set()).add(aliases[question])
         except (KeyError, TypeError, ValueError, AttributeError, SyntaxError, tokenize.TokenError):
             continue
-        if key:
-            aliases[question] = first.setdefault(key, question)
+    # Never use an ambiguous whole-line recording to bridge different partial blanks.
+    redirects = {}
+    for groups in lines.values():
+        if len(groups) == 2 and all(len(ids) == 1 for ids in groups.values()):
+            redirects.setdefault(next(iter(groups[True])), set()).update(groups[False])
+    for question, key in aliases.items():
+        targets = redirects.get(key, ())
+        if len(targets) == 1:
+            aliases[question] = next(iter(targets))
     return aliases
 
 

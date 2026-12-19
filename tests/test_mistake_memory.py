@@ -221,6 +221,26 @@ class MistakeMemoryTests(unittest.TestCase):
         collect_mistakes(self.settings, self.view, template, task_note="different")
         self.assertEqual(len(list_mistakes(self.settings)), 2)
 
+    def test_c_video_fragment_and_whole_line_share_history_only_when_unambiguous(self):
+        self.evidence["submission"]["language"] = "c"
+        def record(key, line, answer, replacement):
+            template = "int main(void) { int i=0;\n" + line + "\nreturn i; }"
+            self.evidence["submission"]["id"] = key
+            self.evidence["source"] = template.replace("/*[1]*/", answer)
+            self.row.update(answer=answer)
+            self.card.update(answer=answer, replacement=replacement)
+            collect_mistakes(self.settings, self.view, template, video_id=key)
+
+        record("whole", "/*[1]*/", "while(i>3) i++;", "while(i<3) i++;")
+        record("part", "while(/*[1]*/) i++;", "i>3", "i<3")
+        stats = mistake_stats(self.settings)
+        self.assertEqual((stats["questions"], stats["attempts"], stats["occurrences"]), (1, 2, 2))
+        self.assertEqual(len(list_mistakes(self.settings)[0]["attempts"]), 2)
+        record("different", "/*[1]*/", "while(i>4) i++;", "while(i<4) i++;")
+        self.assertEqual(len(list_mistakes(self.settings)), 2)
+        record("operator", "while(i/*[1]*/3) i++;", ">", "<")
+        self.assertEqual(len(list_mistakes(self.settings)), 4)
+
     def test_python_cross_entry_preserves_literals_and_slot_position(self):
         template = 'x = int(input())\nprint("answer", x + ___1___)\n'
         for key, code in (("paste", template), ("photo", template.replace("x + ", "x+")),
