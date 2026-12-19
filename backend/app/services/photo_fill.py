@@ -1815,6 +1815,20 @@ def _review_labeled_lines(previous, payload):
     return replace(previous, answers=answers, contexts={} if answers != previous.answers else previous.contexts)
 
 
+def _remove_extra_read(fill, code, reference_source):
+    """Remove an inserted second read only if the whole program then matches the original."""
+    if (fill.language != "c" or fill.uncertain or fill.missing or fill.answers != fill.references
+            or not fill.answers):
+        return None
+    pattern = re.compile(r'(?m)^[ \t]*(scanf\("[^"\n]+",\s*&\w+\));[^\n]*\n'
+                         r'[ \t]*if\s*\(\s*\1\s*!=\s*1\s*\)\s*return\s+1;[ \t]*(?:\n|$)')
+    for m in pattern.finditer(code):
+        candidate = code[:m.start()] + m[0].splitlines()[0] + "\n" + code[m.end():]
+        if source_tokens(candidate, "c") == source_tokens(reference_source, "c"):
+            return candidate
+    return None
+
+
 def _copied_answer_replacement(fill, code, reference_source):
     """Recover only a verbatim student program delivered as the C solution."""
     if fill.language != "c" or fill.uncertain or fill.numbers != fill.answers.keys():
@@ -2162,6 +2176,16 @@ def _align_python_statements(fill: PhotoFill, code: str) -> PhotoFill:
                         lines[blank.line - 1] = marker
                         answers[key] = indent + answer
                         refs[key] = code_indent + ref_body
+    # A comment alone cannot replace an executable statement.
+    for n, ref in list(refs.items()):
+        if ref.lstrip().startswith("#") and n in answers and fill.numbers == refs.keys():
+            template = "\n".join(lines)
+            trial, _ = filled_source(template, template_blanks(template, "python"), {**refs, n: answers[n]})
+            try:
+                if _same_solution(trial, code, "python"):
+                    refs[n] = answers[n]
+            except (SyntaxError, tokenize.TokenError):
+                continue
     # Recover a copied assignment only if this single change restores the entire solution.
     for n, answer in answers.items():
         lhs = re.match(r"\s*([A-Za-z_]\w*)\s*=(?!=)", answer)
@@ -2266,7 +2290,8 @@ def extract_photo_fill(reply: str, previous: PhotoFill | None = None) -> tuple[s
         try:
             _, code = parse_generated_code_or_infer(cleaned)
             reference_source, _ = filled_source(fill.template, template_blanks(fill.template, fill.language), fill.references)
-            if replacement := _copied_answer_replacement(fill, code, reference_source):
+            if replacement := (_remove_extra_read(fill, code, reference_source)
+                               or _copied_answer_replacement(fill, code, reference_source)):
                 block = next((b for b in FENCE_BLOCK.finditer(cleaned) if b["code"] == code), None)
                 if block:
                     cleaned = cleaned[:block.start("code")] + replacement + cleaned[block.end("code"):]
@@ -2675,6 +2700,10 @@ def verify_photo_fill(settings: Settings, fill: PhotoFill, test: PythonTest,
         title, advice = review[-1]
         review[-1] = (title, advice + f'\n\n修正版复验（试跑 {result["number"]}）：全部 {len(result["cases"])} 组用例通过。')
     view = compact_review(analysis.report, analysis.source, references, corrected=result, provisional_ids=sorted(incomplete))
+    if not incomplete and analysis.original.status == "passed" and corrected.status != "passed":
+        view["summary"] = "原答已通过当前样例，建议保留原答。修正版未通过，不建议替换。\n" + view["summary"]
+    elif analysis.report.get("expectation_conflicts"):
+        view["summary"] += "\n修正版与模型预期不一致，相关结果待核对，请查看样例推演。"
     if not incomplete and analysis.original.status == corrected.status == "passed":
         differing = [n for n, value in references.items() if fill.answers.get(n, "").strip() != value.strip()]
         if differing:

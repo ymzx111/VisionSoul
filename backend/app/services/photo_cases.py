@@ -904,11 +904,34 @@ def _diagonal_and_rows(test, rule, reply):
     return results
 
 
+def _max_row_cases(test, anchor):
+    """Only accept explicit first-on-tie row sums and a rectangular input."""
+    rule = re.sub(r"\s+", "", anchor.get("计算与统计口径", ""))
+    if (not re.fullmatch(r"逐行求和[，,]取(?:元素之和|行和)最大的行[，,]并列时保留(?:首次达到最大值|最先出现)的行", rule)
+            or not re.search("行.*列", anchor.get("输入来源与字段", "") + anchor.get("输入样例结构", ""))
+            or re.search("从0开始|零开始|下标从0", anchor.get("输出格式要求", ""))):
+        return None
+    checked = []
+    for case in test.cases:
+        fields = case.stdin.split()
+        fmt = re.fullmatch(r"第\d+行( +和[:：] *)-?\d+(\n?)", case.expected or "")
+        if not fmt or len(fields)<3 or not all(re.fullmatch(r"-?\d{1,7}", x) for x in fields):
+            return None
+        rows, cols, *data = map(int, fields)
+        if not (1 <= rows <= 100 and 1 <= cols <= 100 and rows*cols == len(data)):
+            return None
+        sums = [sum(data[i:i+cols]) for i in range(0,len(data),cols)]
+        best = max(sums)
+        expected = f"第{sums.index(best)+1}行{fmt[1]}{best}{fmt[2]}"
+        checked.append(_apply_verified_case(case, expected, "按行独立求和，取首次最大值及从1开始的行号"))
+    return checked
+
+
 def _filtered_average(test, anchor):
     """Verify a single parity filter and add a fractional probe from observed values."""
     rule = re.sub(r"\s+", "", anchor.get("计算与统计口径", ""))
-    match = re.fullmatch(r"(?:筛选|统计|求)(?:所有)?(奇数|偶数)(?:的)?个数[与和及]平均值[，,]保留([1-6])位小数", rule)
-    if not match or "一行整数" not in anchor.get("输入来源与字段", ""):
+    match = re.fullmatch(r"(?:筛选|筛出|统计|求)(?:所有)?(奇数|偶数)(?:的|，统计)?个数(?:[与和及]|并求)平均值[，,]保留([1-6])位小数", rule)
+    if not match or not re.search("一行(?:空格分隔的)?整数", anchor.get("输入来源与字段", "")):
         return None
     label, digits = match[1], int(match[2])
     results, values = [], []
@@ -973,6 +996,7 @@ def review_integer_cases(reply, test, anchor, *, video=False):
         _sorted_even_idx_cases,
         _leap_year_range_cases,
         _score_stats_cases,
+        _max_row_cases,
         _matrix_row_stat_cases,
         _matrix_diag_cases,
         _array_search_cases,

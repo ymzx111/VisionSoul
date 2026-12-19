@@ -593,6 +593,15 @@ class ChatService:
                                 result.answer, sample_task, allow_followup=allow_explanation_followup,
                                 check_samples=auto_sample_retry and not file_example_needed(result.answer),
                                 row_required=inherited_row_check)
+                            if (problem == "源码缺少中文代码注释。" and photo_explanation and not attached_video
+                                    and photo_fill and photo_fill.language == "python" and not incomplete_photo):
+                                from app.services.photo_fill import annotate_retained_python
+                                annotated = annotate_retained_python(result.answer, parse_task_checklist(result.answer))
+                                problem = explanation_delivery_problem(
+                                    annotated, sample_task, allow_followup=allow_explanation_followup,
+                                    check_samples=auto_sample_retry and not file_example_needed(annotated),
+                                    row_required=inherited_row_check)
+                                result = result.model_copy(update={"answer": annotated})
                             reminder = explanation_retry(problem) if problem else None
                             if incomplete_photo:
                                 reminder = "上次回复截断。请精简讲解，重新完整输出填空资料、修正版源码和可运行的自测样例，闭合全部代码块。"
