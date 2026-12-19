@@ -820,7 +820,7 @@ def _closed_range_counts(test, anchor):
             return None
         lo, hi = map(int, fields)
         if lo > hi:
-            if "交换" not in rule:
+            if "交换" not in rule + bounds:
                 return None
             lo, hi = hi, lo
         computed = f"{fmt[1]}{count(lo, hi)}{fmt[2]}"
@@ -828,6 +828,10 @@ def _closed_range_counts(test, anchor):
         if checked.expected != case.expected:
             checked = checked.model_copy(update={"name": f"本机核算·{label}计数{len(results)+1}"})
         results.append(checked)
+        if parity and lo < hi and (hi-lo)%2 and len(test.cases) >= 2:
+            endpoint = CaseSpec(name="本机核算·奇偶数量不同", stdin=f"{lo} {hi-1}\n",
+                                expected=f"{fmt[1]}{count(lo, hi-1)}{fmt[2]}", expected_source="local_verified",
+                                verify_basis="闭区间缩短一项，使奇偶数量不同")
         if (not parity and case.expected_source == "model" and 100 <= lo < hi <= 999
                 and count(lo, hi) and not count(hi, hi)):
             # Reuse a valid subinterval ending at a hit, so '<' and '<=' diverge.
@@ -836,6 +840,8 @@ def _closed_range_counts(test, anchor):
                 endpoint = CaseSpec(name="本机核算·右端点命中", stdin=f"{lo} {last}\n",
                                     expected=computed, expected_source="local_verified",
                                     verify_basis="截去末尾不满足条件的整数，闭区间计数不变")
+    if parity and any((int(c.stdin.split()[1])-int(c.stdin.split()[0]))%2 == 0 for c in results):
+        endpoint = None
     if (endpoint and len(results) < MAX_CASES and all(c.expected_source == "model" for c in test.cases)
             and not any(c.stdin.split() == endpoint.stdin.split() for c in results)):
         results.append(endpoint)
@@ -852,6 +858,8 @@ def _diagonal_and_rows(test, rule, reply):
     direction = directions.pop()
     code = next((b["code"] for b in FENCE_BLOCK.finditer(reply)
                  if b["language"] in {"c", "python", "py"}), "")
+    probe = None
+    discriminates = False
     opposite = "主" if direction == "副" else "副"
     conflict = opposite + "对角线" in code
     results = []
@@ -868,6 +876,20 @@ def _diagonal_and_rows(test, rule, reply):
         main = sum(row[i] for i, row in enumerate(rows))
         secondary = sum(row[-1-i] for i, row in enumerate(rows))
         maximum = max(map(sum, rows))
+        discriminates |= main != secondary
+        if n >= 2 and main == secondary and not conflict and len(test.cases) >= 2:
+            # Swap two entries in a row, preserving its sum and the value domain.
+            for i, row in enumerate(rows):
+                if row[i] == row[-1-i]:
+                    continue
+                delta = row[-1-i] - row[i]
+                row[i], row[-1-i] = row[-1-i], row[i]
+                data = "\n".join(" ".join(map(str, r)) for r in rows)
+                value = main + delta if direction == "主" else secondary - delta
+                probe = CaseSpec(name="本机核算·非对称方阵", stdin=f"{n}\n{data}\n",
+                                 expected=f"{fmt[1]}{value}{fmt[2]}{maximum}{fmt[3]}",
+                                 expected_source="local_verified", verify_basis="行内交换，区分主副对角线")
+                break
         if conflict or fmt[1].startswith(opposite):
             note = f"主副对角线要求冲突，待核对。主对角线和 {main}，副对角线和 {secondary}，最大行和 {maximum}。"
             results.append(case.model_copy(update={"verify_basis": note}))
@@ -875,6 +897,25 @@ def _diagonal_and_rows(test, rule, reply):
         diagonal = main if direction == "主" else secondary
         expected = f"{fmt[1]}{diagonal}{fmt[2]}{maximum}{fmt[3]}"
         results.append(_apply_verified_case(case, expected, f"方阵独立核算：{direction}对角线和、最大行和"))
+    if (probe and not discriminates and len(results) < MAX_CASES
+            and not re.search("对称|有序|升序|降序|递增|递减", rule)
+            and all(c.expected_source == "model" and opposite not in (c.expected or "") for c in test.cases)):
+        results.append(probe)
+    return results
+
+
+def _intersection_cases(test, anchor):
+    rule = re.sub(r"\s+", "", str(anchor.get("计算与统计口径", "")))
+    if not re.fullmatch(r"(?:取|求)?两个列表(?:的)?交集(?:并|，)?去重(?:，|并)?按数值升序", rule):
+        return None
+    results = []
+    for case in test.cases:
+        lines = case.stdin.splitlines()
+        if len(lines) != 2 or not all(re.fullmatch(r" *-?\d{1,9}(?: +-?\d{1,9})* *", line) for line in lines):
+            return None
+        a, b = (set(map(int, line.split())) for line in lines)
+        expected = " ".join(map(str, sorted(a & b)))
+        results.append(_apply_verified_case(case, expected, "整数集合独立核算：交集去重升序"))
     return results
 
 
@@ -889,6 +930,7 @@ def review_integer_cases(reply, test, anchor, *, video=False):
     builders = (
         lambda t, a: _diagonal_and_rows(t, str(a.get("计算与统计口径", "")), reply),
         _closed_range_counts,
+        _intersection_cases,
         _text_metrics,
         _grouped_totals,
         _array_statistics_cases,

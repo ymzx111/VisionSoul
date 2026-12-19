@@ -21,7 +21,7 @@ from app.services.source_files import FENCE_BLOCK, TASK_CHECKLIST_LINE, parse_ge
 
 
 IMAGE_FILL_TASK = """本轮附有题目图片。若图片是 C 或 Python 代码填空题，仍按完整题规范交付正确源码、中文注释、自测和四段讲解，即使图片只有部分作答或完全空白。
-填空修正版优先直接把 references 代入原骨架。除题面确有的空外错误外，保留输入语句、变量、循环起点和输出顺序，不额外重写函数或增加防御分支。空外修复仅在修正版和讲解中说明，不回写原答。
+只输出一份填空资料。原答逐字保留缩进与错误，references 逐空取自最终修正版，不重复抄写整份原答。除题面确有的空外错误外，保留输入语句、变量、循环起点和输出顺序，不额外重写函数或增加防御分支。空外修复仅在修正版和讲解中说明，不回写原答。
 多图时，存疑空位的 anchors.region 必须注明随图给出的原图号和位置（如 图2右栏下方），普通题在 [需看清画面] 同一行写图号与位置。不要用空号代替图号，来源不明时不要猜图号。
 先用当前精度读图，读清就直接交付，不主动要求高清。若普通完整题缺少会改变答案的题面字符，先写 [需确认题意]，再单独一行写 [需看清画面] 并指出具体位置，系统会按需复核一次；纯语义歧义不写画面标记。填空题的局部存疑仍只记入 uncertain，已读清的骨架、作答和整题解法照常输出，不因一空阻断整题。
 先判断版面，再读代码。双栏或多栏题面按每栏从上到下分别读取，结合函数、缩进和原空号连接代码；不要把同一高度的左右两行拼成一行。学生手写作答与印刷骨架分开识读，0/O、1/l、负号、星号、&、< 与 <= 重点核对。保留非连续和乱序编号，不按视觉位置擅自重编号。局部读不清时仅将该空加入 uncertain，其余清晰作答继续保留。anchors 可加 region（例如左栏中部、右下手写作答区），便于只定位存疑处。anchors.line 如填写，应使用合并后完整代码的行号；页面或栏内的位置只写入 region。
@@ -29,14 +29,14 @@ IMAGE_FILL_TASK = """本轮附有题目图片。若图片是 C 或 Python 代码
 保留原有 [题意核对] 的六个中文键，它是独立清单，不可混入填空字段。无输入题的「字段分隔符」写「无」，「输入样例结构」写「不适用」。在该清单后、文件名之前额外输出一行 [图片填空] 加另一份 JSON。只在图片是填空题时输出，普通完整题不要加此行。若同时上传了空白题图与另一张作答/错码图，也属于代码填空题，必须输出 [图片填空]，将题图骨架写入 template、将作答/错码图对应各空的填写内容写入 answers。示例：[图片填空]{"language":"c","template":"原始代码骨架，含 /*[1]*/ 和 /*[2]*/","answers":{"1":"图片中可确认的作答"},"uncertain":[2],"references":{"1":"参考片段","2":"参考片段"}}
 template 尽量逐字保留空位外的原始代码、换行和缩进，用 JSON 转义换行；C 用 /*[编号]*/，Python 用 ___编号___。空位不可写在引号内：若题图空位位于字符串内部（如 printf("_____\n");），应将整个字符串参数设为该空位（如 printf(/*[5]*/);），并在 answers/references 中填写带引号的完整字符串（如 "\"相等\\n\""）。保留原有编号，无编号时按顺序编号。answers 只写图中能确认或用户明确补充的原作答，必须逐字照抄图片里的真实写法（包括写反的 < / >、写错的变量名 a / b、语法错误等），严禁把修正版或正确答案抄进 answers；空白用空对象，勿把题目印刷文字、猜测或参考片段当作作答。uncertain 只列需用户确认的编号（字迹或是否填过不清楚），不把明确空白列为存疑；不要为局部存疑停下整题。若用户补充或更正存疑空位，按最新作答重新交付和验证。references 写与本轮修正版一致、可直接代入骨架的最小片段；修正版须只替换空位并加注释，其他语句不改。骨架无法可靠恢复时也输出此标记，可把 template 留空，继续正常交付。已有可读题意就构造最小自测并给出预期，不声称你已实跑。
 已填代码若用行尾 // 填空题①、// 填空2、# 空3、# (4) 等标空，按标注编号（①至⑩对应1至10）提取该行学生已填片段，原样放入 answers。C 行尾已作答题在 template 中原样保留代码与行尾标号；其他题型使用编号占位符。例如 i++ // 填空题④ 应转为 /*[4]*/，answers["4"] 为 i++，若缺分号则仅在 references["4"] 写 i++;。无法确定片段范围时标 uncertain，不得猜测原答。
-提交前逐空对照原图与 answers，严禁在 answers 中补全漏写的分号、括号等语法错误，也不得把缺少的符号移入 template。图中若只写 i++，原答必须保留 i++，修正只写入 references 和修正版。
+缺失符号不得移入 template。
 逐空比较 answers 与 references。若两者不同，visionsoul-cases 必须至少包含一组能暴露原答与参考答案输出差异的非对称区分用例，expected 按题意独立计算。统计大小写须测大写数 != 小写数（如 Abb，大写 1、小写 2），比较大小须分别测 a < b 与 a > b，不能只测相等或对称输入。若有语法错，按仅修复语法后仍保留原逻辑的情况设计区分用例，不改写 answers。若写法等价，不得虚构输出差异。
 JSON 另加 version:2、visible_ids（图中全部空号）和 anchors。anchors 按空号记录从图片独立读到的该行原文，例如 "anchors":{"2":{"line":4,"text":"    int count = /*[2]*/;"}}。不要从修正版反推骨架。输出前核对图中编号、骨架与 anchors 一致，参考片段代入后与完整源码逐语句相同。
 多张代码截图可能上下半页倒序，先找到 #include 和 main 所在首页，再按声明和数据流拼接。仔细辨认每行末尾小号圈码，①②③④⑤分别为1、2、3、4、5，不能从上传首图的末尾编号开始续编。已填行尾标号题优先用以下特例：C 行尾标号题 template 保留原语句与原标号，不在语句后追加占位符。其余题型按原有占位符规则。answers 必须同时列出每个标号的原片段，if 只取括号内条件，赋值只取右值，行尾标号的 printf 单空须逐字抄录整个 printf 语句（包含原格式串、参数和分号），即使格式符与变量类型不匹配也不能提前改正，修正仅写入 references 和修正版；若同一行双空，则依次取带引号的整个格式串和逗号后的完整表达式。anchors.text 必须先独立逐字抄写该行学生原文（含真实运算符和变量名，不含占位符）。先抄 anchors，接着从 anchors 提取 answers，最后才写 references。最重要的是学生原答可以是错误代码，不要把正确写法替换进原答。references 与 answers 严格同一范围，正确空照抄原答，禁止在一个空中追加整段循环或重复输出。空外错误仅在完整修正版更正。自测必须包含程序实际打印的所有输入提示。若题目要求数组逆序，交换循环只遍历前半，原题即使写错也保留在 template。若要求判断长度 n 的奇偶，按输入的 n 本身核算，禁止把元素当成长度。数组综合题自测尽量覆盖不对称边界，如首元素最大、末元素最小、奇偶数量不同。严格保留提示文字和空格。"""
 SLOT_CONTEXT_TASK = """
 先按题干核对统计对象、端点与排序方向，不从错答推断题意。自拟小样例逐项计数，分组先合计再比较，反向核对预期和样例名；题意清单、源码和预期必须一致。
 沿代码基线逐个核对行尾标号与原行，倾斜时不能按水平高度猜行；原答保留错误缩进。相邻空的参考语句分别填写，不要挤在上一空。
-自测从题意独立手算预期。逐空假设仅该空换回原答，选择能让它与修正版输出不同的合法输入，合并到现有用例中。
+逐空假设仅该空换回原答，合并区分用例，不另列推算表。
 首尾互换、漏端点或排序同分时，至少一组应能区分错误逻辑，不要用程序输出反推预期。
 在同一个填空对象中追加 contexts，按原空号给已读清且原答与参考不同的每一空写上下文分析。
 格式 "contexts":{"1":"中文分析"}，值为纯文本，引用代码用反引号。
@@ -1937,9 +1937,54 @@ def check_comment_rows(fill, image_id, settings):
     return replace(fill, template="\n".join(lines), answers=answers, references=refs, contexts=contexts)
 
 
+def _aligned_c_refs(fill, code):
+    """Check whole-line slots against the corrected program, never edit answers."""
+    refs = fill.references.copy()
+    if (fill.missing or fill.uncertain or fill.numbers != refs.keys()
+            or any("\n" in value for value in refs.values())):
+        return refs
+    blanks = template_blanks(fill.template, "c")
+    template = fill.template.splitlines()
+    def rows(src):
+        clean = TEMPLATE_TOKEN["c"].sub(
+            lambda m: "\n"*m[0].count("\n")+" " if m[0].startswith(("//", "/*")) else m[0], src)
+        return [(line.strip(), source_tokens(line, "c")) for line in clean.splitlines() if line.strip()]
+    fixed = rows(code)
+    if not fixed:
+        return refs
+    for blank in blanks:
+        key = blank.id
+        ans = fill.answers.get(key, "")
+        ref = refs[key]
+        if not ans or template[blank.line-1].strip() != f"/*[{key}]*/" or "\n" in ref:
+            continue
+        src, _ = filled_source(fill.template, blanks, refs)
+        pos = len(rows("\n".join(src.splitlines()[:blank.line-1])))
+        lines = rows(src)
+        if not 0 < pos < len(lines)-1 or lines[pos][1] != source_tokens(ref, "c"):
+            continue
+        hits = [fixed[j] for j in range(1,len(fixed)-1)
+                if fixed[j-1][1] == lines[pos-1][1] and fixed[j+1][1] == lines[pos+1][1]]
+        if len(hits) != 1:
+            continue
+        stmt, tokens = hits[0]
+        original = source_tokens(ans, "c")
+        if tokens == original and source_tokens(src, "c") != source_tokens(code, "c"):
+            # A spurious reference change can consume a scarce comparison run.
+            restored, _ = filled_source(fill.template, blanks, {**refs, key: ans})
+            if source_tokens(restored, "c") == source_tokens(code, "c"):
+                refs[key] = ans
+        elif (original and tokens and lines[pos][1] == original and len(stmt) <= MAX_SNIPPET_LENGTH
+              and _same_c_stmt_kind(ans, stmt) and tokens[0] == original[0]
+              and sum(t == original for _, t in lines) == 1
+              and not any(t == original for _, t in fixed)):
+            refs[key] = stmt
+    return refs
+
+
 def _align_statements(fill, code):
     """Align reference ranges without rewriting student answers."""
-    refs = fill.references.copy()
+    refs = _aligned_c_refs(fill, code)
     answers = fill.answers.copy()
     lines = fill.template.split("\n")
     original, _ = filled_source(fill.template, template_blanks(fill.template, "c"), fill.answers) if not (
@@ -2088,6 +2133,20 @@ def _photo_warning(message: str):
         print("[photo_fill] " + printable(sys.stdout), flush=True)
 
 
+def annotate_retained_python(reply, checklist):
+    """Reuse the retained delivery's own description without touching the original answer."""
+    block = next((b for b in FENCE_BLOCK.finditer(reply) if b["language"] in ("py", "python")), None)
+    if not block or not checklist:
+        return reply
+    notes = []
+    for field in ("输入来源与字段", "计算与统计口径", "输出格式要求"):
+        value = " ".join(checklist.get(field, "").split())
+        if value and len(value) <= 160 and not re.search(r"```|coding[:=]|\x00", value):
+            notes.append(f"# {field}：{value}\n")
+    pos = block.start("code")
+    return reply[:pos] + "".join(notes) + reply[pos:]
+
+
 def extract_photo_fill(reply: str, previous: PhotoFill | None = None) -> tuple[str, PhotoFill | None, bool]:
     normalized = reply.replace("\r\n", "\n")
     metadata = []
@@ -2107,7 +2166,24 @@ def extract_photo_fill(reply: str, previous: PhotoFill | None = None) -> tuple[s
     if not metadata:
         return reply, None, False
     cleaned = strip_repeated_checklist(cleaned)
+    # A model may abandon malformed JSON and immediately emit its correction.
+    if len(metadata) == 2:
+        try:
+            json.JSONDecoder().raw_decode(metadata[0].lstrip())
+        except (ValueError, RecursionError):
+            metadata = metadata[1:]
+
     try:
+        if len(metadata) == 1 and '"language"' not in metadata[0]:
+            # Infer only when both the raw source and the sole solution agree.
+            blocks = [b for b in FENCE_BLOCK.finditer(cleaned) if b["language"] in ("c", "python", "py")]
+            data = json.loads(metadata[0], strict=False)
+            if isinstance(data, dict) and len(blocks) == 1 and "language" not in data:
+                raw = data.get("raw_source")
+                if (isinstance(raw, str) and blocks[0]["language"] == "c"
+                        and all(re.search(r"(?m)^\s*int\s+main\s*\(", src)
+                                for src in (raw, blocks[0]["code"]))):
+                    metadata[0] = json.dumps(dict(data, language="c"), ensure_ascii=False)
         fill = parse_photo_fill(metadata[0]) if len(metadata) == 1 else None
         if len(metadata) != 1:
             _photo_warning(f"图片填空解析失败 reason=multiple_blocks count={len(metadata)}")

@@ -736,6 +736,18 @@ class ChatService:
                                             photo_fill_detected |= detected
                                             # A detail review can return just the corrected slots.
                                             # Retain a complete first delivery if the review lost its code or tests.
+                                            if (not keepable and prev_fill and new_fill and not prev_fill.blocked
+                                                    and not incomplete_photo and not prev_fill.uncertain
+                                                    and prev_fill.answers and prev_fill.answers == new_fill.answers
+                                                    and prev_fill.language == new_fill.language
+                                                    and prev_fill.numbers == prev_fill.references.keys()
+                                                    and not last_delivered_source([answer])[0]
+                                                    and last_delivered_source([result.answer])[0]
+                                                    and "```visionsoul-cases" in result.answer):
+                                                answer, photo_fill = result.answer, prev_fill
+                                                if problem == "源码缺少中文代码注释。" and prev_fill.language == "python":
+                                                    from app.services.photo_fill import annotate_retained_python
+                                                    answer = annotate_retained_python(answer, parse_task_checklist(answer))
                                             if keepable and ((prev_fill and not prev_fill.blocked and
                                                               explanation_reply_only(answer)) or explanation_delivery_problem(
                                                     answer, sample_task, allow_followup=False,
