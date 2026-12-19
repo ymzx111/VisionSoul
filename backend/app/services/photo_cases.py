@@ -474,6 +474,15 @@ def _parse_list_metric(label: str, rule: str):
     clean = re.sub(r"\s+", "", label)
     if not clean or re.search(r"下标|位置|平均|均值|排序|去重|逆序|第[一二三0-9]+|前[一二三0-9]+|绝对值", clean):
         return None
+    # Match a complete single predicate, never a substring of a compound label.
+    if not re.fullmatch(
+        r"(?:(?:严格大于|大于等于|不小于|小于等于|不大于|大于|超过|高于|小于|低于)-?\d{1,6}"
+        r"|[1-9]\d{0,3}的倍数|能?被[1-9]\d{0,3}整除|奇数|偶数|正数|负数)"
+        r"(?:的)?(?:元素|整数|数)?(?:个数|数量|总数|人数|次数|之和|总和|求和|累加和?|的和|和)"
+        r"|最大值|最大元素|最大数|最小值|最小元素|最小数|总和|元素总和|数组总和|所有元素之和|元素之和|之和|和", clean):
+        return None
+    if re.search(r"且|同时满足|或者|或|并且|&&|\|\||排除|不包括|不包含|不含\s*0|不计入|非负|非正|正倍数|不能|不是|除外|忽略|范围|区间|绝对值|只取|仅取|前\d+|后\d+", rule):
+        return None
     is_sum = bool(re.search(r"之和|总和|求和|累加和?|的和|和$", clean))
     is_cnt = bool(re.search(r"个数|数量|总数|人数|次数|有几个", clean))
     if is_sum and is_cnt:
@@ -485,6 +494,8 @@ def _parse_list_metric(label: str, rule: str):
             return ("min", min)
         return None
 
+    if re.search(r"不能被|非倍数|不为|不等于|除去|不得|排在|不满足|不可|并为|不超过|不低于|不高于|非零|不大于零|大于0的|正整数中|正偶数|负偶数|正奇数|负奇数", rule):
+        return None
     # 1. 阈值比较：大于/大于等于/小于/小于等于 T
     cmp_m = re.search(r"(严格大于|大于等于|不小于|小于等于|不大于|大于|超过|高于|小于|低于)(-?\d{1,6})", clean)
     if cmp_m:
@@ -537,6 +548,12 @@ def _list_filter_agg_cases(test, anchor):
     """通用整数序列条件计数/求和/最值核算器（输入 n + n 个整数，每行输出 <标签>:<整数>）。"""
     rule = str(anchor.get("计算与统计口径", "")) + "\n" + str(anchor.get("异常与边界规则", ""))
     inputs = str(anchor.get("输入来源与字段", "")) + "\n" + str(anchor.get("输入样例结构", ""))
+    # Explicit exclusions at a strict boundary do not filter the input sequence.
+    rule = re.sub(r"等于(-?\d+)不计入(大于|小于)\1的个数(?=[；。，\n]|$)", "", rule)
+    if all(re.fullmatch(r"(?:正数|负数)(?:个数|之和)\s*[：:]\s*-?\d+", line.strip())
+           for case in test.cases for line in (case.expected or "").splitlines()):
+        rule = re.sub(r"(?<!\d)0\s*不计入正数或负数(?:，也不计入正数之和)?", "", rule)
+        rule = re.sub(r"等于0忽略(?=[。；\n]|$)", "", rule)
     if re.search(r"排序|去重|连续|子串|下标|平均|均值|矩阵|二维|多组|字符串|单词|词频|字典", rule + inputs):
         return None
     if not re.search(r"整数|数组|列表|nums", inputs + rule, re.I):
@@ -580,7 +597,11 @@ def _char_category_cases(test, anchor):
         return None
     if re.search(r"转大写|转小写|大小写转换|去重|逆序|回文|子串|单词|词频|出现次数|多行", rule + inputs):
         return None
-    ci_vowel = bool(re.search(r"不区分大小写|大小写.{0,4}元音|AEIOU", rule, re.I))
+    if "字母" in rule and "数字" in rule and "其他" not in str(anchor.get("输出格式要求", "")):
+        rule = re.sub(r"[，；]其余忽略(?=[。；\n]|$)", "", rule)
+    if re.search(r"忽略|排除|跳过|不计|不统计|(?:只|仅)统计(?:部分|前|后|符合|满足|连续|指定|奇数|偶数)|不包括|不包含", rule):
+        return None
+    ci_vowel = "不区分大小写" in rule or ("aeiou" in rule and "AEIOU" in rule)
     cases = []
     for case in test.cases:
         raw_in = case.stdin
@@ -645,9 +666,15 @@ def _char_category_cases(test, anchor):
 def _sort_summary_cases(test, anchor):
     """通用数组升序/降序排序输出核算器（最小值+最大值+排序序列），独立校验预期不掩盖修正版错误。"""
     rule = str(anchor.get("计算与统计口径", "")) + "\n" + str(anchor.get("输出格式要求", ""))
+    # The requested output order can differ from the internal storage order.
+    output = str(anchor.get("输出格式要求", ""))
+    if ("排序" in rule and "倒序输出" in rule and "最小值" in output and "最大值" in output
+            and not re.search(r"部分|去重|绝对值|下标|仅对|只对|忽略|排除", rule)
+            and re.search(r"(升序|降序)输出n个数", output)):
+        rule = "排序" + output
     if not re.search(r"排序|冒泡|选择排序|插入排序", rule):
         return None
-    if re.search(r"偶数下标|去重|逆序|倒序|下标|平均|中位数|查找", rule):
+    if re.search(r"部分|仅对|只对|绝对值|排除|忽略|前几个|偶数下标|去重|逆序|倒序|下标|平均|中位数|查找", rule):
         return None
     asc = "升序" in rule or "从小到大" in rule
     desc = "降序" in rule or "从大到小" in rule
@@ -672,7 +699,7 @@ def _sort_summary_cases(test, anchor):
     return cases or None
 
 
-def review_integer_cases(reply, test, anchor):
+def review_integer_cases(reply, test, anchor, *, video=False):
     """Recompute only model-generated cases before running either program; never overwrite trusted samples."""
     if not test.cases or test.approved_file:
         return reply, test
@@ -689,10 +716,9 @@ def review_integer_cases(reply, test, anchor):
         _matrix_row_stat_cases,
         _matrix_diag_cases,
         _array_search_cases,
-        _list_filter_agg_cases,
-        _char_category_cases,
-        _sort_summary_cases,
     )
+    if video:
+        builders += (_list_filter_agg_cases, _char_category_cases, _sort_summary_cases)
     for builder in builders:
         if stats := builder(tagged, anchor):
             payload = _serialize_cases_json(stats)

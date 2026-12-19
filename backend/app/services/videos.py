@@ -170,6 +170,11 @@ _OBSERVED_SLOT = re.compile(
 def _video_checklist(reply, checklist, *, fill_delivery=False):
     """Serialize structured video metadata locally; preserve legacy inline replies."""
     from app.services.source_files import TASK_CHECKLIST_LINE, validate_task_checklist
+    if fill_delivery and checklist is None:
+        # A single validated header sometimes lands just inside the C fence.
+        embedded = re.search(r"(?m)^(\x60{3}c[ \t]*\n)(\[题意核对\][^\n]+)\n(?=\s*#include)", reply)
+        if embedded and reply.count("[题意核对]") == 1 and parse_task_checklist(embedded[2]):
+            return embedded[2] + "\n" + reply[:embedded.start(2)] + reply[embedded.end():]
     if not isinstance(checklist, dict):
         return reply
     delimiter = checklist.get("字段分隔符")
@@ -273,6 +278,10 @@ def _split_fill_observations(rows):
         return rows
     result = []
     for row in rows:
+        if isinstance(row, dict) and isinstance(row.get("keywords"), list):
+            words = row["keywords"]
+            if len(words) > 4 and all(isinstance(w, str) and 0 < len(w.strip()) <= 24 for w in words):
+                row = {**row, "keywords": list(dict.fromkeys(words))[:4]}
         text = row.get("description") if isinstance(row, dict) else None
         if isinstance(text, str) and 120 < len(text) <= 1920:
             while len(text) > 120:
@@ -617,6 +626,112 @@ def _bind_scrolling_c_slots(fill, observations, reply=""):
     return {**fill, "template": template, "answers": answers, "uncertain": uncertain}
 
 
+def _video_slot_boundaries(fill):
+    from app.services.photo_fill import _CIRCLED, source_tokens
+    from app.services.fill_analysis import marker_matches
+    fill = dict(fill)
+    for field in ("answers", "references", "contexts"):
+        values = fill.get(field)
+        if isinstance(values, dict):
+            normalized = {str(k).translate(_CIRCLED): v for k, v in values.items()}
+            if len(normalized) == len(values):
+                fill[field] = normalized
+    if isinstance(fill.get("uncertain"), list):
+        fill["uncertain"] = [str(n).translate(_CIRCLED) for n in fill["uncertain"]]
+    template = fill.get("template")
+    if (fill.get("language") != "c" or not isinstance(template, str)
+            or not isinstance(fill.get("answers"), dict) or not isinstance(fill.get("references"), dict)
+            or not isinstance(fill.get("uncertain", []), list)):
+        return fill
+    answers, refs = fill["answers"].copy(), fill["references"].copy()
+    for parts in (answers, refs):
+        for key, value in parts.items():
+            if isinstance(value, str) and re.fullmatch(r"\x60[^\x60\n]+\x60", value):
+                parts[key] = value[1:-1]
+    doubts = list(fill.get("uncertain", []))
+    lines = template.split("\n")
+    for i, line in enumerate(lines):
+        code, sep, comment = line.partition("//")
+        trailing = re.fullmatch(r"(\s*填空题\s*([①-⑳0-9]+)\s*)/\*\[(\d+)\]\*/\s*", comment)
+        if not trailing:
+            label = re.fullmatch(r"\s*填空题?\s*([①-⑳0-9]+)\s*", comment)
+            if label and code.strip().endswith(";"):
+                k = label[1].translate(_CIRCLED)
+                if (isinstance(answers.get(k), str) and isinstance(refs.get(k), str)
+                        and refs[k].strip().endswith(";") and not list(marker_matches(code, "c"))
+                        and source_tokens(code, "c") == source_tokens(answers[k], "c")):
+                    lines[i] = code[:len(code)-len(code.lstrip())] + f"/*[{k}]*/ //" + comment
+                    continue
+        if trailing and trailing[2].translate(_CIRCLED) == trailing[3]:
+            k = trailing[3]
+            answer = answers.get(k)
+            if (isinstance(answer, str) and answer.strip() and
+                    source_tokens(code, "c") == source_tokens(answer, "c")):
+                lines[i] = code[:len(code)-len(code.lstrip())] + f"/*[{k}]*/ //{trailing[1]}"
+                if not refs.get(k):
+                    refs.pop(k, None)
+            continue
+        matches = list(marker_matches(code, "c"))
+        # One numbered line may initialize two variables under a single label.
+        if not trailing and len(matches) == 2 and matches[0][0] == matches[1][0] and label:
+            key = label[1].translate(_CIRCLED)
+            pair = re.fullmatch(r"\s*(\w+)\s*=\s*(/\*\[\d+\]\*/);\s*(\w+)\s*=\s*\2;\s*", code)
+            if pair and pair[2] == f"/*[{key}]*/" and all(
+                isinstance(value, str) and re.fullmatch(
+                    rf"\s*{pair[1]}\s*=\s*[^;{{}}]+;\s*{pair[3]}\s*=\s*[^;{{}}]+;\s*", value)
+                for value in (answers.get(key), refs.get(key))
+            ):
+                lines[i] = code[:len(code)-len(code.lstrip())] + pair[2] + " //" + comment
+                continue
+        if len(matches) != 1:
+            continue
+        m = matches[0]
+        k = m[1] or m[2]
+        ans, ref = answers.get(k), refs.get(k)
+        if not isinstance(ans, str):
+            continue
+        before, after = code[:m.start()], code[m.end():]
+        # A comparison slot may contain the whole predicate, or just its operator.
+        op = r"(?:==|!=|>=|<=|<|>)"
+        loop = re.fullmatch(r"(\s*for\s*\([^;]*;\s*)(\w+)\s*(" + op + r")\s*", before)
+        if loop and after.lstrip().startswith(";") and isinstance(ref, str):
+            predicate = re.compile(re.escape(loop[2]) + r"\s*" + op + r"\s*[^;<>!=&|]+")
+            if all(predicate.fullmatch(value.strip()) for value in (ans, ref)):
+                lines[i] = loop[1] + line[m.start():]
+                continue
+        condition = re.fullmatch(r"(.*?\bif\s*\(\s*)(.+?)\s*", before)
+        end = re.fullmatch(r"\s*(.+?)(\)\s*\{?\s*)", after)
+        if condition and end and isinstance(ref, str):
+            left, right = condition[2], end[1]
+            def operator(value):
+                if re.fullmatch(op, value.strip()):
+                    return value.strip()
+                pair = re.fullmatch(r"([^<>=!&|]+?)\s*(" + op + r")\s*([^<>=!&|]+)", value.strip())
+                if (pair and source_tokens(pair[1], "c") == source_tokens(left, "c")
+                        and source_tokens(pair[3], "c") == source_tokens(right, "c")):
+                    return pair[2]
+            original, fixed = operator(ans), operator(ref)
+            if original and fixed:
+                answers[k], refs[k] = original, fixed
+                continue
+        lhs = re.fullmatch(r"(\s*)(\w+)\s*([+*/%&|^-]=|=)\s*", before)
+        if lhs and re.match(re.escape(lhs[2])+r"\s*"+re.escape(lhs[3])+r"(?!=)", ans.strip()):
+            if not isinstance(ref, str) or not ref.strip() or after.strip() != ";" or ";" in ans.rstrip(";"):
+                doubts.append(k)
+                continue
+            if not re.match(re.escape(lhs[2])+r"\s*[+*/%&|^-]?=(?!=)", ref.strip()):
+                refs[k] = f"{lhs[2]} {lhs[3]} {ref}"
+            lines[i] = lhs[1]+line[m.start():]
+        elif (re.fullmatch(r"\s*\w+\s*", before) and after.strip() == ";"
+              and isinstance(ref, str) and all(re.fullmatch(re.escape(before.strip()) + r"\s*(?:\+\+|--)", item.strip())
+                                                for item in (ans, ref))):
+            answers[k], refs[k] = ans.strip()[-2:], ref.strip()[-2:]
+        elif (re.fullmatch(r"\s*\w+\s*", before) and after.strip() == ";"
+              and re.fullmatch(r"[+-]\s*\d+", ans.strip()) and re.match(r"[+-]=", str(ref).strip())):
+            doubts.append(k)
+    return {**fill, "template":"\n".join(lines), "answers":answers, "references":refs, "uncertain":doubts}
+
+
 def _align_video_conditions(fill, reply=""):
     """Align a whole condition with a condition-only slot, without guessing missing text."""
     from app.services.fill_analysis import template_blanks
@@ -806,6 +921,26 @@ def _explain_delivery_profile(reply_text: str, question: str, *, allow_followup:
         "fill_clean": fill_clean,
         "confirmed_slots": confirmed_slots,
     }
+
+
+def _unverified_video_reply(reply, confirmed=None, reviewed=""):
+    """Keep the solution without grading a transcription awaiting review."""
+    from app.services.photo_fill import extract_photo_fill
+    cleaned, draft, detected = extract_photo_fill(reply)
+    if detected and draft and not draft.problem and confirmed:
+        _, newer, _ = extract_photo_fill(reviewed)
+        safe = {n for n, value in confirmed.items() if draft.answers.get(n) == value and n not in draft.uncertain}
+        if reviewed:
+            safe = {n for n in safe if newer and not newer.problem and newer.language == draft.language
+                    and n not in newer.uncertain and (newer.answers.get(n) == confirmed[n]
+                    or (n not in newer.answers and newer.template == draft.template and n in draft.references))}
+        if safe and draft.numbers - safe <= draft.references.keys():
+            data = dict(language=draft.language, template=draft.template,
+                        answers={str(n): draft.answers[n] for n in safe},
+                        references={str(n): v for n, v in draft.references.items()},
+                        uncertain=sorted(draft.numbers-safe))
+            return "[图片填空]" + json.dumps(data, ensure_ascii=False) + "\n" + cleaned
+    return "视频高清复核未确认原答，原答未验证。\n" + cleaned if detected else reply
 
 
 def _should_keep_prior_delivery(prior: dict, retry: dict, *, is_reread: bool = False) -> bool:
@@ -1139,7 +1274,7 @@ class VideoService:
                 'C 模板严格用 /*[编号]*/ 替换原答，若外层已有 if(...)，原答与参考均只写括号内表达式。'
                 '行尾标号的赋值只取等号右侧表达式，printf只取末个变量，分号留在模板。只有整句占空时才连同可见分号抄录。'
                 '观察记录和 answers 使用同一片段。占位符替换片段，不能追加在完整语句后。'
-                '先独立清点全部实见标号填入 fill.visible_ids，按画面原号填写，不因漏行重编号。核对数字1与小写字母l。'
+                'C 逐空观察抄整行，保留指针星号、复合赋值等号和数组右括号。赋值左侧和运算符已在模板时只填右值；禁止在行尾注释内放占位符。先独立清点全部实见标号填入 fill.visible_ids，按画面原号填写，不因漏行重编号。核对数字1与小写字母l。'
                 'Python 行尾标号已作答时改用 fill.raw_source 逐行数组代替 template，逐字保留每个 # 填空题① 等原标号及错误缩进。'
                 'Python 原码模式省略 answers，references 按原空号写完整语句，保留缩进、变量和冒号。'
                 '逐行比较块头与下一行左边界，若与 else: 同列也要照抄，不能补缩进。编号键必须用双引号。'
@@ -1148,6 +1283,7 @@ class VideoService:
                 '修正版严格按模板代入参考，不改空外语句。'
                 '仅非填空题写 fill:null。按注释独立解题，注意正数不含零、偶数余数为零、升序与降序比较方向。'
                 'C 填空题 reply 源码只代入 references，原答保留在 fill。标准输入必附 visionsoul-cases，按题意独立计算 expected，单个整数的字段分隔符写空白。'
+                '条件空若保留两侧操作数，原答和参考均只写运算符。带标号的复合赋值整句设空，保留原运算符。自测逐字符、逐元素核算，确认最值和输出顺序。'
                 '逐字核对题头列举的输出项顺序，按该顺序逐行计算，禁止根据错答倒推或调换题意。行尾标号对应的原语句与 answers 必须相符。'
                 '禁止在 reply 中写 [图片填空] 或嵌套 JSON 骨架。template 可用逐行字符串数组，保留引号和转义。'
                 'fill 内增加 "contexts":{"1":"中文上下文分析"}，不嵌套数组或对象。严格输出单个合法 JSON，'
@@ -1199,6 +1335,7 @@ class VideoService:
                             if isinstance(fill.get("template"), list) and all(isinstance(s, str) for s in fill["template"]):
                                 fill["template"] = "\n".join(fill["template"])
                             fill = _video_fill_record(fill, raw["reply"])
+                            fill = _video_slot_boundaries(fill)
                             if not short_video:
                                 fill = _bind_scrolling_c_slots(fill, raw.get("observations"), raw["reply"])
                             fill = _align_video_conditions(fill, raw["reply"])
@@ -1270,8 +1407,8 @@ class VideoService:
                         if any(int(m[1]) in suspect for m in _OBSERVED_SLOT.finditer(obs.description)):
                             conflict_frames.add(obs.frame_index)
                     return True
-                if draft and not draft.blocked and conflict_frames:
-                    confirmed.update(draft.answers)
+                if draft and not draft.blocked:
+                    confirmed.update({n:v for n,v in draft.answers.items() if n not in draft.uncertain})
                 missing_fill = not detected and ("填空" in content.summary or looks_like_missing_photo_fill(content.reply, question))
                 return missing_fill or (detected and (not draft or bool(draft.problem) or bool(draft.uncertain)))
 
@@ -1373,6 +1510,8 @@ class VideoService:
                     except CodeOutputTruncated:
                         raise
                     except (DeepSeekError, VideoError, OSError) as exc:
+                        if self.explain_code and fill_review:
+                            content.reply = _unverified_video_reply(content.reply, confirmed)
                         logger.warning("视频自动高清复核未完成 error=%s", type(exc).__name__)
                     else:
                         if self.explain_code:
@@ -1386,10 +1525,21 @@ class VideoService:
                                 allow_followup=self.allow_explanation_followup,
                                 check_samples=self.auto_sample_retry and not file_example_needed(reviewed.reply),
                             )
-                            if _should_keep_prior_delivery(first_prof, rev_prof, is_reread=True):
-                                degrade = rev_prof["hard_problem"] or "复核未返回完整可用源码"
+                            lost_slots = (first_prof["usable_delivery"] and first_prof["fill_usable"]
+                                          and confirmed and rev_prof["confirmed_slots"] < len(confirmed))
+                            if lost_slots and rev_prof["usable_delivery"]:
+                                retained = _unverified_video_reply(content.reply, confirmed, reviewed.reply)
+                                retained_prof = _explain_delivery_profile(
+                                    retained, question, allow_followup=self.allow_explanation_followup,
+                                    check_samples=self.auto_sample_retry and not file_example_needed(retained))
+                                lost_slots = retained_prof["confirmed_slots"] > rev_prof["confirmed_slots"]
+                            if lost_slots or _should_keep_prior_delivery(first_prof, rev_prof, is_reread=True):
+                                degrade = rev_prof["hard_problem"] or ("复核缺少原答" if lost_slots else "复核未返回完整可用源码")
                                 content.evidence_notes = [*content.evidence_notes, f"高清复核结果质量下降（{degrade}），已保留首轮有效交付。"][:8]
                                 reply = reply.model_copy(update={"usage": add_usage(reply.usage, reviewed.usage)})
+                                # Keep runnable code, but do not grade an unconfirmed earlier transcription.
+                                if first_prof["fill_detected"]:
+                                    content.reply = _unverified_video_reply(content.reply, confirmed, reviewed.reply)
                                 review_pending = False
                             else:
                                 return reviewed.model_copy(update={"usage": add_usage(reply.usage, reviewed.usage)})

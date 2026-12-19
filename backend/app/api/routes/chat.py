@@ -412,11 +412,12 @@ def deliver_message(body: SendMessage, request: Request, service: ChatService) -
         photo_fill = turn.get("_photo_fill")
         verifier_budget_used = 0
         verifier_meta = None
-        if (photo_fill or (active_anchor and model_test.cases)) and not (requires_file or approved or output_name):
+        video_explain = bool(turn.get("video_id") and body.space == "explain")
+        if (photo_fill or (video_explain and active_anchor and model_test.cases)) and not (requires_file or approved or output_name):
             model_test = tag_case_sources(model_test, active_anchor, repair_task)
             if photo_fill:
                 reply, model_test = review_array_reply(reply, model_test, photo_fill)
-            reply, model_test = review_integer_cases(reply, model_test, active_anchor)
+            reply, model_test = review_integer_cases(reply, model_test, active_anchor, video=video_explain)
             if verifier_code or verifier_skip:
                 model_test, verifier_budget_used, verifier_meta = run_verifier_for_cases(
                     service.settings, verifier_code, model_test, photo_fill, skip_reason=verifier_skip
@@ -470,10 +471,10 @@ def deliver_message(body: SendMessage, request: Request, service: ChatService) -
                 reused = turn.get("_reused_expectation") and sample.status in {"ran", "passed", "mismatch"}
                 has_reference = re.search(r"参考输出|样例输出|预期输出为|独立核算", original_task + "\n" + repair_task)
                 all_local_verified = bool(model_test.cases) and all(
-                    c.expected_source in {"local_verified", "verifier_verified", "user", "problem_sample"}
+                    c.expected_source in {"local_verified", "verifier_verified"}
                     for c in model_test.cases
                 )
-                if sample.status == "mismatch" and all_local_verified and not reused:
+                if video_explain and sample.status == "mismatch" and all_local_verified and not reused:
                     return sample.model_copy(update={
                         "case_source": "model", "data_file": None, "sample_file": model_test.approved_file,
                         "expectation_pending": False,

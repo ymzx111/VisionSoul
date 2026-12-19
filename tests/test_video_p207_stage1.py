@@ -15,6 +15,21 @@ from app.services.videos import (
 
 
 class Stage1ExpectationVerificationTests(unittest.TestCase):
+    def test_video_metrics_do_not_override_photos_or_partial_predicates(self):
+        for label, rule, video in [
+            ("大于50的偶数个数", "大于50且为偶数", True),
+            ("大于50个数", "大于50且为偶数", True),
+            ("偶数个数", "只统计非负偶数", True),
+            ("大于50个数", "统计大于50个数", False),
+        ]:
+            anchor = {"输入来源与字段":"n个整数", "计算与统计口径":rule}
+            case = CaseSpec(name="组合", stdin="3\n51 52 60", expected=label+"：2")
+            fence = chr(96)*3
+            reply = fence+"visionsoul-cases\n"+json.dumps([case.model_dump()])+"\n"+fence
+            _, test = review_integer_cases(reply, PythonTest(cases=[case]), anchor, video=video)
+            self.assertEqual(test.cases[0].expected, case.expected)
+            self.assertNotEqual(test.cases[0].expected_source, "local_verified")
+
     def test_list_filter_agg_corrects_missed_multiple_in_model_case(self):
         anchor = {
             "输入来源与字段": "标准输入，第一行整数n，第二行n个整数",
@@ -42,7 +57,7 @@ class Stage1ExpectationVerificationTests(unittest.TestCase):
             + json.dumps([{"name": c.name, "stdin": c.stdin, "expected": c.expected} for c in test.cases], ensure_ascii=False)
             + "\n```\n"
         )
-        new_reply, new_test = review_integer_cases(reply, test, anchor)
+        new_reply, new_test = review_integer_cases(reply, test, anchor, video=True)
         self.assertEqual(new_test.cases[0].expected, "大于50个数：1\n3的倍数之和：48")
         self.assertEqual(new_test.cases[0].expected_source, "local_verified")
         self.assertEqual(new_test.cases[0].conflict_status, "corrected")
@@ -62,7 +77,7 @@ class Stage1ExpectationVerificationTests(unittest.TestCase):
             cases=[CaseSpec(name="字母数字混合", stdin="aB3z09!", expected="字母个数：3\n数字个数：4\n")]
         )
         reply = '```visionsoul-cases\n[{"name":"字母数字混合","stdin":"aB3z09!","expected":"字母个数：3\\n数字个数：4\\n"}]\n```\n'
-        _, new_test = review_integer_cases(reply, test, anchor)
+        _, new_test = review_integer_cases(reply, test, anchor, video=True)
         self.assertEqual(new_test.cases[0].expected, "字母个数：3\n数字个数：3\n")
         self.assertEqual(new_test.cases[0].expected_source, "local_verified")
         self.assertEqual(new_test.cases[0].conflict_status, "corrected")
@@ -79,7 +94,7 @@ class Stage1ExpectationVerificationTests(unittest.TestCase):
             cases=[CaseSpec(name="含负数与重复值", stdin="5\n3 -1 4 2 -1\n", expected="最小值: -1\n最大值: 4\n-1 -1 2 3 4\n")]
         )
         reply = '```visionsoul-cases\n[{"name":"含负数与重复值","stdin":"5\\n3 -1 4 2 -1\\n","expected":"最小值: -1\\n最大值: 4\\n-1 -1 2 3 4\\n"}]\n```\n'
-        _, new_test = review_integer_cases(reply, test, anchor)
+        _, new_test = review_integer_cases(reply, test, anchor, video=True)
         self.assertEqual(new_test.cases[0].expected, "最小值: -1\n最大值: 4\n-1 -1 2 3 4\n")
         self.assertEqual(new_test.cases[0].expected_source, "local_verified")
         self.assertEqual(new_test.cases[0].conflict_status, "aligned")
@@ -96,7 +111,7 @@ class Stage1ExpectationVerificationTests(unittest.TestCase):
             cases=[CaseSpec(name="正常", stdin="4\n50 51 60 -3\n", expected="大于50个数: 2\n3的倍数之和: 57")]
         )
         reply = '```visionsoul-cases\n[{"name":"正常","stdin":"4\\n50 51 60 -3\\n","expected":"大于50个数: 2\\n3的倍数之和: 57"}]\n```\n'
-        _, new_test = review_integer_cases(reply, test, anchor)
+        _, new_test = review_integer_cases(reply, test, anchor, video=True)
         self.assertEqual(new_test.cases[0].expected, "大于50个数: 2\n3的倍数之和: 108")
         self.assertEqual(new_test.cases[0].expected_source, "local_verified")
 
@@ -115,7 +130,7 @@ class Stage1ExpectationVerificationTests(unittest.TestCase):
             ]
         )
         reply = '```visionsoul-cases\n[{"name":"混合字符","stdin":"AEi5z0","expected":"元音: 2\\n数字: 2\\n其他: 2"},{"name":"空行","stdin":"","expected":"元音: 0\\n数字: 0\\n其他: 0"}]\n```\n'
-        _, new_test = review_integer_cases(reply, test, anchor)
+        _, new_test = review_integer_cases(reply, test, anchor, video=True)
         self.assertEqual(new_test.cases[0].expected, "元音: 3\n数字: 2\n其他: 1")
         self.assertEqual(new_test.cases[0].expected_source, "local_verified")
         self.assertEqual(new_test.cases[1].expected, "元音: 0\n数字: 0\n其他: 0")
@@ -132,7 +147,7 @@ class Stage1ExpectationVerificationTests(unittest.TestCase):
             cases=[CaseSpec(name="原题样例", stdin="3\n51 3 0", expected="大于50个数: 1\n3的倍数之和: 3")]
         )
         reply = '```visionsoul-cases\n[{"name":"原题样例","stdin":"3\\n51 3 0","expected":"大于50个数: 1\\n3的倍数之和: 3"}]\n```\n'
-        _, new_test = review_integer_cases(reply, test, anchor)
+        _, new_test = review_integer_cases(reply, test, anchor, video=True)
         self.assertEqual(new_test.cases[0].expected, "大于50个数: 1\n3的倍数之和: 3")
         self.assertEqual(new_test.cases[0].expected_source, "problem_sample")
         self.assertEqual(new_test.cases[0].conflict_status, "sample_conflict")

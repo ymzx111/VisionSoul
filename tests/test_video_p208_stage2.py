@@ -49,6 +49,20 @@ def _sample_valid_reply(*, with_comment: bool = False, fill_obj: dict | None = N
 
 
 class Stage2RetryProtectionTests(unittest.TestCase):
+    def test_reread_fallback_preserves_solution_only(self):
+        from app.services.videos import _unverified_video_reply, _split_fill_observations, Observation
+        from app.services.photo_fill import extract_photo_fill
+        reply = _sample_valid_reply(with_comment=True, fill_obj={
+            "language":"python", "template":"___1___", "answers":{"1":"x=2"},
+            "references":{"1":"x=1"}, "uncertain":[1]})
+        cleaned = _unverified_video_reply(reply)
+        self.assertFalse(extract_photo_fill(cleaned)[2])
+        self.assertIn("visionsoul-cases", cleaned)
+        self.assertIn("原答未验证", cleaned)
+        row = dict(frame_index=1, keywords=list("甲乙丙丁戊"), description="空1原答")
+        result = Observation.model_validate(_split_fill_observations([row])[0])
+        self.assertEqual((result.frame_index, result.description), (1, "空1原答"))
+
     def test_keep_prior_when_retry_degrades_to_followup_without_source(self):
         prior_reply = _sample_valid_reply(with_comment=False)
         degraded_reply = "[讲解追问] 请确认输入是否包含空格。"
