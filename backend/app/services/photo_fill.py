@@ -2230,8 +2230,37 @@ def annotate_retained_python(reply, checklist):
     return reply[:pos] + "".join(notes) + reply[pos:]
 
 
+def _unwrap_repeated_source_header(text: str) -> str:
+    """Remove only a redundant opening inside a complete, named source block."""
+    for block in FENCE_BLOCK.finditer(text):
+        lang = block["language"].lower()
+        if lang not in {"c", "py", "python"}:
+            continue
+        outer = re.search(r"(?m)^[ \t]*\[文件名\s*[:：]\s*([^\]\n]+)\][ \t]*\n\Z",
+                          text[:block.start()])
+        if not outer:
+            continue
+        header = re.match(
+            r"[ \t\n]*(?:\[语言[ \t]*[:：][ \t]*(?P<label>Python|Py|C语言|C)\][ \t]*\n[ \t]*)?"
+            r"(?:\[文件名[ \t]*[:：][ \t]*(?P<name>[^\]\n]+)\][ \t]*\n[ \t]*)?"
+            r"(?P<fence>`{3,})(?P<lang>python|py|c)[ \t]*\n", block["code"], re.I)
+        if not header or header["fence"] != block["fence"]:
+            continue
+        name = outer[1].strip()
+        if header["name"] and header["name"].strip() != name:
+            continue
+        aliases = {"c", "c语言"} if lang == "c" else {"py", "python"}
+        if (header["lang"].lower() not in aliases or (header["label"] or lang).lower() not in aliases
+                or not name.lower().endswith(".c" if lang == "c" else ".py")):
+            continue
+        body = block["code"][header.end():]
+        if body.strip() and not re.search(r"(?m)^[ \t]*`{3,}", body):
+            return text[:block.start("code")] + body + text[block.end("code"):]
+    return text
+
+
 def extract_photo_fill(reply: str, previous: PhotoFill | None = None) -> tuple[str, PhotoFill | None, bool]:
-    normalized = reply.replace("\r\n", "\n")
+    normalized = _unwrap_repeated_source_header(reply.replace("\r\n", "\n"))
     metadata = []
 
     def _capture_fenced(match: re.Match) -> str:

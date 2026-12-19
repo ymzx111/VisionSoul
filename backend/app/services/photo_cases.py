@@ -793,7 +793,8 @@ def _closed_range_counts(test, anchor):
         return None
     normalized = re.sub(r"\s+", "", rule).replace("≤", "<=")
     normalized = re.sub(r"^(?:先)?(?:通过指针)?交换使a<=b[，,；;]?(?:再|然后)?", "", normalized)
-    parity = re.fullmatch(r"(?:统计|计算|求)闭区间(?:\[a[,，]b\])?(?:内|中)(奇数|偶数)(?:的)?(?:个数|数量)[。]?", normalized)
+    parity = re.fullmatch(r"(?:统计|计算|求)?闭区间(?:\[a[,，]b\])?(?:内|中)(奇数|偶数)(?:的)?(?:个数|数量)"
+                          r"(?:[，,；;](?:包含|含)(?:两|左右)?端点)?[。]?", normalized)
     cubes = (re.search(r"水仙花数|各位(?:数字)?立方和(?:是否)?等于(?:本身|自身)", rule)
              and re.search(r"计数|统计|个数", rule)
              and not re.search(r"同时|且|不等于|奇数|偶数|倍数|质数|整除|不超过|不小于", rule))
