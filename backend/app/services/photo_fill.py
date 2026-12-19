@@ -1903,9 +1903,66 @@ def _extract_code_ref_for_slot(code: str, template_lines: list[str], blank_line_
     return None
 
 
+def _check_python_indent(fill, image_id, settings):
+    """Check a single disputed suite body on a light, fixed-pitch code screenshot."""
+    from PIL import Image
+    from app.services.images import find_image
+
+    rows = fill.template.splitlines()
+    if (len(rows) < 7 or any(not row.strip() or "\t" in row for row in rows)
+            or any(v.startswith((" ", "\t")) or "\n" in v for v in fill.answers.values())):
+        return fill
+    found = find_image(image_id, settings)
+    if not found:
+        return fill
+    try:
+        with Image.open(found[0]) as image:
+            if max(image.size) > 2800:
+                return fill
+            mask = image.convert("L").point(lambda x: 255 if x < 130 else 0)
+    except OSError:
+        return fill
+    bands = []
+    for y in range(mask.height):
+        if not mask.crop((0, y, mask.width, y+1)).getbbox():
+            continue
+        if not bands or y > bands[-1][1]+2:
+            bands.append([y, y])
+        bands[-1][1] = y
+    bands = [(a,b) for a,b in bands if b-a >= 6][-len(rows):]
+    if len(bands) != len(rows):
+        return fill
+    pitch = (bands[-1][0]-bands[0][0])/(len(rows)-1)
+    if pitch < 14 or any(abs(a-bands[0][0]-i*pitch)>3 for i,(a,b) in enumerate(bands)):
+        return fill
+    xs = [mask.crop((0,a,mask.width,b+1)).getbbox()[0] for a,b in bands]
+    levels = [len(row)-len(row.lstrip()) for row in rows]
+    base = [x for x,level in zip(xs, levels) if not level]
+    if len(base)<4 or max(base)-min(base)>3 or min(base)<10:
+        return fill
+    for blank in template_blanks(fill.template, "python"):
+        i = blank.line-1
+        if not i or rows[i].strip() != f"___{blank.id}___" or not rows[i-1].rstrip().endswith(":"):
+            continue
+        parent = levels[i-1]
+        if (not parent or levels[i] != 2*parent or abs(xs[i]-xs[i-1])>3
+                or not 0.55*pitch < xs[i-1]-min(base) < 2.5*pitch
+                or any(abs(x-min(base)-level*(xs[i-1]-min(base))/parent)>4
+                       for j,(x,level) in enumerate(zip(xs,levels)) if j!=i)
+                or fill.answers[blank.id] != fill.references.get(blank.id)):
+            continue
+        rows[i] = rows[i].strip()
+        return replace(fill, template="\n".join(rows),
+                       answers={**fill.answers, blank.id: " "*parent+fill.answers[blank.id]},
+                       references={**fill.references, blank.id: " "*levels[i]+fill.references[blank.id]})
+    return fill
+
+
 def check_comment_rows(fill, image_id, settings):
     """Only rebind complete ordered lines; never change the student's program."""
     from app.services.images import numbered_comment_rows
+    if fill.language == "python" and not fill.problem and not fill.uncertain and not fill.missing:
+        return _check_python_indent(fill, image_id, settings)
     if fill.language != "c" or fill.problem or fill.numbers != fill.answers.keys() or fill.uncertain:
         return fill
     blanks = template_blanks(fill.template, "c")
@@ -2099,6 +2156,8 @@ def _align_python_statements(fill: PhotoFill, code: str) -> PhotoFill:
                 }
                 if len(matched_indents) == 1:
                     code_indent = next(iter(matched_indents))
+                    if code_indent == indent and indent and ref.startswith(indent):
+                        refs[key] = ref_body
                     if code_indent != indent:
                         lines[blank.line - 1] = marker
                         answers[key] = indent + answer

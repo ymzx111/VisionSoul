@@ -706,7 +706,7 @@ def _text_metrics(test, anchor):
     rule = re.sub(r"\s+", "", anchor.get("计算与统计口径", "")).lower()
     if re.search(r"去重|不重复|长度|仅统计|排除|并且|同时|不以|不是|不属于|非元音", rule):
         return None
-    if ("单词" in rule and "不区分大小写" in rule and "首字母" in rule
+    if ("单词" in rule and re.search(r"不区分大小写|忽略大小写", rule) and "首字母" in rule
             and re.search(r"元音|(?<![a-z])a[,、]?e[,、]?i[,、]?o[,、]?u(?![a-z])", rule)
             and "尾" not in rule):
         return _initial_counts(test)
@@ -904,6 +904,40 @@ def _diagonal_and_rows(test, rule, reply):
     return results
 
 
+def _filtered_average(test, anchor):
+    """Verify a single parity filter and add a fractional probe from observed values."""
+    rule = re.sub(r"\s+", "", anchor.get("计算与统计口径", ""))
+    match = re.fullmatch(r"(?:筛选|统计|求)(?:所有)?(奇数|偶数)(?:的)?个数[与和及]平均值[，,]保留([1-6])位小数", rule)
+    if not match or "一行整数" not in anchor.get("输入来源与字段", ""):
+        return None
+    label, digits = match[1], int(match[2])
+    results, values = [], []
+    fractional = False
+    for case in test.cases:
+        fmt = re.fullmatch(rf"({label}个数[:：] *)\d+(\n平均值[:：] *)-?\d+\.\d{{{digits}}}(\n?)", case.expected or "")
+        fields = case.stdin.split()
+        if not fmt or not fields or not all(re.fullmatch(r"-?\d{1,7}", x) for x in fields):
+            return None
+        selected = [x for x in map(int, fields) if x % 2 == int(label == "奇数")]
+        if not selected:
+            return None
+        def render(nums):
+            return f"{fmt[1]}{len(nums)}{fmt[2]}{sum(nums)/len(nums):.{digits}f}{fmt[3]}"
+        fractional |= bool(sum(selected) % len(selected))
+        values.extend(selected)
+        results.append(_apply_verified_case(case, render(selected), "按奇偶筛选后核算个数与平均值"))
+    if (not fractional and len(results) < MAX_CASES and all(c.expected_source == "model" for c in test.cases)
+            and not re.search("去重|互异|不重复|有序|至少.{1,3}个数", str(anchor))):
+        a = values[0]
+        b = next((x for x in values if (x-a) % 3), None)
+        if b is not None:
+            probe = [a, a, b]
+            results.append(CaseSpec(name="本机核算·区分整除与除法", stdin=" ".join(map(str, probe)),
+                                    expected=render(probe), expected_source="local_verified",
+                                    verify_basis="筛选后总和不能整除元素数"))
+    return results
+
+
 def _intersection_cases(test, anchor):
     rule = re.sub(r"\s+", "", str(anchor.get("计算与统计口径", "")))
     if not re.fullmatch(r"(?:取|求)?两个列表(?:的)?交集(?:并|，)?去重(?:，|并)?按数值升序", rule):
@@ -931,6 +965,7 @@ def review_integer_cases(reply, test, anchor, *, video=False):
         lambda t, a: _diagonal_and_rows(t, str(a.get("计算与统计口径", "")), reply),
         _closed_range_counts,
         _intersection_cases,
+        _filtered_average,
         _text_metrics,
         _grouped_totals,
         _array_statistics_cases,
