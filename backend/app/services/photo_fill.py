@@ -34,6 +34,7 @@ template 尽量逐字保留空位外的原始代码、换行和缩进，用 JSON
 JSON 另加 version:2、visible_ids（图中全部空号）和 anchors。anchors 按空号记录从图片独立读到的该行原文，例如 "anchors":{"2":{"line":4,"text":"    int count = /*[2]*/;"}}。不要从修正版反推骨架。输出前核对图中编号、骨架与 anchors 一致，参考片段代入后与完整源码逐语句相同。
 多张代码截图可能上下半页倒序，先找到 #include 和 main 所在首页，再按声明和数据流拼接。仔细辨认每行末尾小号圈码，①②③④⑤分别为1、2、3、4、5，不能从上传首图的末尾编号开始续编。已填行尾标号题优先用以下特例：C 行尾标号题 template 保留原语句与原标号，不在语句后追加占位符。其余题型按原有占位符规则。answers 必须同时列出每个标号的原片段，if 只取括号内条件，赋值只取右值，行尾标号的 printf 单空须逐字抄录整个 printf 语句（包含原格式串、参数和分号），即使格式符与变量类型不匹配也不能提前改正，修正仅写入 references 和修正版；若同一行双空，则依次取带引号的整个格式串和逗号后的完整表达式。anchors.text 必须先独立逐字抄写该行学生原文（含真实运算符和变量名，不含占位符）。先抄 anchors，接着从 anchors 提取 answers，最后才写 references。最重要的是学生原答可以是错误代码，不要把正确写法替换进原答。references 与 answers 严格同一范围，正确空照抄原答，禁止在一个空中追加整段循环或重复输出。空外错误仅在完整修正版更正。自测必须包含程序实际打印的所有输入提示。若题目要求数组逆序，交换循环只遍历前半，原题即使写错也保留在 template。若要求判断长度 n 的奇偶，按输入的 n 本身核算，禁止把元素当成长度。数组综合题自测尽量覆盖不对称边界，如首元素最大、末元素最小、奇偶数量不同。严格保留提示文字和空格。"""
 SLOT_CONTEXT_TASK = """
+先按题干核对统计对象、区间端点与排序方向，不要从学生错答推断题意。自拟小样例先逐项列数心算，再反向复算输出和样例名；题意清单、源码和预期必须一致。
 沿代码基线逐个核对行尾标号与原行，倾斜时不能按水平高度猜行；原答保留错误缩进。相邻空的参考语句分别填写，不要挤在上一空。
 自测从题意独立手算预期。逐空假设仅该空换回原答，选择能让它与修正版输出不同的合法输入，合并到现有用例中。
 优先覆盖首末元素、相等边界、排序同分和不对称计数，检查错答确实能被区分，不要用程序输出反推预期。
@@ -2411,6 +2412,28 @@ def _apply_expectation_conflict_guard(report: dict, corrected: PythonCheck, test
             row["analysis"] = (row.get("analysis") or "") + "（同组存在未核实的模型预期冲突，暂保留待核对。）"
 
 
+def _equivalent_parentheses(fill):
+    """Keep the student's redundant parentheses out of the limited reversion budget."""
+    import ast
+
+    refs = fill.references.copy()
+    blanks = template_blanks(fill.template, "python")
+    def tree(values):
+        source, _ = filled_source(fill.template, blanks, values)
+        return ast.dump(ast.parse(source))
+
+    for n, old in fill.answers.items():
+        new = refs[n]
+        if old == new or old.replace("(", "").replace(")", "") != new.replace("(", "").replace(")", ""):
+            continue
+        try:
+            if tree(refs) == tree({**refs, n: old}):
+                refs[n] = old
+        except (SyntaxError, ValueError, RecursionError):
+            continue
+    return refs
+
+
 def verify_photo_fill(settings: Settings, fill: PhotoFill, test: PythonTest,
                       run_corrected: Callable[[PythonTest], PythonCheck], task: str, *, video_reply="",
                       budget_used: int = 0, verifier_meta: dict | None = None, delivered_reply=""
@@ -2464,6 +2487,8 @@ def verify_photo_fill(settings: Settings, fill: PhotoFill, test: PythonTest,
                and 2 <= sum(fill.answers.get(n) != ref for n, ref in references.items()) <= 3)
     if (((fill.language == "python" and not fill.problem) or c_multi) and not incomplete
             and fill.numbers <= references.keys()):
+        if fill.language == "python":
+            references = _equivalent_parentheses(fill)
         corrected_start = perf_counter()
         corrected = run_corrected(test)
         result = trial_summary("修正版（同一组用例）", corrected, corrected_start, 0)
@@ -2515,6 +2540,9 @@ def verify_photo_fill(settings: Settings, fill: PhotoFill, test: PythonTest,
         title, advice = review[-1]
         review[-1] = (title, advice + f'\n\n修正版复验（试跑 {result["number"]}）：全部 {len(result["cases"])} 组用例通过。')
     view = compact_review(analysis.report, analysis.source, references, corrected=result, provisional_ids=sorted(incomplete))
+    for index, case in enumerate(test.cases, 1):
+        if (case.verify_basis or "").startswith("主副对角线要求冲突"):
+            view["summary"] += f"\n样例 {index}：{case.verify_basis}"
     if fill.language == "c":
         _flag_reverse_copy(view, analysis.source)
     for card in view["cards"]:

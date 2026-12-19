@@ -701,6 +701,98 @@ def _sort_summary_cases(test, anchor):
     return cases or None
 
 
+def _closed_range_counts(test, anchor):
+    """Compose a bounded integer interval with a single explicit counting predicate."""
+    rule = str(anchor.get("计算与统计口径", ""))
+    bounds = str(anchor.get("异常与边界规则", ""))
+    if "闭区间" not in rule + bounds or re.search(r"不含|排除|不计端点|左开|右开|半开", rule + bounds):
+        return None
+    parity = re.fullmatch(r"(?:通过指针)?(?:交换使\s*a\s*<=\s*b[，,]\s*)?统计闭区间\s*"
+                          r"(?:\[a\s*[,，]\s*b\])?\s*内(奇数|偶数)(?:的)?个数[。]?", rule)
+    cubes = (re.search(r"水仙花数|各位(?:数字)?立方和(?:是否)?等于(?:本身|自身)", rule)
+             and re.search(r"计数|统计|个数", rule)
+             and not re.search(r"同时|且|不等于|奇数|偶数|倍数|质数|整除|不超过|不小于", rule))
+    if parity:
+        label = parity[1]
+        modulus = int(label == "奇数")
+
+        def count(lo, hi):
+            return (hi - modulus) // 2 - (lo - 1 - modulus) // 2
+    elif cubes and "三位" in rule + bounds:
+        label = "水仙花数"
+
+        def count(lo, hi):
+            return sum(sum(int(d)**3 for d in str(n)) == n
+                       for n in range(max(100, lo), min(999, hi)+1))
+    else:
+        return None
+    results = []
+    endpoint = None
+    for case in test.cases:
+        fields = case.stdin.split()
+        fmt = re.fullmatch(rf"((?:{label})?个数[：:] *)\d+(\n?)", case.expected or "")
+        if not fmt or len(fields) != 2 or not all(re.fullmatch(r"[+-]?[0-9]{1,9}", v) for v in fields):
+            return None
+        lo, hi = map(int, fields)
+        if lo > hi:
+            if "交换" not in rule:
+                return None
+            lo, hi = hi, lo
+        computed = f"{fmt[1]}{count(lo, hi)}{fmt[2]}"
+        checked = _apply_verified_case(case, computed, f"闭区间独立核算：{label}个数")
+        if checked.expected != case.expected:
+            checked = checked.model_copy(update={"name": f"本机核算·{label}计数{len(results)+1}"})
+        results.append(checked)
+        if (not parity and case.expected_source == "model" and 100 <= lo < hi <= 999
+                and count(lo, hi) and not count(hi, hi)):
+            # Reuse a valid subinterval ending at a hit, so '<' and '<=' diverge.
+            last = next((x for x in range(hi-1, lo, -1) if count(x, x)), None)
+            if last is not None:
+                endpoint = CaseSpec(name="本机核算·右端点命中", stdin=f"{lo} {last}\n",
+                                    expected=computed, expected_source="local_verified",
+                                    verify_basis="截去末尾不满足条件的整数，闭区间计数不变")
+    if (endpoint and len(results) < MAX_CASES and all(c.expected_source == "model" for c in test.cases)
+            and not any(c.stdin.split() == endpoint.stdin.split() for c in results)):
+        results.append(endpoint)
+    return results
+
+
+def _diagonal_and_rows(test, rule, reply):
+    """Compute both diagonals independently. Never resolve a conflicting task from stdout."""
+    if not re.search(r"最大行和|行和.{0,5}最大", rule):
+        return None
+    directions = set(re.findall(r"([主副])对角线", rule))
+    if len(directions) != 1 or re.search(r"绝对值|去重|负数除外|仅正|取模", rule):
+        return None
+    direction = directions.pop()
+    code = next((b["code"] for b in FENCE_BLOCK.finditer(reply)
+                 if b["language"] in {"c", "python", "py"}), "")
+    opposite = "主" if direction == "副" else "副"
+    conflict = opposite + "对角线" in code
+    results = []
+    for case in test.cases:
+        fmt = re.fullmatch(r"([主副]?对角线(?:和)?[：:] *)-?\d+(\s+最大行和[：:] *)-?\d+(\n?)",
+                           case.expected or "")
+        fields = case.stdin.split()
+        if not fmt or not fields or not all(re.fullmatch(r"-?\d{1,6}", x) for x in fields):
+            return None
+        n, *values = map(int, fields)
+        if not 1 <= n <= 50 or len(values) != n*n:
+            return None
+        rows = [values[i:i+n] for i in range(0, len(values), n)]
+        main = sum(row[i] for i, row in enumerate(rows))
+        secondary = sum(row[-1-i] for i, row in enumerate(rows))
+        maximum = max(map(sum, rows))
+        if conflict or fmt[1].startswith(opposite):
+            note = f"主副对角线要求冲突，待核对。主对角线和 {main}，副对角线和 {secondary}，最大行和 {maximum}。"
+            results.append(case.model_copy(update={"verify_basis": note}))
+            continue
+        diagonal = main if direction == "主" else secondary
+        expected = f"{fmt[1]}{diagonal}{fmt[2]}{maximum}{fmt[3]}"
+        results.append(_apply_verified_case(case, expected, f"方阵独立核算：{direction}对角线和、最大行和"))
+    return results
+
+
 def review_integer_cases(reply, test, anchor, *, video=False):
     """Recompute only model-generated cases before running either program; never overwrite trusted samples."""
     if not test.cases or test.approved_file:
@@ -710,6 +802,8 @@ def review_integer_cases(reply, test, anchor, *, video=False):
         return reply, test
     tagged = tag_case_sources(test, anchor)
     builders = (
+        lambda t, a: _diagonal_and_rows(t, str(a.get("计算与统计口径", "")), reply),
+        _closed_range_counts,
         _array_statistics_cases,
         _string_transform_cases,
         _sorted_even_idx_cases,
