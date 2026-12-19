@@ -34,7 +34,7 @@ from app.services.sandbox_diagnostics import diagnose_run
 from app.services.photo_fill import grounded_photo_reply, pending_review, restored_photo_reply, verify_photo_fill
 from app.services.photo_cases import _serialize_cases_json, enrich_photo_cases, review_integer_cases, tag_case_sources
 from app.services.photo_verifier import run_verifier_for_cases, split_verifier_block
-from app.services.array_review import review_array_reply
+from app.services.array_review import review_array_reply, review_boundary_cases
 from app.services.file_row_check import requests_row_check
 from app.services.task_experience import ExperienceHit
 from app.services.task_requirements import output_requirements
@@ -417,6 +417,7 @@ def deliver_message(body: SendMessage, request: Request, service: ChatService) -
             model_test = tag_case_sources(model_test, active_anchor, repair_task)
             if photo_fill:
                 reply, model_test = review_array_reply(reply, model_test, photo_fill)
+                reply, model_test = review_boundary_cases(reply, model_test, photo_fill)
             reply, model_test = review_integer_cases(reply, model_test, active_anchor, video=video_explain)
             if verifier_code or verifier_skip:
                 model_test, verifier_budget_used, verifier_meta = run_verifier_for_cases(
@@ -444,6 +445,7 @@ def deliver_message(body: SendMessage, request: Request, service: ChatService) -
                 return run(test)
             photo_compared = True
             check, photo_review = verify_photo_fill(service.settings, photo_fill, test, run, task,
+                                                    delivered_reply=reply,
                                                     video_reply=reply if turn.get("video_id") else "",
                                                     budget_used=verifier_budget_used,
                                                     verifier_meta=verifier_meta)

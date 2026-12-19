@@ -759,6 +759,9 @@ class ChatService:
                             photo_fill_detected = True
                             answer = UNREADABLE + "\n\n" + answer
                         result = result.model_copy(update={"answer": answer})
+                    if photo_fill and not attached_video and len(attachments) == 1:
+                        from app.services.photo_fill import check_comment_rows
+                        photo_fill = check_comment_rows(photo_fill, attachments[0], self.settings)
                     task_checklist = current_anchor if user_updates else None
                     row_required = inherited_row_check
                     source_input_mode = None

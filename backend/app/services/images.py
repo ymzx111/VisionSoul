@@ -206,3 +206,60 @@ def code_image_bytes(data: bytes, *, labels_only=False) -> bytes:
         buffer = BytesIO()
         view.save(buffer, format="PNG")
         return buffer.getvalue()
+
+def numbered_comment_rows(image_id, settings, count, line_count):
+    """Independent row check for a uniform gutter and aligned green end comments."""
+    from PIL import ImageChops
+
+    found = find_image(image_id, settings)
+    if not found or not 3 <= count <= 20 or line_count < 6:
+        return None
+
+    def bands(mask):
+        rows = mask.resize((1, mask.height), Image.Resampling.BOX)
+        spans = []
+        for y in range(rows.height):
+            if rows.getpixel((0, y)) < 3:
+                continue
+            if not spans or y > spans[-1][1] + 2:
+                spans.append([y, y])
+            spans[-1][1] = y
+        return [(a, b) for a, b in spans if b-a >= 5]
+
+    try:
+        with Image.open(found[0]) as source:
+            if max(source.size) > 2800:
+                return None
+            im = ImageOps.exif_transpose(source).convert("RGB")
+        w, h = im.size
+        red, green, blue = im.split()
+        tags = ImageChops.subtract(green, ImageChops.lighter(red, blue)).point(
+            lambda v: 255 if v >= 20 else 0)
+        boxes = []
+        for a, b in bands(tags):
+            box = tags.crop((0, a, w, b+1)).getbbox()
+            if box and box[0] > w*.35 and box[2]-box[0] > 3*(b-a):
+                boxes.append((box[0], (a+b)/2, box[2]-box[0]))
+        if len(boxes) != count or max(v[2] for v in boxes) > 1.15*min(v[2] for v in boxes):
+            return None
+        # Estimate camera roll from the left edge of the repeated markers.
+        x0, y0, _ = boxes[0]
+        slope = (boxes[-1][0]-x0)/(boxes[-1][1]-y0)
+        if abs(slope) > .06 or any(abs(x-x0-slope*(y-y0)) > 8 for x,y,_ in boxes):
+            return None
+        gutter = im.convert("L").crop((w//40, 0, w*7//100, h)).point(lambda v: 255 if v < 190 else 0)
+        centers = [(a+b)/2 for a,b in bands(gutter)][-line_count:]
+        if len(centers) != line_count:
+            return None
+        step = (centers[-1]-centers[0])/(line_count-1)
+        if step < 10 or any(abs(y-centers[0]-i*step) > .18*step for i,y in enumerate(centers)):
+            return None
+        result = []
+        for x,y,width in boxes:
+            row = (y+slope*(x+width/2-w*.0475)-centers[0])/step
+            if abs(row-round(row)) > .23 or not 0 <= round(row) < line_count:
+                return None
+            result.append(round(row)+1)
+        return result if len(set(result)) == count else None
+    except (OSError, ValueError):
+        return None

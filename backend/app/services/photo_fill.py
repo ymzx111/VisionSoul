@@ -34,6 +34,9 @@ template 尽量逐字保留空位外的原始代码、换行和缩进，用 JSON
 JSON 另加 version:2、visible_ids（图中全部空号）和 anchors。anchors 按空号记录从图片独立读到的该行原文，例如 "anchors":{"2":{"line":4,"text":"    int count = /*[2]*/;"}}。不要从修正版反推骨架。输出前核对图中编号、骨架与 anchors 一致，参考片段代入后与完整源码逐语句相同。
 多张代码截图可能上下半页倒序，先找到 #include 和 main 所在首页，再按声明和数据流拼接。仔细辨认每行末尾小号圈码，①②③④⑤分别为1、2、3、4、5，不能从上传首图的末尾编号开始续编。已填行尾标号题优先用以下特例：C 行尾标号题 template 保留原语句与原标号，不在语句后追加占位符。其余题型按原有占位符规则。answers 必须同时列出每个标号的原片段，if 只取括号内条件，赋值只取右值，行尾标号的 printf 单空须逐字抄录整个 printf 语句（包含原格式串、参数和分号），即使格式符与变量类型不匹配也不能提前改正，修正仅写入 references 和修正版；若同一行双空，则依次取带引号的整个格式串和逗号后的完整表达式。anchors.text 必须先独立逐字抄写该行学生原文（含真实运算符和变量名，不含占位符）。先抄 anchors，接着从 anchors 提取 answers，最后才写 references。最重要的是学生原答可以是错误代码，不要把正确写法替换进原答。references 与 answers 严格同一范围，正确空照抄原答，禁止在一个空中追加整段循环或重复输出。空外错误仅在完整修正版更正。自测必须包含程序实际打印的所有输入提示。若题目要求数组逆序，交换循环只遍历前半，原题即使写错也保留在 template。若要求判断长度 n 的奇偶，按输入的 n 本身核算，禁止把元素当成长度。数组综合题自测尽量覆盖不对称边界，如首元素最大、末元素最小、奇偶数量不同。严格保留提示文字和空格。"""
 SLOT_CONTEXT_TASK = """
+沿代码基线逐个核对行尾标号与原行，倾斜时不能按水平高度猜行；原答保留错误缩进。相邻空的参考语句分别填写，不要挤在上一空。
+自测从题意独立手算预期。逐空假设仅该空换回原答，选择能让它与修正版输出不同的合法输入，合并到现有用例中。
+优先覆盖首末元素、相等边界、排序同分和不对称计数，检查错答确实能被区分，不要用程序输出反推预期。
 在同一个填空对象中追加 contexts，按原空号给已读清且原答与参考不同的每一空写上下文分析。
 格式 "contexts":{"1":"中文分析"}，值为纯文本，引用代码用反引号。
 不限定题型。沿实际代码追踪该值从哪里来、这一空改变了什么、下一步谁使用它。用 2 句通俗中文（约 60 字）引用真实变量或函数名，解释原写法的具体影响和改法依据。
@@ -1899,6 +1902,40 @@ def _extract_code_ref_for_slot(code: str, template_lines: list[str], blank_line_
     return None
 
 
+def check_comment_rows(fill, image_id, settings):
+    """Only rebind complete ordered lines; never change the student's program."""
+    from app.services.images import numbered_comment_rows
+    if fill.language != "c" or fill.problem or fill.numbers != fill.answers.keys() or fill.uncertain:
+        return fill
+    blanks = template_blanks(fill.template, "c")
+    lines = fill.template.splitlines()
+    if ([b.id for b in blanks] != list(range(1, len(blanks)+1))
+            or any(lines[b.line-1].strip() != f"/*[{b.id}]*/" or "\n" in fill.answers[b.id]
+                   for b in blanks)):
+        return fill
+    rows = numbered_comment_rows(image_id, settings, len(blanks), len(lines))
+    if not rows or rows == [b.line for b in blanks]:
+        return fill
+    old = {b.line: b.id for b in blanks}
+    if any(abs(a-b) > 1 for a,b in zip(rows, old)) or not set(rows) & old.keys():
+        return fill
+    if any(fill.references.get(old[i]) != fill.answers[old[i]] for i in old.keys()-set(rows)):
+        return replace(fill, problem="图片行尾标记与原答行号冲突，请核对空号。")
+    source, _ = filled_source(fill.template, blanks, fill.answers)
+    lines = source.splitlines()
+    answers, refs, contexts = {}, {}, {}
+    for n, row in enumerate(rows, 1):
+        line = lines[row-1]
+        if not line.strip() or line.lstrip().startswith(("#", "//", "/*")):
+            return fill
+        answers[n] = line.lstrip()
+        refs[n] = fill.references.get(old.get(row), answers[n])
+        if str(old.get(row)) in fill.contexts:
+            contexts[str(n)] = fill.contexts[str(old[row])]
+        lines[row-1] = line[:len(line)-len(line.lstrip())] + f"/*[{n}]*/"
+    return replace(fill, template="\n".join(lines), answers=answers, references=refs, contexts=contexts)
+
+
 def _align_statements(fill, code):
     """Align reference ranges without rewriting student answers."""
     refs = fill.references.copy()
@@ -1958,6 +1995,18 @@ def _align_statements(fill, code):
                         refs[key] = "(sum + a[0]) / 10.0"
             if answer.startswith('"') and "%.2f" in answer and answer in code:
                 refs[key] = answer
+    # A formatter may put two successive assignments on one line.
+    for n in answers:
+        if refs.get(n+1) == "}" and refs.get(n, "").startswith(answers[n]) and answers[n].endswith(";"):
+            rest = refs[n][len(answers[n]):].strip()
+            target = re.match(r"\w+", answers.get(n+1, ""))
+            if (target and re.fullmatch(r"\w+(?:\+\+|--);", rest) and target[0] == rest[:-3] and
+                    re.search(rf"/\*\[{n}\]\*/\s*/\*\[{n+1}\]\*/\s*}}", fill.template)):
+                trial = {**refs, n: answers[n], n+1: rest}
+                if fill.numbers <= trial.keys():
+                    rebuilt, _ = filled_source(fill.template, template_blanks(fill.template, "c"), trial)
+                    if _same_solution(rebuilt, code, "c"):
+                        refs = trial
     return replace(fill, template="\n".join(lines), answers=answers, references=refs)
 
 
@@ -2008,6 +2057,22 @@ def _align_python_statements(fill: PhotoFill, code: str) -> PhotoFill:
                         lines[blank.line - 1] = marker
                         answers[key] = indent + answer
                         refs[key] = code_indent + ref_body
+    # Recover a copied assignment only if this single change restores the entire solution.
+    for n, answer in answers.items():
+        lhs = re.match(r"\s*([A-Za-z_]\w*)\s*=(?!=)", answer)
+        if not lhs or refs.get(n) != answer or fill.numbers != refs.keys():
+            continue
+        candidates = [cl for cl in code_lines if re.match(rf"\s*{lhs[1]}\s*=(?!=)", cl)]
+        if len(candidates) == 1:
+            candidate = _strip_python_comment_preserving_strings(candidates[0]).strip()
+            if candidate != answer.strip():
+                template = "\n".join(lines)
+                trial, _ = filled_source(template, template_blanks(template, "python"), {**refs, n: candidate})
+                try:
+                    if _same_solution(trial, code, "python"):
+                        refs[n] = candidate
+                except (SyntaxError, tokenize.TokenError):
+                    continue
     return replace(fill, template="\n".join(lines), answers=answers, references=refs)
 
 
@@ -2149,6 +2214,20 @@ def same_c_video_program(reference: str, delivered: str, test: PythonTest) -> bo
     expected, actual = (source_tokens(src, "c") for src in (reference, delivered))
     if _normalize_c_nonsemantic(expected) == _normalize_c_nonsemantic(actual):
         return True
+    # A single checked integer read is equivalent only for fully supplied decimal inputs.
+    if (test.cases and expected.count("scanf") == actual.count("scanf") == 1
+            and expected == _unwrap_input_checks(actual)
+            and not set(expected).intersection({"getchar", "fgets", "getc", "fscanf", "stdin"})):
+        start = expected.index("scanf")
+        fmt = expected[start+2] if start+2 < len(expected) else ""
+        main = expected.index("main") if "main" in expected else start
+        if (main < start and expected.count("main") == 1 and
+                not {"for", "while", "do", "goto"}.intersection(expected[main:start]) and
+                re.fullmatch(r'"%d(?: +%d)*"', fmt) and all(
+                len(case.stdin.split()) == fmt.count("%d")
+                and all(re.fullmatch(r"[+-]?[0-9]{1,9}", v) for v in case.stdin.split())
+                for case in test.cases)):
+            return True
     # For n followed by exactly n integers, scanf failure and n < 1 cannot
     # fire. Do not extend this equivalence to arbitrary guards or input types.
     if not test.cases or expected.count("scanf") != 2 or actual.count("scanf") != 2:
@@ -2334,7 +2413,7 @@ def _apply_expectation_conflict_guard(report: dict, corrected: PythonCheck, test
 
 def verify_photo_fill(settings: Settings, fill: PhotoFill, test: PythonTest,
                       run_corrected: Callable[[PythonTest], PythonCheck], task: str, *, video_reply="",
-                      budget_used: int = 0, verifier_meta: dict | None = None
+                      budget_used: int = 0, verifier_meta: dict | None = None, delivered_reply=""
                       ) -> tuple[PythonCheck, list[tuple[str, str]]]:
     if fill.blocked or (not fill.answers and not fill.uncertain):
         return run_corrected(test), pending_review(fill)
@@ -2379,18 +2458,18 @@ def verify_photo_fill(settings: Settings, fill: PhotoFill, test: PythonTest,
     precomputed_corrected = None
     corrected = None
     result = None
-    # Two or three C video reversions fit when the verified delivery is also
+    # Two or three C reversions fit when the verified delivery is also
     # the reference baseline. Never assume the assembled code was executed.
-    video_multi = (video_reply and fill.language == "c" and not prepare and analysis_budget >= 4
-                   and 2 <= sum(fill.answers.get(n) != ref for n, ref in references.items()) <= 3)
-    if (((fill.language == "python" and not fill.problem) or video_multi) and not incomplete
+    c_multi = ((video_reply or delivered_reply) and fill.language == "c" and not prepare and analysis_budget >= 4
+               and 2 <= sum(fill.answers.get(n) != ref for n, ref in references.items()) <= 3)
+    if (((fill.language == "python" and not fill.problem) or c_multi) and not incomplete
             and fill.numbers <= references.keys()):
         corrected_start = perf_counter()
         corrected = run_corrected(test)
         result = trial_summary("修正版（同一组用例）", corrected, corrected_start, 0)
         try:
-            if video_multi:
-                _, ref_src = parse_generated_code_or_infer(video_reply)
+            if c_multi:
+                _, ref_src = parse_generated_code_or_infer(video_reply or delivered_reply)
             else:
                 ref_src, _ = filled_source(template, template_blanks(template, "python"), references)
             precomputed_corrected = (ref_src, corrected)

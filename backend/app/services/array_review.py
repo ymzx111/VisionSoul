@@ -388,3 +388,68 @@ def review_array_reply(reply, test, fill):
     payload = json.dumps([c.model_dump() for c in updated], ensure_ascii=False)
     reply = reply[:cases.start("code")] + payload + "\n" + reply[cases.end("code"):]
     return reply.replace(source["code"], code, 1), test
+
+def review_boundary_cases(reply, test, fill):
+    """Only use model cases with a recognized task and independently calculable output."""
+    if not fill or not test.cases or test.approved_file or any(
+            c.expected_source not in (None, "model") for c in test.cases):
+        return reply, test
+    task = (parse_task_checklist(reply) or {}).get("计算与统计口径", "")
+    block = next((b for b in FENCE_BLOCK.finditer(reply) if b["language"] == "visionsoul-cases"), None)
+    if not block:
+        return reply, test
+    cases = list(test.cases)
+    extra = None
+    if fill.language == "c" and ("去重" in task or "二分查找" in task):
+        search = "二分查找" in task
+        for c in cases:
+            parts = c.stdin.split()
+            if not parts or not all(re.fullmatch(r"-?[0-9]{1,8}", p) for p in parts):
+                return reply, test
+            n = int(parts[0])
+            values = list(map(int, parts[2 if search else 1:]))
+            if n != len(values) or n < 2 or sorted(values) != values:
+                return reply, test
+            if search:
+                target = int(parts[1])
+                if len(set(values)) != n:
+                    return reply, test
+                fmt = re.fullmatch(r"(下标[:：] *)-?\d+(\n?)", c.expected or "")
+                if not fmt or int((c.expected or "").removeprefix(fmt[1])) != (
+                        values.index(target) if target in values else -1):
+                    return reply, test
+                if target == values[-1]:
+                    return reply, test
+                stdin = f"{n} {values[-1]}\n" + " ".join(map(str, values)) + "\n"
+                expected = f"{fmt[1]}{n-1}{fmt[2]}"
+            else:
+                fmt = re.fullmatch(r"(个数[:：] *)\d+( +末位[:：] *)-?\d+(\n?)", c.expected or "")
+                if not fmt or c.expected != f"{fmt[1]}{len(set(values))}{fmt[2]}{values[-1]}{fmt[3]}":
+                    return reply, test
+                if values[-1] != values[-2]:
+                    return reply, test
+                values[-1] += 1
+                stdin = f"{n}\n" + " ".join(map(str, values)) + "\n"
+                expected = f"{fmt[1]}{len(set(values))}{fmt[2]}{values[-1]}{fmt[3]}"
+            if not extra and len(stdin) <= 4096:
+                extra = CaseSpec(name="本机核算·末位边界", stdin=stdin, expected=expected,
+                                 expected_source="local_verified")
+        if not extra or len(cases) >= 8:
+            return reply, test
+        cases.append(extra)
+    elif (fill.language == "python" and "首字母" in task and "不区分大小写" in task
+          and "a,e,i,o,u" in task.lower().replace(" ", "") and "单词" in task):
+        for i,c in enumerate(cases):
+            fmt = re.fullmatch(r"(元音开头[:：] *)\d+(\n?)", c.expected or "")
+            words = c.stdin.split()
+            if not fmt or not words or not all(w.isascii() and w.isalpha() for w in words):
+                return reply, test
+            count = sum(w[0].lower() in "aeiou" for w in words)
+            expected = f"{fmt[1]}{count}{fmt[2]}"
+            if expected != c.expected:
+                cases[i] = c.model_copy(update=dict(expected=expected, raw_expected=c.expected,
+                                                    expected_source="local_verified"))
+    if cases == test.cases:
+        return reply, test
+    payload = json.dumps([c.model_dump(include={"name","stdin","expected"}) for c in cases], ensure_ascii=False)
+    return reply[:block.start("code")] + payload + "\n" + reply[block.end("code"):], test.model_copy(update={"cases":cases})
