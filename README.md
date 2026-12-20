@@ -1,5 +1,6 @@
 # VisionSoul
 
+**日常启动**　环境配置好后，双击桌面 VisionSoul 或根目录里的 `VisionSoul.cmd`，自动打开 [本机工作台](http://127.0.0.1:8765/app/)。
 VisionSoul 是面向编程学习的本机工作台。上传题目照片或 30 秒内的短视频，工作台读题、生成 Python 或 C 源码，在本机编辑器打开，并通过隔离沙箱显示试跑结果。需要输入数据时，可填写标准输入或授权本轮读取一个本地文件。
 
 - 视频按每秒一帧读题。12 秒以内使用长边最多 1280 像素的帧；较长视频遇到关键内容模糊时，对局部区间按半秒补抽，再选最多 4 张高清图复核。
@@ -45,12 +46,7 @@ notepad .\backend\.env
 
 在 `backend/.env` 中填写自己的 `DEEPSEEK_API_KEY`。首先验证照片或纯画面视频时，将 `AUDIO_ENABLED` 设为 `false`。如需验证视频对白，在项目根目录运行 `.\.venv\Scripts\python.exe .\backend\tools\setup_audio_model.py`，再将 `AUDIO_ENABLED` 设为 `true`。首次下载的语音权重约 480 MB，服务已启动时需在改完配置后重启。实际密钥仅填在本机 `.env` 中，仓库提供字段模板。
 
-保存配置后执行：
-
-```powershell
-Set-Location .\backend
-..\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8765
-```
+保存配置后，在项目根目录运行 `.\VisionSoul.cmd`。
 
 浏览器打开 [本机工作台](http://127.0.0.1:8765/app/)。顶部显示「DeepSeek Flash · 已配置」表示本机已填写密钥。可用 [健康接口](http://127.0.0.1:8765/health) 确认后端已启动。结束时在启动终端按 `Ctrl+C`。
 
@@ -147,13 +143,13 @@ VisionSoul 是一个本机编程工作台，可以从题目照片或短视频生
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r .\backend\requirements.txt
 Set-Location .\backend
-..\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
+..\.venv\Scripts\python.exe -m uvicorn app.main:app --port 8765 --reload
 ```
 
-打开 http://127.0.0.1:8000/docs，展开 `POST /api/images`，点击 **试用接口**，选择图片后点击 **发送请求**。
+打开 http://127.0.0.1:8765/docs，展开 `POST /api/images`，点击 **试用接口**，选择图片后点击 **发送请求**。
 成功时返回 HTTP 201，包含 `image_id`、`url`、实际保存大小和宽高。把返回的 `url` 接在服务地址后，即可预览图片。
 
-例如返回 `/api/images/某个图片标识`，则访问 `http://127.0.0.1:8000/api/images/某个图片标识`。
+例如返回 `/api/images/某个图片标识`，则访问 `http://127.0.0.1:8765/api/images/某个图片标识`。
 终端按 `Ctrl+C` 停止服务。
 
 ## 7. 图片模块约定
@@ -275,16 +271,9 @@ npm test
 
 ## 12. Windows 日常启动、关闭和上传权限
 
-日常推荐在 PyCharm 的项目终端中启动后端：
-
-```powershell
-Set-Location G:\VisionSoul\backend
-..\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8765
-```
-
-看到 `Uvicorn running` 后，打开 http://127.0.0.1:8765/app/。
+双击桌面 VisionSoul 或根目录的 `VisionSoul.cmd`。重复启动将复用同目录的日常服务。若 8765 已被其他进程占用，请先检查旧服务，启动器不会自动切换端口。测试工作台只供隔离验收，日常无需启动。
 运行期间保留该终端；结束使用时，在运行服务的终端按 `Ctrl+C`，等待命令提示符恢复，再关闭网页。
-仅关闭浏览器标签页不会自动停止后端。下次使用需要重新启动后端。
+仅关闭浏览器不会停止服务，再次双击图标可重新打开工作台。
 
 若选图后可以看到本地预览，但上传提示保存失败，应查看后端日志。
 当日志为 `PermissionError: [Errno 13] Permission denied`，且位置在 `backend/storage/images/` 时，说明当前服务进程没有图片保存目录的写入权限。
@@ -565,9 +554,7 @@ API：`GET /api/videos/{video_id}/audio` 返回原始、当前对白及版本；
 
 ## 28. 桌面入口（P028）
 
-本机桌面已创建“VisionSoul”快捷方式。先在PyCharm终端启动后端，再双击桌面图标，Edge以应用窗口模式打开工作台。终端保持运行，按Ctrl+C停止服务；关闭工作台窗口不等同于关闭后端。此入口沿用现有本机网页服务，没有新增自启动服务或模型请求。
-
-快捷方式删除后，可在项目根目录执行 `.\tools\create_desktop_shortcut.ps1` 重新生成。脚本优先查找Edge、其次Chrome，使用系统实际桌面路径；同名入口内容不同则保留原文件并提示。实际参数为`--app=http://127.0.0.1:8000/app/`，图标沿用浏览器图标。本轮已验证快捷方式生成与目标/参数回读，未启动窗口作视觉验收。
+在项目根目录执行 `.\tools\create_desktop_shortcut.ps1` 可创建或更新桌面 VisionSoul 快捷方式。它和直接双击 `VisionSoul.cmd` 使用同一入口。
 
 ## 29. 图片与视频统一入口（P029）
 

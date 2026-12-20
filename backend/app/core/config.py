@@ -36,7 +36,7 @@ class Settings(BaseSettings):
 
     # ---- 启动参数（记录用；实际监听地址以启动命令为准）----
     host: str = "127.0.0.1"
-    port: int = 8000
+    port: int = 8765
 
     # 默认位置锚定 backend，避免在不同目录启动时把图片存到不同位置。
     image_storage_dir: Path = Path(__file__).resolve().parents[2] / "storage" / "images"

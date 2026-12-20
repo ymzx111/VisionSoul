@@ -50,11 +50,7 @@ VisionSoul 是面向编程学习的 Windows 本机工作台（React/Vite + FastA
     3. **极简错题卡片与整题讲解美化（`fill_presentation.py`、`fill_review.py`、`python_result_window.py`）**：桌面窗优先极简卡片，去掉沙箱过程噪音，过滤“原答==参考”的未验证废卡片，将「已定位单空」改为 **「逻辑错」**；通用支持**原答展示整行语句 + 修改建议自动剥离公共前后缀只展示最小差异（如 `upper → lower`）**；补齐缺分号上下文解释与对称用例告警；「整题讲解 · 三、样例执行过程推演」改为清晰分行格式。
     4. **协同规则对齐（`GEMINI.md`、`.antigravityrules`、`~/.codex/config.toml`）**：补齐额度安全红线、Codex 默认 `gpt-6.3-astra` / `medium` 与前台可视化运行要求。
 - **未跟踪项（保持原样，勿提交勿清理）**：`is and companion conversations`、`材料提交/`。
-- **环境与启动注意**：桌面快捷方式指向 `http://127.0.0.1:8000/app/`（仅开浏览器，不自动启后端）。**后端须在本机桌面 PowerShell（或 PyCharm 终端）中启动**，否则受 Antigravity 后台 UI 隔离限制会导致 Visual Studio 与 Tk 沙箱窗隐藏在后台：
-  ```powershell
-  Set-Location 'G:\VisionSoul\backend'
-  ..\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
-  ```
+- **环境与启动注意**：在本机桌面双击 VisionSoul 或根目录的 `VisionSoul.cmd`，自动打开 http://127.0.0.1:8765/app/ 。保留启动终端，确保 Visual Studio 与 Tk 沙箱窗口可见。
 
 ## 早期已完成能力摘要（P129–P131）
 
