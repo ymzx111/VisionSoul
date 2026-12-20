@@ -162,4 +162,4 @@ $env:MISTAKE_PROFILE = "test"
 
 - [AI 辅助开发记录](prompts/)与 [Git 提交历史](https://github.com/ymzx111/VisionSoul/commits/master/)可交叉查看。
 - [个人错题归并](prompts/P220_冻结与同题归并.md) · [视频骨架复用](prompts/P240_视频复用图片原码骨架.md) · [一键安装与离线演示](prompts/P244_比赛一键启动与离线复现专项.md)
-- [历史开发记录与旧版手动指南](docs/历史开发记录.md) · [开发便签](开发便签.md) · [第三方组件与数据去向](docs/第三方模型与数据使用说明.md)
+- [Gemini 专项验收报告](docs/验收报告/README.md) · [历史开发记录与旧版手动指南](docs/历史开发记录.md) · [开发便签](开发便签.md) · [第三方组件与数据去向](docs/第三方模型与数据使用说明.md)

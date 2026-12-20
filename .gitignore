@@ -47,3 +47,29 @@ build/
 
 # Locally saved AI-generated source files
 /workspace/
+
+# 本地测试轮次、运行日志与输入素材
+/benchmark_p[0-9]*/
+/manual_test_photos/
+/benchmark_c_fill/results/
+/benchmark_python_fill/results/
+/benchmark_python_fill/images/
+/benchmark_video_fill/results/
+/benchmark_video_fill/ab_detail/results/
+/benchmark_video_fill/ab_detail/frame_evidence/
+/benchmark_video_fill/frames/
+/benchmark_video_fill/videos/
+/benchmark_video_fill/p[0-9]*/
+/benchmark_video_fill/regression_p[0-9]*/
+/benchmark_*/**/logs/
+/benchmark_*/**/storage/
+/benchmark_*/**/runtime/
+/benchmark_*/**/previews/
+/benchmark_*/**/*.mp4
+/benchmark_*/**/*.sqlite3
+
+# 本机保留的比赛材料与内部交接文档
+/材料提交/
+/docs/验收报告/本地交接/
+
+# 已跟踪的基准材料继续保留，demo_samples 是随项目交付的公开样例。
