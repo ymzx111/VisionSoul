@@ -42,6 +42,11 @@ def upload_image(
         if len(file) != 1:
             raise HTTPException(status_code=400, detail='目前只支持单张图片上传')
         data = file[0].file.read(settings.upload_max_bytes + 1)
+        if settings.offline_demo_manifest:
+            import hashlib
+            from app.services.deepseek import demo_accepts_file
+            if not demo_accepts_file(settings.offline_demo_manifest, hashlib.sha256(data).hexdigest(), "explain"):
+                raise HTTPException(422, "离线演示模式仅支持 demo_samples 中的原始图片。")
         saved = save_image(data, settings)
     except ImageUploadError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc

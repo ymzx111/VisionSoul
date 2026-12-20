@@ -1,5 +1,8 @@
 """图片与聊天共用的官方 API 客户端。"""
 import base64
+import hashlib
+import json
+from pathlib import Path
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
@@ -65,7 +68,67 @@ class _Completion(BaseModel):
 
 
 def has_api_key(settings: Settings) -> bool:
+    if settings.offline_demo_manifest and settings.offline_demo_manifest.is_file():
+        return True
     return bool(settings.deepseek_api_key.get_secret_value().strip())
+
+
+def demo_accepts_file(manifest: Path, digest: str, mode: str) -> bool:
+    """仅允许清单中的完整文件，禁止用相同的一帧替代整段视频。"""
+    try:
+        samples = json.loads(manifest.read_text(encoding="utf-8"))["samples"]
+        return any(item["mode"] == mode and item["file_sha256"] == digest for item in samples)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def _offline_demo_reply(messages: list[dict], manifest_path: Path) -> ModelReply:
+    """显式离线演示回放：仅按消息中图片字节内容 SHA-256 精确匹配预存模拟响应，零外部网络请求。"""
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise DeepSeekError("离线演示清单读取失败，请检查 demo_samples/manifest.json。", 500) from exc
+
+    img_hashes: set[str] = set()
+    for msg in messages:
+        content = msg.get("content")
+        if not isinstance(content, list):
+            continue
+        for part in content:
+            if not isinstance(part, dict) or part.get("type") != "image_url":
+                continue
+            url = str((part.get("image_url") or {}).get("url") or "")
+            if ";base64," in url:
+                raw_b64 = url.split(";base64,", 1)[1]
+                try:
+                    raw = base64.b64decode(raw_b64, validate=True)
+                    img_hashes.add(hashlib.sha256(raw).hexdigest())
+                except Exception:
+                    raise DeepSeekError("离线演示素材无效。", 422)
+            else:
+                raise DeepSeekError("离线演示仅支持本地样例。", 422)
+
+    samples = manifest.get("samples") if isinstance(manifest, dict) else None
+    if isinstance(samples, list):
+        for item in samples:
+            if not isinstance(item, dict):
+                continue
+            known = set(item.get("image_sha256_list") or [])
+            if img_hashes and img_hashes <= known:
+                answer = str(item.get("simulated_reply") or "").strip()
+                if answer:
+                    return ModelReply(
+                        answer=answer,
+                        model="offline-demo-replay",
+                        usage=TokenUsage(prompt_tokens=0, completion_tokens=0, total_tokens=0),
+                        truncated=False,
+                    )
+
+    raise DeepSeekError(
+        "当前处于离线演示模式（未连接外网），仅支持 demo_samples/ 中已校验的预置样例。"
+        "当前上传文件与预置样例内容哈希不匹配；如需分析其他题目，请在 backend/.env 配置 DEEPSEEK_API_KEY 并使用 VisionSoul.cmd 启动在线模式。",
+        422,
+    )
 
 
 def image_part(image_id: str, settings: Settings, *, code_reading: bool = False, high_detail: bool = False) -> dict:
@@ -105,6 +168,8 @@ class DeepSeekClient:
 
     def complete(self, messages: list[dict], *, json_mode: bool = False,
                  max_tokens: int | None = None) -> ModelReply:
+        if self.settings.offline_demo_manifest:
+            return _offline_demo_reply(messages, self.settings.offline_demo_manifest)
         if not has_api_key(self.settings):
             raise DeepSeekError("尚未配置 DeepSeek API Key，请在 backend/.env 中填写后重启服务。", 503)
         key = self.settings.deepseek_api_key.get_secret_value().strip()

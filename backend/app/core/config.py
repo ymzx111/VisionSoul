@@ -57,6 +57,7 @@ class Settings(BaseSettings):
 
     # 密钥只由后端读取，不加入任何接口响应。
     deepseek_api_key: SecretStr = SecretStr("")
+    offline_demo_manifest: Path | None = None
     deepseek_model: Literal["deepseek-flash"] = "deepseek-flash"
     deepseek_image_detail: Literal["low", "high"] = "low"
     deepseek_max_tokens: int = Field(default=512, ge=32, le=2048)

@@ -359,6 +359,13 @@ def send_message(body: SendMessage, request: Request, service: Annotated[ChatSer
 
 
 def deliver_message(body: SendMessage, request: Request, service: ChatService) -> dict:
+    if service.settings.offline_demo_manifest:
+        photos = set(body.image_ids)
+        if body.image_id:
+            photos.add(body.image_id)
+        if not ((body.space == "work" and body.video_id and not photos)
+                or (body.space == "explain" and len(photos) == 1 and not body.video_id)):
+            raise HTTPException(422, "离线演示请在做题模式上传样例视频，或在讲解模式上传单张样例图片。")
     explain = body.space == "explain"
     local_delivery = ((explain or (body.open_in_ide and body.space == "work")) and is_local_browser(request)
                       and not body.inspect_video and not body.debug_code)

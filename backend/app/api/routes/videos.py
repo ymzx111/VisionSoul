@@ -83,6 +83,13 @@ def safe_error(error):
 def upload(file: Annotated[UploadFile, File(description="H.264/H.265 MP4，不超过30秒、50 MB；每1秒采样并补末帧，最多31次；H.265 在本机生成兼容预览。")],
            service: Annotated[VideoService, Depends(get_video_service)]):
     try:
+        if service.settings.offline_demo_manifest:
+            import hashlib
+            from app.services.deepseek import demo_accepts_file
+            digest = hashlib.file_digest(file.file, "sha256").hexdigest()
+            file.file.seek(0)
+            if not demo_accepts_file(service.settings.offline_demo_manifest, digest, "solve"):
+                raise HTTPException(422, "离线演示模式仅支持 demo_samples 中的原始视频。")
         return service.upload(file.file)
     except (VideoError, DeepSeekError, OSError) as exc:
         raise safe_error(exc) from exc
