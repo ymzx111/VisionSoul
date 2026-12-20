@@ -2,7 +2,6 @@ import { createRoot } from 'react-dom/client';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { createMediaWorkflow } from './media-workflow.mjs';
 import MediaWorkspace from './MediaWorkspace.jsx';
-import FillAnalysisPanel from './FillAnalysisPanel.jsx';
 import BillingBadge from './BillingBadge.jsx';
 import ReviewPreview from './ReviewPreview.jsx';
 import './style.css';
@@ -24,10 +23,6 @@ function ExplanationWorkspace({ active }) {
   }, [workflow]);
   return <div className="workspace-mode" hidden={!active}>
     <MediaWorkspace workflow={workflow} state={state} draft={draft} setDraft={setDraft} active={active}/>
-    <details className="panel local-fill-review">
-      <summary>已有模板本机复验（0 次模型调用）</summary>
-      <FillAnalysisPanel localOnly mediaBusy={workflow.busy()} />
-    </details>
   </div>;
 }
 

@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { IMAGE_ACCEPT } from './media-workflow.mjs';
+import { IMAGE_ACCEPT, mediaBubbleText } from './media-workflow.mjs';
 import { MAX_CHAT_IMAGES } from './workflow.mjs';
 import WrongReview from './WrongReview.jsx';
 
@@ -266,7 +266,7 @@ export default function MediaChatPanel({ workflow, state, draft, setDraft, activ
             ? item.content.replace(/^[ \t]*\[需确认题意\][ \t]*\r?\n?/m, '')
               .split(/\r?\n[ \t]*(?:\[(?:语言|文件名|需要数据文件|输出文件)|`{3,})/)[0].trim()
             : teaching?.text ?? (!companion && item.role === 'assistant' && (workMedia || delivered) && (!source || delivered)
-              ? withoutDeliveredSource(item.content, delivered) : item.content);
+              ? withoutDeliveredSource(item.content, delivered) : companion ? item.content : mediaBubbleText(item));
           return <article key={item.id} ref={current && item.role === 'assistant' ? latestReply : null}
             className={`chat-message ${item.role === 'user' ? 'from-user' : 'from-companion'}`}>
           <span className="chat-author">{item.role === 'user' ? '你' : chat.persona.name}{item.id === 'pending' ? ' · 正在发送' : ''}</span>

@@ -168,3 +168,19 @@ test('work programming requests open the IDE for photos, videos and written prob
   assert.deepEqual(calls[1].python_test, { stdin: '21', expected: '42' });
   assert.equal(calls[4].python_test, undefined);
 });
+
+for (const media of [{ image_id: '1'.repeat(32) }, { image_ids: ['2'.repeat(32), '3'.repeat(32)] }, { video_id: '4'.repeat(64) }]) {
+  test('讲解重开不自动带入旧素材，手动选历史仍能恢复 ' + Object.keys(media)[0], async () => {
+    const api = harness(), storage = memory({ 'visionsoul.explain.current-conversation': explainId });
+    api.rows.set(explainId, { id: explainId, space: 'explain', messages: [], ...media });
+    const chat = createChatWorkflow({ ...api, storage, mode: 'media', space: 'explain' });
+    await chat.initialize();
+    assert.equal(chat.getState().conversationId, null);
+    assert.equal(chat.getState().loading, false);
+    assert.equal(chat.getState().recent[0].id, explainId);
+    await chat.loadConversation(explainId);
+    assert.equal(chat.getState().conversationId, explainId);
+    assert.equal(chat.getState().videoId, media.video_id || null);
+    assert.deepEqual(chat.getState().imageIds, media.image_ids || (media.image_id ? [media.image_id] : []));
+  });
+}

@@ -85,6 +85,8 @@ export function createChatWorkflow({ fetcher = globalThis.fetch, storage = brows
       if (saved && ID.test(saved)) {
         try {
           const data = await read(fetcher, scoped(`/api/chat/conversations/${saved}`), { signal: controller.signal });
+          // Only explicit history selection should attach old media to a new explanation.
+          if (explain && mode === 'media' && (data.video_id || data.image_id || imagesOf(data).length)) return;
           if (current === epoch && !disposed) applyConversation(data);
         } catch (error) {
           if ([404, 409].includes(error.status)) remember(null); else throw error;

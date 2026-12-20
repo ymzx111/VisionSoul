@@ -2,6 +2,18 @@ import { createImageWorkflow, IMAGE_LIMIT_MESSAGE, MAX_CHAT_IMAGES, uploadImage,
 import { createVideoWorkflow } from './video-workflow.mjs';
 import { createChatWorkflow } from './chat-workflow.mjs';
 
+const DEFAULT_IMAGE = '请分析这张图片。如果是条件明确、要求编写完整程序的题目，请解题并交付可运行源码；其他图片请说明主要内容和可见细节。';
+const DEFAULT_GROUP = '请按上传顺序结合这组图片分析。若是编程题，请按照片中的条件交付完整程序。';
+// Keep the request and stored history intact. Only shorten automatic media captions.
+export function mediaBubbleText(item) {
+  if (item.role === 'user') {
+    const image = item.image_id || item.image_ids?.length;
+    if ((image && [DEFAULT_IMAGE, DEFAULT_GROUP, '分析图片', '分析这张图片', '分析这些图片', '请结合补充图片继续分析'].includes(item.content))
+        || (item.video_id && item.content === '分析这段视频')) return '请分析这个问题';
+  }
+  return item.content;
+}
+
 export const VIDEO_DURATION_MESSAGE = '超过视频时长上限，上限为30秒';
 export const IMAGE_ACCEPT = 'image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp';
 export const VIDEO_ACCEPT = 'video/mp4,.mp4';
@@ -154,9 +166,9 @@ export function createMediaWorkflow({ fetcher = globalThis.fetch, storage = glob
     if (!content && !current.conversationId) {
       if (debugCode) content = '请结合视频中的源码和终端错误，给出有依据的可能原因与修改步骤。';
       else if (inspectVideo) content = '请概括视频画面与对白，分别说明能确认和不确定的内容。';
-      else if (mainImages.length > 1) content = '请按上传顺序结合这组图片分析。若是编程题，请按照片中的条件交付完整程序。';
+      else if (mainImages.length > 1) content = DEFAULT_GROUP;
       else if (imageId) content = space === 'work' || space === 'explain'
-        ? '请分析这张图片。如果是条件明确、要求编写完整程序的题目，请解题并交付可运行源码；其他图片请说明主要内容和可见细节。'
+        ? DEFAULT_IMAGE
         : '请说明这张图片的主要内容和可见细节。';
     }
     const sent = await chat.send(content, imageId, { videoId, imageIds, imageCount: imageIds.length || (imageId ? 1 : 0),

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMediaWorkflow } from './media-workflow.mjs';
+import { createMediaWorkflow, mediaBubbleText } from './media-workflow.mjs';
 
 const imageId='1'.repeat(32),videoId='a'.repeat(64),conversationId='b'.repeat(32);
 const image=()=>new File(['image'],'photo.png',{type:'image/png'});
@@ -121,4 +121,19 @@ for(const kind of ['Image','Video'])test(`old ${kind} topic restores from prior 
   assert.equal(w.getState().kind,kind.toLowerCase());assert.equal(setupResult.messages().length,0);
   if(kind==='Image')assert.equal(w.getState().restoredImageId,imageId);else assert.equal(w.getState().video.video.video_id,videoId);
   w.dispose();
+});
+
+test('默认素材提问只缩短气泡，不改原文、文字消息和自定义问题', () => {
+  const question = '请分析这个问题';
+  for (const media of [
+    { image_id: imageId, content: '请分析这张图片。如果是条件明确、要求编写完整程序的题目，请解题并交付可运行源码；其他图片请说明主要内容和可见细节。' },
+    { image_ids: [imageId, '2'.repeat(32)], content: '请按上传顺序结合这组图片分析。若是编程题，请按照片中的条件交付完整程序。' },
+    { video_id: videoId, content: '分析这段视频' },
+  ]) {
+    const item = Object.freeze({ role: 'user', ...media });
+    assert.equal(mediaBubbleText(item), question);
+    assert.equal(mediaBubbleText({ ...item, content: '讲讲第3空' }), '讲讲第3空');
+    assert.equal(mediaBubbleText({ ...item, role: 'assistant' }), media.content);
+    assert.equal(mediaBubbleText({ role: 'user', content: media.content }), media.content);
+  }
 });
