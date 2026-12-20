@@ -57,11 +57,8 @@ VIDEO_FILL_TASK = """
 本轮已启用图片填空约定，视频中的 C/Python 行尾标号题属于完整交付，禁止以 [讲解不适用] 退回。结构化 fill 放根对象。
 录屏讲解：按时间、缩进和相邻帧重叠内容拼成一道题，重复行只保留一次。按注释确定目标，不要用错误代码推测题意。
 视频根对象使用 observations、summary、reply，保留需要的音频依据，不写 comparison。只有填空题另加根字段 fill（对象，不是字符串），
-含 language(c/python)、template、answers、references、uncertain。即使行尾标空已填满也必须写 fill。
-先在 observations 的 description 逐空记录画面原文，格式为 空1原答：`片段`，frame_index 指向最清晰的画面。按空号逐字复制到 answers，核对大小写、数字后缀、比较方向，不根据错空数推测。先锁定学生原答，随后独立解题，references 和 contexts 不得改写原答。
-template 逐字保留空外代码，行尾标号仅把所填片段换成 /*[1]*/（Python 用 ___1___），
-包含写错的运算符和变量。if 只取括号内条件，赋值只取右值，printf 只取最后变量。references 只写同范围可直接替换的源码，禁止附带说明或后续语句。
-空白题用 /*[1]*/ 或 ___1___ 占位，answers 留空。uncertain 仅列读不清的编号。概览读不清时按视频规则给出时间段复核。
+含 language(c/python)、visible_ids（实见编号数字数组）、references、uncertain。先在 observations 逐空记录画面原文，格式为 空1原答：`片段`，frame_index 指向最清晰的画面。不根据错空数猜测，不用修正版补原答。
+已作答的行尾单号题使用 raw_source，按滚动顺序拼接学生原程序，逐行保留原始缩进、错误代码和行尾编号，重复帧不要重复抄行。观察记录和 references 都用对应整行代码（不含编号注释）。空白、行内挖空、同行多空用 template 和 answers。uncertain 仅列读不清的编号。
 视频讲解的题意核对六个中文字段放在根对象 checklist 中，由系统生成 [题意核对] 行。reply 输出文件名、完整修正版源码、自测和四段讲解，不要在 reply 嵌入 fill 或清单。
 修正版须修正空外错误。自测包含所有提示和换行，使用含零、正负混合且统计数不对称的合法样例，按题意独立计算预期。
 """
@@ -208,6 +205,28 @@ def _video_checklist(reply, checklist, *, fill_delivery=False):
             return line + "\n" + rest
         return reply
     return line + "\n" + reply
+
+
+def _video_raw_answers(fill):
+    """Expose the photo parser's original lines to video cross-frame checks."""
+    from app.services.photo_fill import parse_photo_fill
+
+    # Python already checks indentation against frames before extracting answers.
+    if fill.get("language") != "c":
+        return fill
+    raw = fill.get("raw_source")
+    if isinstance(raw, list) and all(isinstance(line, str) for line in raw):
+        raw = "\n".join(raw)
+    if not isinstance(raw, str) or not raw or fill.get("answers") or fill.get("template"):
+        return fill
+    fill = dict(fill, raw_source=raw)
+    try:
+        draft = parse_photo_fill(json.dumps(fill, ensure_ascii=False), video=True)
+    except (ValueError, RecursionError):
+        return fill
+    if draft.problem or not draft.answers:
+        return fill
+    return dict(fill, answers={str(n): text for n, text in draft.answers.items()})
 
 
 def _video_slot_check(fill, observations, prior=None, previous=None):
@@ -1021,7 +1040,7 @@ def _explain_delivery_profile(reply_text: str, question: str, *, allow_followup:
         allow_missing_comment=True,
     )
     reply_only = explanation_reply_only(reply_text, allow_followup=allow_followup)
-    _, draft, detected = extract_photo_fill(reply_text)
+    _, draft, detected = extract_photo_fill(reply_text, video=True)
     fill_usable = bool(draft is not None and not draft.blocked)
     fill_clean = bool(fill_usable and not draft.problem and not draft.uncertain)
     confirmed_slots = (
@@ -1043,9 +1062,9 @@ def _explain_delivery_profile(reply_text: str, question: str, *, allow_followup:
 def _unverified_video_reply(reply, confirmed=None, reviewed=""):
     """Keep the solution without grading a transcription awaiting review."""
     from app.services.photo_fill import extract_photo_fill
-    cleaned, draft, detected = extract_photo_fill(reply)
+    cleaned, draft, detected = extract_photo_fill(reply, video=True)
     if detected and draft and not draft.problem and confirmed:
-        _, newer, _ = extract_photo_fill(reviewed)
+        _, newer, _ = extract_photo_fill(reviewed, video=True)
         safe = {n for n, value in confirmed.items() if draft.answers.get(n) == value and n not in draft.uncertain}
         if reviewed:
             safe = {n for n in safe if newer and not newer.problem and newer.language == draft.language
@@ -1386,14 +1405,11 @@ class VideoService:
                               json.dumps(prior_answers, ensure_ascii=False)})
             parts.append({"type": "text", "text":
                 '录屏若有填空标号，请务必在 reply 之前先给出根对象中的 "fill":'
-                '{"language":"c","template":"学生原程序，仅填空处用对应编号占位","answers":{"1":"逐字复制观察记录中的学生片段"},'
-                '"references":{"1":"修正片段"},"uncertain":[]}。覆盖每个空，不能把原答改对或省略。'
-                'C 模板严格用 /*[编号]*/ 替换原答，若外层已有 if(...)，原答与参考均只写括号内表达式。'
-                '行尾标号的赋值只取等号右侧表达式，printf只取末个变量，分号留在模板。只有整句占空时才连同可见分号抄录。'
-                '观察记录和 answers 使用同一片段。占位符替换片段，不能追加在完整语句后。'
-                'C 逐空观察抄整行，保留指针星号、复合赋值等号和数组右括号。赋值左侧和运算符已在模板时只填右值；禁止在行尾注释内放占位符。先独立清点全部实见标号填入 fill.visible_ids，按画面原号填写，不因漏行重编号。核对数字1与小写字母l。'
-                'Python 行尾标号已作答时改用 fill.raw_source 逐行数组代替 template，逐字保留每个 # 填空题① 等原标号及错误缩进。'
-                'Python 原码模式省略 answers，references 按原空号写完整语句，保留缩进、变量和冒号。'
+                '已作答行尾单号题用 {"language":"c","visible_ids":[1],"raw_source":["原始代码 // 填空题①"],'
+                '"references":{"1":"修正后的整行代码"},"uncertain":[]}。Python 保留 # 填空题① 和原始缩进。'
+                '保留所有空外代码和原标号，每个编号只出现一次。不要另写 template 和 answers，由本机从原码提取。'
+                '仅空白、行内挖空或同行多空改用 template，按范围以 /*[1]*/ 或 ___1___ 替换原答，'
+                'answers 和 references 均只写同范围片段，空白处省略原答，保留空外运算符和分号。'
                 '逐行比较块头与下一行左边界，若与 else: 同列也要照抄，不能补缩进。编号键必须用双引号。'
                 'Python 的 reply 在完整源码后紧跟 ```visionsoul-cases 代码块，内含 JSON 数组，每项 name、stdin、expected 均为字符串。'
                 '题意清单用根字段 checklist 对象（输入来源与字段、字段分隔符、输入样例结构、异常与边界规则、计算与统计口径、输出格式要求），reply 内不重复写 [题意核对]。输入样例结构写“题干：”加具体结构，分隔符只填实际名称。'
@@ -1402,7 +1418,7 @@ class VideoService:
                 'C 填空题 reply 源码只代入 references，原答保留在 fill。标准输入必附 visionsoul-cases，按题意独立计算 expected，单个整数的字段分隔符写空白。'
                 'contexts各键之间用逗号。计数器每命中一次加一，核对修正版更新方向；填空行若包含赋值运算符，应把运算符纳入空位。'
                 '条件空若保留两侧操作数，原答和参考均只写运算符。带标号的复合赋值整句设空，保留原运算符。自测逐字符、逐元素核算，确认最值和输出顺序。'
-                '逐字核对题头列举的输出项顺序，按该顺序逐行计算，禁止根据错答倒推或调换题意。行尾标号对应的原语句与 answers 必须相符。'
+                '逐字核对题头列举的输出项顺序，按该顺序逐行计算，禁止根据错答倒推或调换题意。行尾标号对应的原语句与观察记录必须相符。'
                 '禁止在 reply 中写 [图片填空] 或嵌套 JSON 骨架。template 可用逐行字符串数组，保留引号和转义。'
                 'fill 内增加 "contexts":{"1":"中文上下文分析"}，不嵌套数组或对象。严格输出单个合法 JSON，'
                 '字符串内双引号、反斜线必须转义，检查 contexts 和 fill 闭合后再写 reply。'
@@ -1459,6 +1475,7 @@ class VideoService:
                             if not short_video:
                                 fill = _bind_scrolling_c_slots(fill, raw.get("observations"), raw["reply"])
                             fill = _align_video_conditions(fill, raw["reply"])
+                            fill = _video_raw_answers(fill)
                             fill, conflicts = _video_slot_check(fill, raw.get("observations"), prior_answers,
                                                                 previous if fill.get("language") == "c" else None)
                             fill = _expand_video_updates(fill, raw["reply"])
@@ -1521,7 +1538,7 @@ class VideoService:
             def needs_fill_review(content):
                 confirmed.clear()
                 from app.services.photo_fill import extract_photo_fill, looks_like_missing_photo_fill
-                _, draft, detected = extract_photo_fill(content.reply)
+                _, draft, detected = extract_photo_fill(content.reply, video=True)
                 if draft and not draft.blocked and (suspect := _suspect_video_slots(draft)):
                     confirmed.update({n: a for n, a in draft.answers.items() if n not in suspect})
                     for obs in content.observations:

@@ -1466,7 +1466,32 @@ def _raw_python_slots(data: dict, source: str) -> str:
     return source
 
 
-def parse_photo_fill(payload: str) -> PhotoFill:
+def _restore_video_slots(template, language, data):
+    """Recover omitted placeholders only from uniquely located student code."""
+    ids = data.get("visible_ids")
+    answers = data.get("answers")
+    if not isinstance(ids, list) or not isinstance(answers, dict) or not 1 <= len(ids) <= MAX_BLANKS:
+        return template
+    expected = [str(i) for i in range(1, len(ids) + 1)]
+    if [str(i) for i in ids] != expected or set(answers) != set(expected):
+        return template
+    present = {m[1] or m[2] for m in marker_matches(template, language)}
+    if not present or not present < set(expected):
+        return template
+    missing = {k: answers[k] for k in expected if k not in present}
+    # Without anchors, a lone variable or constant is too weak a witness.
+    if any(not isinstance(v, str) or not re.search(r"\w", v) or not re.search(r"[^\w\s]", v)
+           for v in missing.values()):
+        return template
+    try:
+        candidate = _recover_unmarked(template, language, dict(data, answers=missing))
+    except ValueError:
+        return template
+    order = [m[1] or m[2] for m in marker_matches(candidate, language)]
+    return candidate if order == expected else template
+
+
+def parse_photo_fill(payload: str, *, video=False) -> PhotoFill:
     try:
         data = json.loads(payload, strict=False)
     except json.JSONDecodeError as exc:
@@ -1516,6 +1541,8 @@ def parse_photo_fill(payload: str) -> PhotoFill:
     labelled = labelled_template != template
     template = labelled_template
     template, data = _lift_quoted_blanks(template, language, data)
+    if video and not raw:
+        template = _restore_video_slots(template, language, data)
     unmarked = not next(marker_matches(template, language), None)
     if unmarked:
         template = _recover_unmarked(template, language, data)
@@ -2288,7 +2315,7 @@ def _unwrap_repeated_source_header(text: str) -> str:
     return text
 
 
-def extract_photo_fill(reply: str, previous: PhotoFill | None = None) -> tuple[str, PhotoFill | None, bool]:
+def extract_photo_fill(reply: str, previous: PhotoFill | None = None, *, video=False) -> tuple[str, PhotoFill | None, bool]:
     normalized = _unwrap_repeated_source_header(reply.replace("\r\n", "\n"))
     metadata = []
 
@@ -2325,7 +2352,7 @@ def extract_photo_fill(reply: str, previous: PhotoFill | None = None) -> tuple[s
                         and all(re.search(r"(?m)^\s*int\s+main\s*\(", src)
                                 for src in (raw, blocks[0]["code"]))):
                     metadata[0] = json.dumps(dict(data, language="c"), ensure_ascii=False)
-        fill = parse_photo_fill(metadata[0]) if len(metadata) == 1 else None
+        fill = parse_photo_fill(metadata[0], video=video) if len(metadata) == 1 else None
         if len(metadata) != 1:
             _photo_warning(f"图片填空解析失败 reason=multiple_blocks count={len(metadata)}")
     except (ValueError, RecursionError) as exc:

@@ -774,7 +774,7 @@ class ChatService:
                         result = result.model_copy(update={"answer":
                             "[需确认题意]\n识别到代码填空标号，但未能可靠提取原答。请核对标号处的代码或上传局部清晰截图。"})
                     if attached_video and explain_code and not photo_fill_detected:
-                        answer, photo_fill, photo_fill_detected = extract_photo_fill(result.answer)
+                        answer, photo_fill, photo_fill_detected = extract_photo_fill(result.answer, video=True)
                         if not photo_fill_detected and ("填空" in (video_context or {}).get("summary", "")
                                 or looks_like_missing_photo_fill(answer, message)) and "[文件名" in answer:
                             photo_fill_detected = True
