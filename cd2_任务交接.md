@@ -30,7 +30,7 @@
 
 VisionSoul 是面向编程学习的 Windows 本机工作台（React/Vite + FastAPI + SQLite + Tk 桌面窗 + Python/C WASI 沙箱），支持文字、照片与短视频读题、生成并验证 Python/C 源码，以及桌面端四页签（AI 自测 / 手动试跑 / 整题讲解 / 错题讲解）对照查看。
 
-- **执行方式**：支持 Antigravity（Gemini）独立推进，或在用户要求时调度本机 Codex CLI（`v0.177.1`，路径 `C:\Users\lwddj\AppData\Local\OpenAI\Codex\bin\0c5c13f43ecf19fd\codex.exe`，默认 `gpt-6.3-astra` / `medium`，禁止擅自升档或触发重置卡/付费）。
+- **执行方式**：支持 Antigravity（Gemini）独立推进，或在用户要求时调度本机 Codex CLI（`v0.177.1`，路径 `%LOCALAPPDATA%\OpenAI\Codex\bin\<安装版本目录>\codex.exe`，默认 `gpt-6.3-astra` / `medium`，禁止擅自升档或触发重置卡/付费）。
 - **边界与规则**：所有读写与业务命令锁定在 `G:\VisionSoul` 内部（仅授权调用 `D:\Python` 与 `G:\Nodejs` 作为运行时解释器）；沟通禁止“您”与客套话，汇报附大白话总结；前台可视化运行，禁止静默黑盒；Git 仅在阶段性节点询问，确认后做中文 commit message 本地提交，默认不 `push`。
 - **图片填空核心原则（12.13 确立：放宽门槛、宽进严测、优先出结果）**：
   - 最终目标为全自动链路：**错题图 -> 自动解析 -> 左侧 VS 打开正确代码 + 右侧沙箱窗展示极简错题卡片与清晰整题讲解**。
