@@ -1,0 +1,40 @@
+{
+  "notice": "离线演示清单：所有模型回复均为人工构造的模拟响应，仅用于无网无密钥离线演示；WASI 沙箱编译与运行均为实时执行。",
+  "samples": [
+    {
+      "id": "demo_c_video_sum",
+      "title": "C语言完整编程题视频（偶数求和）",
+      "file": "c_video_sum.mp4",
+      "file_sha256": "802fcd5030293832eccf82863a8d48a4a07d23856a842c53769bf1b4cc65b275",
+      "source": "自拟无隐私演示素材 + 人工模拟响应",
+      "language": "c",
+      "mode": "solve",
+      "expected_wrong": [],
+      "image_sha256_list": [
+        "0b4dc24ff1d6fadb8e04ada19cc5d2cf79c09f483caadbda8ec57229c94a85c4",
+        "2a4574a6523fcfff8836ba5274a8af318e4f6ca8a1776484cff90a35357c1168",
+        "bf88211c295f523f7a34e886238dd303b8806fe435a55cba5950fe144da5fd14",
+        "e80291f4be0f078b14bfd4e2af1c2acac7a78b9522b2da3fbe1ae456e8931940"
+      ],
+      "simulated_reply": "{\"summary\": \"【离线演示·预存模拟响应】C语言编程题：输入正整数 n 和 n 个整数，计算所有偶数之和并按「偶数和: X」格式输出。\", \"observations\": [{\"frame_index\": 1, \"keywords\": [\"C语言\", \"偶数求和\", \"标准输入\"], \"description\": \"清晰展示 C 语言编程题：第一行输入正整数 n (1 <= n <= 50)，第二行输入 n 个整数，计算所有偶数之和，输出格式为「偶数和: <总和>」，示例输入 5 / 1 2 3 4 6 输出 偶数和: 12。\"}], \"reply\": \"[题意核对]{\\\"输入来源与字段\\\":\\\"标准输入，第一行整数 n，第二行 n 个整数\\\",\\\"字段分隔符\\\":\\\"空白\\\",\\\"输入样例结构\\\":\\\"原题样例：第一行 n，第二行空格分隔的 n 个整数，无表头\\\",\\\"异常与边界规则\\\":\\\"读取失败则提前返回\\\",\\\"计算与统计口径\\\":\\\"筛选满足 x % 2 == 0 的偶数并累加总和\\\",\\\"输出格式要求\\\":\\\"控制台输出 偶数和: X 并换行\\\"}\\n[语言: C语言]\\n[文件名: main.c]\\n```c\\n#include <stdio.h>\\n\\nint main(void) {\\n    // 读取整数个数 n\\n    int n, x, sum = 0;\\n    if (scanf(\\\"%d\\\", &n) != 1) {\\n        return 0;\\n    }\\n    // 逐个读取并累加偶数\\n    for (int i = 0; i < n; i++) {\\n        scanf(\\\"%d\\\", &x);\\n        if (x % 2 == 0) {\\n            sum += x;\\n        }\\n    }\\n    // 按题目要求格式输出结果\\n    printf(\\\"偶数和: %d\\\\n\\\", sum);\\n    return 0;\\n}\\n```\\n```visionsoul-cases\\n[\\n  {\\\"name\\\": \\\"示例输入\\\", \\\"stdin\\\": \\\"5\\\\n1 2 3 4 6\\\\n\\\", \\\"expected\\\": \\\"偶数和: 12\\\"},\\n  {\\\"name\\\": \\\"含负数与零\\\", \\\"stdin\\\": \\\"4\\\\n-4 3 0 7\\\\n\\\", \\\"expected\\\": \\\"偶数和: -4\\\"}\\n]\\n```\\n【离线演示·预存模拟响应，WASI 沙箱实时编译运行】已按题面生成 C 语言偶数求和程序。\"}"
+    },
+    {
+      "id": "demo_py_fill_5_2",
+      "title": "Python五空错两空代码图（正数统计与最大值）",
+      "file": "python_fill_5_2.png",
+      "file_sha256": "f5519548b549a7e6b9dacae71b7ae884f4c77c3d92f5128fe222fb4103651acf",
+      "source": "自拟无隐私演示素材 + 人工模拟响应",
+      "language": "python",
+      "mode": "explain",
+      "expected_wrong": [
+        2,
+        4
+      ],
+      "image_sha256_list": [
+        "7b5bdc81966aa2ac17f255ae90d46e9cf72ca99e2d0dddfa39300cbcba71a016",
+        "f5519548b549a7e6b9dacae71b7ae884f4c77c3d92f5128fe222fb4103651acf"
+      ],
+      "simulated_reply": "[题意核对]{\"输入来源与字段\":\"标准输入，一行整数\",\"字段分隔符\":\"空白\",\"输入样例结构\":\"题干：一行空格分隔的整数，无表头\",\"异常与边界规则\":\"题目保证至少有一个正数\",\"计算与统计口径\":\"筛选严格大于 0 的正数，统计个数并求最大值\",\"输出格式要求\":\"控制台输出 个数: X 最大值: Y 并换行\"}\n[语言: Python]\n[文件名: main.py]\n```python\n# 读取一行空格分隔的整数\nnums = [int(x) for x in input().split()]\npos = []\n# 仅筛选严格大于 0 的正数\nfor x in nums:\n    if x > 0:\n        pos.append(x)\n# 遍历正数列表求最大值\nbest = pos[0]\nfor v in pos:\n    if v > best:\n        best = v\n# 按题目格式输出正数个数与最大值\nprint(f\"个数: {len(pos)} 最大值: {best}\")\n```\n```visionsoul-cases\n[{\"name\": \"含零与负数\", \"stdin\": \"-3 0 5 2 9\\n\", \"expected\": \"个数: 3 最大值: 9\"}, {\"name\": \"递增正数\", \"stdin\": \"1 4 7\\n\", \"expected\": \"个数: 3 最大值: 7\"}]\n```\n\n【离线演示·预存模拟响应，WASI 沙箱实时编译运行】\n\n一、题意与整体思路\n本题要求从一行整数中筛选出所有正数（大于 0），统计个数并找出最大值。\n\n二、分代码块逐段精讲\n1. 第②空应判断 `x > 0`，原答 `x >= 0` 会把 0 误计为正数。\n2. 第④空应判断 `v > best`，原答 `v < best` 会把最大值求成最小值。\n\n三、样例执行过程推演\n输入 `-3 0 5 2 9` 时，正数为 `[5, 2, 9]`，共 3 个，最大值为 9，输出 `个数: 3 最大值: 9`。\n\n四、初学者易错点拆解\n0 不是正数；求最大值时比较方向不能写成 `<`。\n\n[图片填空]{\"language\": \"python\", \"raw_source\": \"nums = [int(x) for x in input().split()]  # 填空题①\\npos = []\\nfor x in nums:\\n    if x >= 0:                            # 填空题②\\n        pos.append(x)                     # 填空题③\\nbest = pos[0]\\nfor v in pos:\\n    if v < best:                          # 填空题④\\n        best = v\\nprint(f\\\"个数: {len(pos)} 最大值: {best}\\\")   # 填空题⑤\", \"references\": {\"1\": \"nums = [int(x) for x in input().split()]\", \"2\": \"    if x > 0:\", \"3\": \"        pos.append(x)\", \"4\": \"    if v > best:\", \"5\": \"print(f\\\"个数: {len(pos)} 最大值: {best}\\\")\"}}\n"
+    }
+  ]
+}
