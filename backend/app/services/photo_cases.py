@@ -984,6 +984,37 @@ def _intersection_cases(test, anchor):
     return results
 
 
+def video_divisor(anchor):
+    rule = str((anchor or {}).get("计算与统计口径", ""))
+    hits = re.findall(r"被\s*([1-9]\d{0,3})\s*整除", rule)
+    if len(hits) != 1 or re.search(r"不能|不被|非零|正数|负数|排除|去重|不含|只统计|且|范围|区间|下标|加权|余数|正整数|大于|小于|偶数中|奇数中|或者|除外", rule):
+        return None
+    return int(hits[0])
+
+
+def _video_divisible_count(test, anchor):
+    """Recalculate only a uniquely labeled count, never certify unrelated fields."""
+    k = video_divisor(anchor)
+    if not k:
+        return None
+    label = re.compile(rf"(?m)^能?被\s*{k}\s*整除的个数(?:为)?[：:] *(\d+)[ \t]*$")
+    cases = []
+    changed = False
+    for case in test.cases:
+        fields = case.stdin.split()
+        text = case.expected or ""
+        hits = list(label.finditer(text))
+        if (len(hits) == 1 and 2 <= len(fields) <= 51 and all(re.fullmatch(r"-?\d{1,9}", x) for x in fields)
+                and int(fields[0]) == len(fields)-1):
+            n = sum(int(x) % k == 0 for x in fields[1:])
+            a, b = hits[0].span(1)
+            if int(text[a:b]) != n:
+                case = _apply_verified_case(case, text[:a]+str(n)+text[b:], f"仅核算被{k}整除的元素个数，包含零和负倍数")
+                changed = True
+        cases.append(case)
+    return cases if changed else None
+
+
 def review_integer_cases(reply, test, anchor, *, video=False):
     """Recompute only model-generated cases before running either program; never overwrite trusted samples."""
     if not test.cases or test.approved_file:
@@ -1010,7 +1041,7 @@ def review_integer_cases(reply, test, anchor, *, video=False):
         _array_search_cases,
     )
     if video:
-        builders += (_list_filter_agg_cases, _char_category_cases, _sort_summary_cases)
+        builders += (_video_divisible_count, _list_filter_agg_cases, _char_category_cases, _sort_summary_cases)
     for builder in builders:
         if stats := builder(tagged, anchor):
             payload = _serialize_cases_json(stats)

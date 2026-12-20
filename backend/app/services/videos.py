@@ -207,6 +207,55 @@ def _video_checklist(reply, checklist, *, fill_delivery=False):
     return line + "\n" + reply
 
 
+def _recover_video_followup(reply, fill):
+    """Recover a mislabeled first delivery only with a complete and independently checkable example."""
+    from app.services.photo_cases import video_divisor
+    from app.services.photo_fill import parse_photo_fill, template_blanks, filled_source
+
+    if "[需确认题意]" in reply or "[需看清画面" in reply or "[讲解追问]" not in reply or "```" in reply or fill.get("language") != "c":
+        return reply
+    anchor = parse_task_checklist(reply)
+    k = video_divisor(anchor)
+    rule = str((anchor or {}).get("计算与统计口径", ""))
+    sample = re.search(r"输入\s*`(\d{1,2})`和`(-?\d+(?: +-?\d+)+)`", reply)
+    if not k or not sample or not all(t in rule for t in ("平均", "最大", "奇偶")):
+        return reply
+    nums = sample[2].split()
+    if not 2 <= len(nums) == int(sample[1]) <= 50 or any(len(x)>7 for x in nums):
+        return reply
+    n, values = len(nums), list(map(int, nums))
+    try:
+        draft = parse_photo_fill(json.dumps(fill), video=True)
+        if (draft.problem or draft.uncertain or not draft.answers or draft.missing
+                or draft.numbers != draft.references.keys()):
+            return reply
+        code, _ = filled_source(draft.template, template_blanks(draft.template, "c"), draft.references)
+    except (ValueError, RecursionError):
+        return reply
+    # Read only output labels from the program. Compute all values from input.
+    formats = re.findall(r'\bprintf\s*\(\s*"([^"]*)"', code)
+    if len(formats) != 7 or not all(x in formats[i] for i,x in enumerate(
+            ("输入", "输入", f"被{k}整除", "平均", "最大", "偶数", "奇数"))):
+        return reply
+    if [re.findall(r"%[^%]*?[a-zA-Z]", fmt) for fmt in formats] != [
+            [], ["%d"], ["%d"], ["%.2f"], ["%d"], ["%d"], ["%d"]]:
+        return reply
+    count = sum(x % k == 0 for x in values)
+    expected = "".join([formats[0], formats[1].replace("%d",str(n)),
+                        formats[2].replace("%d",str(count)),
+                        formats[3].replace("%.2f",f"{sum(values)/n:.2f}"),
+                        formats[4].replace("%d",str(max(values))),
+                        formats[5+n%2].replace("%d",str(n))]).replace("\\n","\n")
+    cases = json.dumps([dict(name="本机核算", stdin=sample[1]+"\n"+sample[2]+"\n", expected=expected)], ensure_ascii=False)
+    code = (f"// 余数为零才计入{k}的倍数，计算平均值时先转浮点数，避免丢掉小数。\n" + code)
+    header = reply.split("[讲解追问]",1)[0].strip()
+    explanation = reply.split("[讲解追问]",1)[1].strip()
+    explanation = re.sub(r"(?ms)^三、[^\n]*\n.*?(?=^四、)",
+        f"三、样例执行过程推演\n输入 {sample[2]}，总和为 {sum(values)}，可整除个数为 {count}，"
+        f"平均值为 {sum(values)/n:.2f}，最大值为 {max(values)}。\n\n", explanation)
+    return f"{header}\n[文件名: main.c]\n```c\n{code.rstrip()}\n```\n```visionsoul-cases\n{cases}\n```\n\n{explanation}"
+
+
 def _video_raw_answers(fill):
     """Expose the photo parser's original lines to video cross-frame checks."""
     from app.services.photo_fill import parse_photo_fill
@@ -1485,6 +1534,10 @@ class VideoService:
                             if "observations" in raw:
                                 raw["observations"] = _split_fill_observations(raw["observations"])
                             conflict_frames.update(conflicts)
+                            if not self.allow_explanation_followup:
+                                raw["reply"] = _recover_video_followup(raw["reply"], fill)
+                            if "observations" not in raw and has_source_and_sample(raw["reply"]):
+                                raw["observations"] = []
                             # Preserve strict validation of observations and required fields.
                             # Ignore only unrelated root metadata for a complete fill delivery.
                             if ((fill.get("raw_source") or (isinstance(fill.get("answers"), dict) and fill.get("template")))
@@ -1627,7 +1680,12 @@ class VideoService:
             if review_pending:
                 if fill_review and not proposed_range:
                     times = {f.index: round(f.time_seconds * 1000) for f in frames}
-                    slots = [times[i] for i in conflict_frames if i in times] or [
+                    # Prefer the completed answer section over earlier blank templates.
+                    answer_times = [times[o.frame_index] for o in content.observations
+                                    if o.frame_index in times and ("原答" in o.description or
+                                        re.search(r"填空[①-⑳0-9].{0,8}为", o.description))
+                                    and not re.search("空白|未填", o.description)]
+                    slots = answer_times or [times[i] for i in conflict_frames if i in times] or [
                              times[o.frame_index] for o in content.observations if o.frame_index in times
                              and re.search(r"空(?:位|题)?\s*\[?\d", " ".join([*o.keywords, o.description]))]
                     if slots and max(slots) - min(slots) <= 5000:

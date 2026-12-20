@@ -146,6 +146,7 @@ def review_intervals(interval, observations, frames, duration_seconds, *, clue: 
 
 
 def visual_clarification(reply: str, interval) -> str:
+    reply = re.split(r"\[图片填空\]|\[题意核对\]|\[讲解追问\]", reply, maxsplit=1)[0]
     prose = reply.split("```", 1)[0].split("[文件名", 1)[0].split("[语言", 1)[0]
     prose = _VISUAL_REVIEW_MARKER.sub("", prose).replace("[需确认题意]", "").strip()
     if isinstance(interval, list) and interval:
